@@ -145,17 +145,6 @@ the same contract upstream gave its users, now given by this fork.
 
 <!-- WHATS-NEW:START -->
 
-**`v1.5.0`**
-
-- Record the engine-swap beta in the roadmap and plan
-- Bump manifests to 1.5.0 for the engine-swap beta
-- Make the fallback notice say only what is true
-- Default the typed tool loop on and make the fallback visible
-- Record a content-free per-turn engine log
-- Carry API CORS headers on the unknown-endpoint 404
-- Reject unterminated flow values and name unknown API endpoints
-- Gate usage-on-stream behind a measured capability, make caching truthful
-
 **`v1.5.1`**
 
 - Record the engine hardening beta in the roadmap and plan
@@ -166,6 +155,15 @@ the same contract upstream gave its users, now given by this fork.
 - Keep render refresh off the agent turn's critical path
 - Refuse deletions from run_code and route to the gated tool
 - Record turn starts and per-turn token usage
+
+**`v1.6.0`**
+
+- Record Second Light in the roadmap and plan
+- Bump manifests to 1.6.0 and take the engine out of beta
+- Bound the widget renderer await and make space writes read back immediately
+- Remove the iteration cap so long turns finish their work
+- Record hold releases and provider facts in the engine turn log
+- Add the Diagnostics module and teach the agent to read the turn log
 
 _Newest releases only. The full per-release record lives in [`ROADMAP.md`](./ROADMAP.md). Generated from `baseline-2026-06-08..HEAD` by `packaging/scripts/whats-new.js`._
 <!-- WHATS-NEW:END -->
