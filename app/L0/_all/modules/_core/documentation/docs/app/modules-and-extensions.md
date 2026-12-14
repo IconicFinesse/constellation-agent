@@ -9,6 +9,7 @@ This doc covers how browser code is delivered and composed.
 - `app/L0/_all/modules/_core/agent/AGENTS.md`
 - `app/L0/_all/modules/_core/dashboard/AGENTS.md`
 - `app/L0/_all/modules/_core/dashboard_welcome/AGENTS.md`
+- `app/L0/_all/modules/_core/diagnostics/AGENTS.md`
 - `app/L0/_all/modules/_core/file_explorer/AGENTS.md`
 - `app/L0/_all/modules/_core/framework/AGENTS.md`
 - `app/L0/_all/modules/_core/visual/AGENTS.md`
@@ -52,6 +53,7 @@ Important route rules:
 
 - `#/agent` -> `/modules/_core/agent/view.html`
 - `#/dashboard` -> `/modules/_core/dashboard/view.html`
+- `#/diagnostics` -> `/modules/_core/diagnostics/view.html`
 - `#/file_explorer` -> `/modules/_core/file_explorer/view.html`
 - `#/huggingface` -> `/modules/_core/huggingface/view.html`
 - `#/time_travel` -> `/modules/_core/time_travel/view.html`
@@ -151,6 +153,7 @@ Current first-party examples:
 - `_core/panels` discovers dashboard panel manifests from `modules/<author>/<repo>/ext/panels/*.yaml` through `file_paths`, batch-reads them through `file_read`, collapses same `modulePath + manifestName` layered duplicates to one effective manifest, and renders them as the dashboard's secondary `Panels` section beneath the spaces launcher, reusing the same centered uppercase inset divider heading treatment as `Spaces` while keeping a clearly visible extra top gap from the spaces cards above it instead of presenting the panel row as primary content cards
 - `_core/agent` publishes `ext/panels/agent.yaml` so the dashboard can launch the routed agent settings page without hardcoding it into dashboard or router; that route stays self-contained inside the module, keeps the avatar info card, explains Constellation Agent as a browser-first runtime that can reshape the live workspace without foregrounding file paths in the info card, exposes only the external repo CTA, and edits the raw `~/config/personality.system.include.md` prompt-include file
 - `_core/file_explorer` publishes `ext/panels/file_explorer.yaml` for the `#/file_explorer` Files route and also exposes `component.html` so the admin Files tab can reuse the same app-file browser without owning a second implementation
+- `_core/diagnostics` publishes `ext/panels/diagnostics.yaml` for the `#/diagnostics` route, where the signed-in owner reads their own engine turn log — turns (orphan starts badged as stalled), consent-gate holds with their releases, and a service summary — through the authenticated `engine_log` read plus the model and endpoint HOST lines of the two agent config files; no key material is ever read or rendered
 - `_core/huggingface` publishes `ext/panels/huggingface.yaml` so the dashboard can launch the `Local LLM` page backed by the routed Hugging Face browser runtime
 - `_core/time_travel` publishes `ext/panels/time_travel.yaml` for the `#/time_travel` route, where the current user starts on their own `~` Git history, can pick another writable `L1` or `L2` history repository, page and filter commits, inspect file diffs, travel back to a commit, or revert a commit as a new change; revert conflicts show a short recommendation first and keep technical backend details behind an explicit expand action, diff patches larger than 1 MB show a notice instead of rendering, and the admin Time Travel tab reuses that same `view.html` plus the mirrored admin inject host instead of forking a second history UI
 - `_core/user` publishes `ext/panels/user.yaml` so the dashboard can launch the routed account settings page, where the current user edits `~/user.yaml` directly for `full_name` while password rotation stays server-owned through `/api/password_change`, which also clears the current login's persisted `userCrypto` browser state

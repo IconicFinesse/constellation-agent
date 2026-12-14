@@ -98,6 +98,14 @@ export const TURN_LOG_STEP_TYPE = Object.freeze({
   // message text — and mirrored in `server/api/engine_log.js` STEP_TYPES, because a
   // step type the endpoint does not know would 400 the write.
   DISPLAY_CLAIM_REFUSED: "display-claim-refused",
+  // Diagnostics (v1.6): a held destructive call was RELEASED — the consent question
+  // was answered (confirmed and executed, denied, or cancelled) after the held
+  // turn's own record had already finished with outcome `held`. Content-free like
+  // its siblings: the gated tool NAME, an actor word, the wait, and the gated
+  // call's final status — never the arguments the human approved. Mirrored in
+  // `server/api/engine_log.js` STEP_TYPES for the same reason as every sibling:
+  // an unknown step type would 400 the whole record.
+  HOLD_RELEASED: "hold-released",
   INCOMPLETE_ARGUMENTS_REFUSED: "incomplete-arguments-refused",
   // BUG-013: the no-progress watchdog fired. Content-free like its siblings: the only
   // numbers are HOW LONG the silence lasted and WHICH window was exceeded, never any
@@ -164,6 +172,26 @@ function toInteger(value) {
   const number = Number(value);
 
   return Number.isFinite(number) ? Math.max(0, Math.trunc(number)) : 0;
+}
+
+// The HOST part of a provider endpoint, and nothing else (diagnostics, v1.6): a
+// URL's path or query can carry request-shaping detail, so only the host (with
+// its port) may reach the record. A value that arrives already host-shaped keeps
+// everything up to the first path/query/fragment delimiter; a full URL loses its
+// scheme first. Anything unreadable becomes the empty string — unknown, never
+// invented.
+function hostOnlyOf(value) {
+  const text = String(value || "").trim();
+
+  if (!text) {
+    return "";
+  }
+
+  try {
+    return new URL(text).host || "";
+  } catch {
+    return text.split(/[/?#]/u)[0] || "";
+  }
 }
 
 export function isTurnLogOutcome(value) {
@@ -321,10 +349,37 @@ export function turnLogStepFromEvent(event, { durationMs = 0 } = {}) {
   if (type === TURN_LOG_STEP_TYPE.ASSISTANT_TURN) {
     return {
       durationMs: toInteger(durationMs),
+      // Provider request facts (diagnostics, v1.6): WHERE the request went (host
+      // only — never the path or query) and the HTTP status it answered with, so a
+      // trail can say "the request went to X and got a 404" in one glance. The
+      // step's `durationMs` is the call's latency. `httpStatus` is NULLABLE with
+      // the same rule as usage counts: a transport that could not report a status
+      // records `null` (unknown), never a fabricated 0, and a transport failure
+      // produces no assistant-turn step at all (it is a `turn-error` instead).
+      httpStatus: toNullableCount(event?.httpStatus),
       iteration: toInteger(event?.iteration),
+      providerHost: hostOnlyOf(event?.providerHost),
       textChars: characterCountOf(event?.text),
       toolCallCount: Array.isArray(event?.toolCalls) ? event.toolCalls.length : 0,
       type
+    };
+  }
+
+  // Diagnostics (v1.6): the release of a held destructive call. The session emits
+  // this when the gate settles, and only values the gate itself knows are read:
+  // the gated tool's NAME, the actor word the session derived from HOW the hold
+  // settled (`user` for a consent decision, `cancelled` for a lifecycle cancel),
+  // the wait between hold and settle, and the gated call's final status (the
+  // execution outcome for a confirm, `denied` / `cancelled` otherwise). The
+  // approved ARGUMENTS are never read here — the same lengths-and-names rule as
+  // every sibling branch.
+  if (type === TURN_LOG_STEP_TYPE.HOLD_RELEASED) {
+    return {
+      actor: String(event?.actor || ""),
+      status: String(event?.status || ""),
+      tool: String(event?.tool || ""),
+      type,
+      waitMs: toInteger(event?.waitMs)
     };
   }
 

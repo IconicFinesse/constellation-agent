@@ -55,6 +55,7 @@ Current major first-party modules under `app/L0/_all/modules/_core/`:
 - `user_crypto/`: headless per-user encryption helper that restores unlock state from login bootstrap, per-tab `sessionStorage`, and one encrypted `localStorage` blob protected by a session-derived backend key from `/api/user_crypto_session_key`, then exposes `space.utils.userCrypto` for small encrypted user secrets while short-circuiting to plaintext pass-through in `SINGLE_USER_APP=true`
 - `file_explorer/`: reusable app-file browser component, routed Files page, dashboard panel manifest, and routed header-menu item
 - `documentation/`: supplemental agent-facing documentation docs, the focused-read documentation helper, and the documentation skill that carries the top-level docs map
+- `diagnostics/`: routed engine-diagnostics surface over the caller's own content-free engine turn log — turns with orphan starts badged as stalled, consent-gate holds with their releases, and a service summary (build version/commit, log stats, per-surface model and endpoint host read from the two agent config files without ever reading their key fields); reads only through `space.api.engineLogRead` and `space.api.fileRead`, advertises itself through `ext/panels/diagnostics.yaml`
 - `memory/`: headless agent-memory policy module that auto-loads a top-level skill teaching prompt-include-backed user memory under `~/memory/behavior.system.include.md`, `~/memory/memories.transient.include.md`, and other `~/memory/*.transient.include.md` files
 - `panels/`: headless panel-manifest discovery plus the dashboard-injected Panels section, backed by permission-aware `ext/panels/*.yaml` metadata discovered through the app-file APIs and batch-read through the shared frontend file runtime
 - `promptinclude/`: headless promptinclude discovery and onscreen-agent prompt injection for readable `*.system.include.md` and `*.transient.include.md` app files
@@ -247,6 +248,7 @@ Detailed visual subsystem rules now live in `app/L0/_all/modules/_core/visual/AG
 - `dashboard/` owns the routed dashboard shell and its dashboard-local extension seam; see `app/L0/_all/modules/_core/dashboard/AGENTS.md`
 - `dashboard_welcome/` owns the dismissible dashboard welcome panel and bundled demo spaces; see `app/L0/_all/modules/_core/dashboard_welcome/AGENTS.md`
 - `documentation/` owns the supplemental documentation tree, the documentation skill that carries its compact docs map, and the focused docs helper used by the onscreen agent; see `app/L0/_all/modules/_core/documentation/AGENTS.md`
+- `diagnostics/` owns the routed Diagnostics page over the engine turn log: the pure record-merge in `turns.js`, the `diagnostics` Alpine store, and the Turns/Holds/Service tabs; see `app/L0/_all/modules/_core/diagnostics/AGENTS.md`
 - `agent/` owns the routed agent information page, its local avatar-card styling, and the user-local personality include editor for `~/config/personality.system.include.md`; see `app/L0/_all/modules/_core/agent/AGENTS.md`
 - `file_explorer/` owns the reusable app-file browser component, routed Files page, dashboard panel manifest, and routed header-menu item; see `app/L0/_all/modules/_core/file_explorer/AGENTS.md`
 - `promptinclude/` owns readable prompt-include discovery through `file_paths` plus the onscreen-agent hooks that inject stable prompt-include instructions into the system prompt, append readable `*.system.include.md` file bodies there, and inject discovered `*.transient.include.md` file bodies into transient context; see `app/L0/_all/modules/_core/promptinclude/AGENTS.md`
@@ -332,6 +334,7 @@ When a module later grows multiple independently owned sub-areas, create or upda
 - `/app/L0/_all/modules/_core/agent_prompt/AGENTS.md` - _core/agent_prompt/ owns the shared prepared-prompt runtime used by first-party agent surfaces.
 - `/app/L0/_all/modules/_core/dashboard/AGENTS.md` - _core/dashboard/ owns the default routed dashboard view.
 - `/app/L0/_all/modules/_core/dashboard_welcome/AGENTS.md` - _core/dashboard_welcome/ owns the dashboard-injected welcome surface.
+- `/app/L0/_all/modules/_core/diagnostics/AGENTS.md` - _core/diagnostics/ owns the routed Diagnostics page over the caller's own engine turn log (turns, holds, service).
 - `/app/L0/_all/modules/_core/documentation/AGENTS.md` - _core/documentation/ owns the supplemental agent-facing documentation module.
 - `/app/L0/_all/modules/_core/file_explorer/AGENTS.md` - _core/file_explorer/ owns the first-party app file explorer.
 - `/app/L0/_all/modules/_core/framework/AGENTS.md` - _core/framework/ is the shared frontend platform layer.

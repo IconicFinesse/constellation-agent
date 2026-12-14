@@ -1,0 +1,220 @@
+<html>
+  <head>
+    <link rel="stylesheet" href="/modules/_core/visual/index.css" />
+    <link rel="stylesheet" href="/modules/_core/diagnostics/diagnostics.css" />
+    <script type="module" src="/modules/_core/diagnostics/store.js"></script>
+  </head>
+  <body>
+    <section class="space-panel dg-page" x-data x-init="$nextTick(() => $store.diagnostics.init())">
+      <header class="dg-header">
+        <div>
+          <h1>Diagnostics</h1>
+          <p class="dg-sub">What the engine actually did, from the turn log it already records: every Tier 1 turn's outcome, steps, holds and provider answers — content-free by design, so this page can be read over anyone's shoulder. A turn that began and never finished is badged <strong>stalled</strong>: that orphan record is the stall signature.</p>
+        </div>
+        <button type="button" class="dg-btn" @click="$store.diagnostics.load()" :disabled="$store.diagnostics.loading" x-text="$store.diagnostics.loading ? 'Loading…' : 'Refresh'"></button>
+      </header>
+
+      <template x-if="$store.diagnostics.stats">
+        <div class="dg-stats">
+          <div class="dg-stat"><span class="dg-stat-num" x-text="$store.diagnostics.stats.turnCount"></span><span class="dg-stat-label">turns in view</span></div>
+          <div class="dg-stat" :class="{ 'dg-stat--warn': $store.diagnostics.stats.stalledCount > 0 }"><span class="dg-stat-num" x-text="$store.diagnostics.stats.stalledCount"></span><span class="dg-stat-label">stalled</span></div>
+          <div class="dg-stat"><span class="dg-stat-num" x-text="$store.diagnostics.stats.heldCount"></span><span class="dg-stat-label">holds</span></div>
+          <div class="dg-stat"><span class="dg-stat-num" x-text="$store.diagnostics.stats.recordsHeld + ' / ' + $store.diagnostics.stats.totalKnown"></span><span class="dg-stat-label">log records held / known</span></div>
+        </div>
+      </template>
+
+      <div class="dg-meta">
+        <span class="dg-chip dg-chip--version" x-text="'Diagnostics v' + $store.diagnostics.version"></span>
+        <span class="dg-chip">Content-free trail · counts, names and outcomes only</span>
+        <template x-if="$store.diagnostics.stats && $store.diagnostics.stats.oldestTs">
+          <span class="dg-chip" x-text="'Oldest record ' + $store.diagnostics.fmtAge($store.diagnostics.stats.oldestTs)"></span>
+        </template>
+      </div>
+
+      <div class="dg-tabs" role="tablist" aria-label="Diagnostics views">
+        <button type="button" role="tab" :class="{ 'dg-tab--on': $store.diagnostics.tab === 'turns' }" @click="$store.diagnostics.setTab('turns')">Turns</button>
+        <button type="button" role="tab" :class="{ 'dg-tab--on': $store.diagnostics.tab === 'holds' }" @click="$store.diagnostics.setTab('holds')">Holds</button>
+        <button type="button" role="tab" :class="{ 'dg-tab--on': $store.diagnostics.tab === 'service' }" @click="$store.diagnostics.setTab('service')">Service</button>
+      </div>
+
+      <template x-if="$store.diagnostics.error">
+        <p class="dg-error" x-text="$store.diagnostics.error"></p>
+      </template>
+
+      <div x-show="$store.diagnostics.tab === 'turns'">
+        <div class="dg-controls">
+          <select class="dg-select" :value="$store.diagnostics.outcomeFilter" @change="$store.diagnostics.setOutcomeFilter($event.target.value)" aria-label="Filter by outcome">
+            <option value="all">All outcomes</option>
+            <option value="answered">Answered</option>
+            <option value="error">Errors</option>
+            <option value="held">Held</option>
+            <option value="stalled">Stalled (incl. orphans)</option>
+            <option value="stopped">Stopped</option>
+            <option value="iteration-cap">Iteration cap</option>
+            <option value="display-refused">Display refused</option>
+          </select>
+          <input type="search" class="dg-search" placeholder="Search tool names or model…" :value="$store.diagnostics.query" @input="$store.diagnostics.setQuery($event.target.value)" />
+          <select class="dg-select" :value="String($store.diagnostics.limit)" @change="$store.diagnostics.setLimit($event.target.value)" aria-label="Records to load">
+            <option value="50">Last 50 records</option>
+            <option value="200">Last 200 records</option>
+            <option value="500">Last 500 records</option>
+          </select>
+        </div>
+
+        <div class="dg-list">
+          <template x-for="turn in $store.diagnostics.visibleTurns" :key="turn.turnId">
+            <button type="button" class="dg-turn" :class="{ 'dg-turn--on': $store.diagnostics.selectedTurnId === turn.turnId }" @click="$store.diagnostics.selectTurn(turn.turnId)">
+              <span class="dg-turn-main">
+                <span :class="$store.diagnostics.outcomeBadgeClass(turn)" x-text="$store.diagnostics.outcomeLabel(turn)"></span>
+                <span class="dg-turn-model" x-text="turn.model || '—'"></span>
+              </span>
+              <span class="dg-turn-facts">
+                <span x-text="$store.diagnostics.fmtTime(turn.finishedTs || turn.startedTs)"></span>
+                <span x-text="$store.diagnostics.fmtDuration(turn.durationMs)"></span>
+                <span x-text="turn.iterations + ' iteration(s)'"></span>
+                <span x-text="turn.dispatches.length + ' tool call(s)'"></span>
+                <span x-text="$store.diagnostics.fmtTokens(turn.usage)"></span>
+              </span>
+            </button>
+          </template>
+          <template x-if="!$store.diagnostics.loading && !$store.diagnostics.visibleTurns.length">
+            <p class="dg-empty">No turns match. The log fills as the agent works — or widen the record window above.</p>
+          </template>
+        </div>
+
+        <template x-if="$store.diagnostics.selectedTurn">
+          <div class="dg-detail">
+            <h2>Turn detail</h2>
+            <div class="dg-detail-meta">
+              <span class="dg-chip" x-text="'turn ' + $store.diagnostics.selectedTurn.turnId"></span>
+              <span class="dg-chip" x-text="'session ' + $store.diagnostics.selectedTurn.sessionId"></span>
+              <span class="dg-chip" x-text="'tier ' + ($store.diagnostics.selectedTurn.tier || '—')"></span>
+              <span class="dg-chip" x-text="$store.diagnostics.selectedTurn.toolCount + ' tools offered'"></span>
+              <span class="dg-chip" x-text="$store.diagnostics.selectedTurn.wireMessageCount + ' wire messages'"></span>
+            </div>
+            <p class="dg-detail-times">
+              <span x-text="'Started ' + $store.diagnostics.fmtTime($store.diagnostics.selectedTurn.startedTs)"></span>
+              <template x-if="$store.diagnostics.selectedTurn.finishedTs">
+                <span x-text="' · Finished ' + $store.diagnostics.fmtTime($store.diagnostics.selectedTurn.finishedTs)"></span>
+              </template>
+              <template x-if="$store.diagnostics.selectedTurn.orphan">
+                <span class="dg-orphan-note"> · No finish record — this turn wedged or its tab died mid-turn.</span>
+              </template>
+            </p>
+
+            <h3>Steps</h3>
+            <ol class="dg-steps">
+              <template x-for="(step, index) in $store.diagnostics.selectedTurn.steps" :key="index">
+                <li class="dg-step">
+                  <span class="dg-step-type" x-text="step.type"></span>
+                  <span class="dg-step-summary" x-text="$store.diagnostics.stepSummary(step)"></span>
+                  <template x-if="step.type === 'assistant-turn'">
+                    <span class="dg-step-facts">
+                      <span x-text="$store.diagnostics.fmtDuration(step.durationMs)"></span>
+                      <span x-text="step.providerHost ? ('host ' + step.providerHost) : 'host not reported'"></span>
+                      <span x-text="step.httpStatus === null || step.httpStatus === undefined ? 'status not reported' : ('HTTP ' + step.httpStatus)"></span>
+                    </span>
+                  </template>
+                  <template x-if="step.type === 'dispatch'">
+                    <span class="dg-step-facts">
+                      <span x-text="$store.diagnostics.fmtDuration(step.durationMs)"></span>
+                      <span x-text="step.isError ? 'error result' : 'ok result'"></span>
+                    </span>
+                  </template>
+                </li>
+              </template>
+              <template x-if="!$store.diagnostics.selectedTurn.steps.length">
+                <li class="dg-empty">No steps recorded for this turn.</li>
+              </template>
+            </ol>
+
+            <h3>Usage</h3>
+            <template x-if="$store.diagnostics.selectedTurn.usage">
+              <div class="dg-usage">
+                <span x-text="$store.diagnostics.fmtUsageLine('prompt', $store.diagnostics.selectedTurn.usage.promptTokens)"></span>
+                <span x-text="$store.diagnostics.fmtUsageLine('completion', $store.diagnostics.selectedTurn.usage.completionTokens)"></span>
+                <span x-text="$store.diagnostics.fmtUsageLine('total', $store.diagnostics.selectedTurn.usage.totalTokens)"></span>
+                <span x-text="$store.diagnostics.fmtUsageLine('cached', $store.diagnostics.selectedTurn.usage.cachedTokens)"></span>
+                <span x-text="$store.diagnostics.fmtUsageLine('model calls reporting', $store.diagnostics.selectedTurn.usage.turnsWithUsage + ' of ' + $store.diagnostics.selectedTurn.usage.modelCalls)"></span>
+              </div>
+            </template>
+            <template x-if="!$store.diagnostics.selectedTurn.usage">
+              <p class="dg-empty">Usage not reported — the provider sent no usage block for this turn. That is unknown, not zero.</p>
+            </template>
+          </div>
+        </template>
+      </div>
+
+      <div x-show="$store.diagnostics.tab === 'holds'">
+        <p class="dg-holds-intro">Every destructive call the gate held, and how the consent question ended. A hold with no release recorded is either still waiting or its release scrolled out of the log window.</p>
+        <div class="dg-list">
+          <template x-for="(hold, index) in $store.diagnostics.holds" :key="index">
+            <div class="dg-hold">
+              <span class="dg-hold-main">
+                <span class="dg-hold-tool" x-text="hold.tool || '—'"></span>
+                <template x-if="hold.released">
+                  <span class="dg-badge dg-badge--ok" x-text="'released · ' + hold.releaseStatus"></span>
+                </template>
+                <template x-if="!hold.released">
+                  <span class="dg-badge dg-badge--held">no release recorded</span>
+                </template>
+              </span>
+              <span class="dg-hold-facts">
+                <span x-text="hold.heldTs ? ('held ' + $store.diagnostics.fmtTime(hold.heldTs)) : 'hold outside this window'"></span>
+                <template x-if="hold.released">
+                  <span>
+                    <span x-text="'by ' + (hold.actor || '—')"></span>
+                    <span x-text="' · waited ' + $store.diagnostics.fmtWait(hold.waitMs)"></span>
+                    <span x-text="' · ' + $store.diagnostics.fmtTime(hold.releaseTs)"></span>
+                  </span>
+                </template>
+              </span>
+            </div>
+          </template>
+          <template x-if="!$store.diagnostics.loading && !$store.diagnostics.holds.length">
+            <p class="dg-empty">No holds in this window. A hold appears when the agent asks consent for a destructive call.</p>
+          </template>
+        </div>
+      </div>
+
+      <div x-show="$store.diagnostics.tab === 'service'">
+        <div class="dg-service">
+          <h2>Service</h2>
+          <div class="dg-detail-meta">
+            <span class="dg-chip" x-text="'app version ' + ($store.diagnostics.appVersion || 'unknown')"></span>
+            <template x-if="$store.diagnostics.appCommit">
+              <span class="dg-chip" x-text="'build ' + $store.diagnostics.appCommit"></span>
+            </template>
+          </div>
+          <template x-if="$store.diagnostics.stats">
+            <div class="dg-usage">
+              <span x-text="'records held: ' + $store.diagnostics.stats.recordsHeld"></span>
+              <span x-text="'records known to the log: ' + $store.diagnostics.stats.totalKnown"></span>
+              <span x-text="'oldest record: ' + $store.diagnostics.fmtAge($store.diagnostics.stats.oldestTs)"></span>
+              <span x-text="'holds released: ' + $store.diagnostics.stats.releasedCount + ' · unreleased: ' + $store.diagnostics.stats.unreleasedCount"></span>
+            </div>
+          </template>
+          <h3>Configured surfaces</h3>
+          <p class="dg-service-note">Model and endpoint host per agent surface, read from each surface's own config. Hosts only — this page never reads or shows key material.</p>
+          <div class="dg-list">
+            <template x-for="surface in $store.diagnostics.surfaces" :key="surface.path">
+              <div class="dg-hold">
+                <span class="dg-hold-main">
+                  <span class="dg-hold-tool" x-text="surface.label"></span>
+                </span>
+                <span class="dg-hold-facts">
+                  <span x-text="surface.model ? ('model ' + surface.model) : 'model not configured'"></span>
+                  <span x-text="surface.host ? ('host ' + surface.host) : 'endpoint not configured'"></span>
+                </span>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <footer class="dg-footer">
+        <p>The trail is the engine's own turn log: counts, byte lengths, tool names and outcome words — never prompts, replies, arguments or results. Diagnostics v<span x-text="$store.diagnostics.version"></span>.</p>
+      </footer>
+    </section>
+  </body>
+</html>

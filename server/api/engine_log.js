@@ -59,6 +59,11 @@ export const STEP_TYPES = Object.freeze([
   "assistant-turn",
   "dispatch",
   "display-claim-refused",
+  // Diagnostics (v1.6): a held destructive call was released after its turn had
+  // already finished as `held`. Content-free like its siblings — the gated tool
+  // name, an actor word, the wait and the call's final status — and listed here
+  // because an unknown step type would reject the WHOLE record.
+  "hold-released",
   "incomplete-arguments-refused",
   // BUG-013: the no-progress watchdog fired. Content-free like its siblings -- two
   // durations, no message text -- and listed here because an unknown step type would
@@ -106,6 +111,36 @@ function requireString(value, field) {
   return value;
 }
 
+// The provider-facts fields on an `assistant-turn` step (diagnostics, v1.6) are
+// OPTIONAL and STRICTLY typed: older records predate them, so an absent field
+// normalizes to the honest unknown (`null` / `""`), but a present field of the
+// wrong type is a 400 rather than a coercion — a status stored as the string
+// "200" would read as a measurement nobody made. Unlike `requireCount`, these
+// helpers never coerce.
+function requireOptionalHttpStatus(value, field) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw createHttpError(`Engine log record field \`${field}\` must be a non-negative number or null.`, 400);
+  }
+
+  return Math.trunc(value);
+}
+
+function requireOptionalHost(value, field) {
+  if (value === null || value === undefined) {
+    return "";
+  }
+
+  if (typeof value !== "string") {
+    throw createHttpError(`Engine log record field \`${field}\` must be a string.`, 400);
+  }
+
+  return value;
+}
+
 function requireStep(step, index) {
   if (!isPlainObject(step)) {
     throw createHttpError(`Engine log step ${index} must be an object.`, 400);
@@ -120,10 +155,26 @@ function requireStep(step, index) {
   if (type === "assistant-turn") {
     return {
       durationMs: requireCount(step.durationMs, `steps[${index}].durationMs`),
+      httpStatus: requireOptionalHttpStatus(step.httpStatus, `steps[${index}].httpStatus`),
       iteration: requireCount(step.iteration, `steps[${index}].iteration`),
+      providerHost: requireOptionalHost(step.providerHost, `steps[${index}].providerHost`),
       textChars: requireCount(step.textChars, `steps[${index}].textChars`),
       toolCallCount: requireCount(step.toolCallCount, `steps[${index}].toolCallCount`),
       type
+    };
+  }
+
+  // Diagnostics (v1.6). The release of a held destructive call: the gated tool
+  // name, who released it, how long it waited, and the gated call's final
+  // status. No arguments, no description text — the same content-free rule as
+  // every sibling here.
+  if (type === "hold-released") {
+    return {
+      actor: requireString(step.actor, `steps[${index}].actor`),
+      status: requireString(step.status, `steps[${index}].status`),
+      tool: requireString(step.tool, `steps[${index}].tool`),
+      type,
+      waitMs: requireCount(step.waitMs, `steps[${index}].waitMs`)
     };
   }
 

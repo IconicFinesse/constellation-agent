@@ -1,0 +1,5 @@
+name: Diagnostics
+path: diagnostics
+description: The engine turn log made legible — outcomes, stalls, holds and provider answers.
+icon: analytics
+color: "#ffd479"

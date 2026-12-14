@@ -1406,8 +1406,8 @@ const model = {
   // --- Live turn state, READ through the driver (P4a-3d) ---------------------
   //
   // The streaming preview and the provisional chips belong to the turn DRIVER: it creates
-  // them, appends every delta into them and clears them on commit, hold, error, stop and
-  // iteration cap. Admin must therefore READ them where they live rather than keep a
+  // them, appends every delta into them and clears them on commit, hold, error and stop.
+  // Admin must therefore READ them where they live rather than keep a
   // mirror — a copied field would be a second derivation of what the turn is doing, and
   // the copy is exactly what would drift (a preview appended by the driver that the
   // surface's copy never heard about paints nothing).

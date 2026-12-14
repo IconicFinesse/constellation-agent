@@ -5,8 +5,9 @@
 //     turn and returning structured tool results
 //   - a turn with several tool calls is refused with policy coaching and nothing
 //     executes (P3 replaces this with sequential dispatch)
-//   - the iteration cap terminates, the stop request terminates, and a transport
-//     failure terminates — no path spins
+//   - a turn runs past the retired 12-iteration ceiling to its answer (v1.6:
+//     the loop has no iteration cap), the stop request terminates, and a
+//     transport failure terminates
 //   - repeat-error surfacing appears on the second identical failure
 //   - a destructive call ends the loop HELD, with the model told held not failed,
 //     and confirm executes exactly once
@@ -29,7 +30,6 @@ import {
   historyEntriesToCanonicalMessages
 } from "../app/L0/_all/modules/_core/framework/js/engine-swap/history-shapes.js";
 import {
-  TOOL_TURN_MAX_ITERATIONS,
   TOOL_TURN_STOP_REASON,
   buildRepeatErrorNote,
   formatIncompleteArgumentsHint,
@@ -611,17 +611,33 @@ test("a malformed complete-args call becomes a validation coaching error and nev
   assert.match(failed.content, /not valid JSON/u);
 });
 
-test("the iteration cap terminates a model that never answers", async () => {
+test("a turn runs past the retired iteration ceiling and still answers", async () => {
   const api = createFakeApi();
-  // Every turn asks to read again; the loop must stop at the cap, not spin.
-  const { sender, session } = createSession({
-    api,
-    script: [{ toolCalls: [{ arguments: '{"path":"~/a"}', id: "c1", name: "file_read" }] }]
-  });
+  // Sixteen tool-calling responses, then an answer. The fork-born cap of 12
+  // (removed in v1.6 — the upstream baseline had none) would have ended this
+  // turn at the twelfth request with NO answer at all: healthy multi-step
+  // work amputated mid-flight. The loop now runs until the model answers.
+  const script = [];
+
+  for (let index = 0; index < 16; index += 1) {
+    script.push({ toolCalls: [{ arguments: '{"path":"~/a"}', id: `c${index}`, name: "file_read" }] });
+  }
+
+  script.push({ text: "All sixteen reads are done." });
+
+  const { sender, session } = createSession({ api, script });
   const result = await session.run();
 
-  assert.equal(result.status, TIER1_TURN_STATUS.ITERATION_CAP);
-  assert.equal(sender.requests.length, TOOL_TURN_MAX_ITERATIONS);
+  assert.equal(result.status, TIER1_TURN_STATUS.ANSWERED);
+  assert.equal(result.answer, "All sixteen reads are done.");
+  assert.equal(sender.requests.length, 17);
+  assert.equal(api.calls.length, 16);
+  // Iteration bookkeeping survives the ceiling's removal: one turn record per
+  // model call, numbered in order, so the turn log keeps its per-iteration
+  // steps.
+  assert.equal(result.turns.length, 17);
+  assert.equal(result.turns[16].iteration, 16);
+  assertValidToolCallAdjacency(result.messages);
 });
 
 test("a stop request ends the loop at the next boundary", async () => {
@@ -808,6 +824,13 @@ test("a stop reason enum covers every exit", () => {
   //   making progress ends there. Reporting it as `stopped` would blame the user for a
   //   stall they did not cause, and `error` would hide the one fact that matters: the
   //   turn was abandoned for silence, not because anything reported a fault.
+  //
+  // - `iteration-cap` is the one RETIRED word in the list (v1.6): the loop no
+  //   longer ends there since its ceiling was removed, but the vocabulary is
+  //   shared with the turn log, whose outcome list is append-only history —
+  //   a turn logged before v1.6 carries the word and must keep validating.
+  //   It stays so the mirror below remains exact, not because any path
+  //   returns it.
   //
   // The mirror in `turn-log.js` and the server's OUTCOMES whitelist carry the same
   // words, and the display-guard and stall-watchdog suites each assert their mirror

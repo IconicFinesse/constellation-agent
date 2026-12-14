@@ -530,8 +530,8 @@ test("a model that repeats the same claim is told once, not looped", async () =>
   const result = await session.run();
 
   // ONE model call: the turn ends at the refusal instead of asking the model again
-  // for a call that would be refused identically. A retry loop here would burn the
-  // iteration cap on a decision already made.
+  // for a call that would be refused identically. A retry loop here would burn
+  // model calls on a decision already made.
   assert.equal(sender.requests.length, 1);
   assert.equal(result.status, TIER1_TURN_STATUS.DISPLAY_REFUSED);
   assert.equal(result.turns.length, 1);

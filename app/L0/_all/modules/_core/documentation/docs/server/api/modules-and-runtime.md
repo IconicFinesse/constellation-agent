@@ -93,6 +93,7 @@ Engine telemetry endpoint:
 - accepts one bounded, CONTENT-FREE turn record per `POST` -- counts, byte lengths, tool names, an outcome word and a truncated error string, never a prompt, a reply, a tool argument value or a tool result payload -- and rejects a malformed payload with `400`, dropping unknown keys instead of storing them
 - appends it to a ring-buffered JSONL log under the resolved runtime temp directory (`context.tmpDir`, defaulting to `server/tmp/`) and keeps only the last 500 records, trimmed by line count so the append and the trim share one unit
 - `GET` returns the most recent records (default 50, capped at the buffer size) so the owner can read the trail over HTTP instead of SSH-ing into a VM
+- v1.6 additions, additive and content-free like the rest: a `hold-released` step (`tool`, `actor`, `status`, `waitMs`) records a consent-gate release, and `assistant-turn` steps may carry `providerHost` (host only) plus `httpStatus`; both new fields are strictly typed (wrong type is a `400`) and normalize to the honest unknown when absent (`null` status, empty host)
 
 `extensions_load`:
 

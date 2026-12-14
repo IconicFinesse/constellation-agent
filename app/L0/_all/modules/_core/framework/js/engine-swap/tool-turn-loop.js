@@ -4,7 +4,13 @@
 //
 // What this module owns:
 //   - the loop shape and its termination conditions
-//   - the iteration cap and repeat-error surfacing carried over from v1.2
+//   - repeat-error surfacing carried over from v1.2
+//   - NO iteration ceiling (v1.6): the fork-born cap of 12 was removed at the
+//     owner's direction -- the upstream baseline had none, and a hard count
+//     ended healthy multi-step turns mid-work with no answer at all. A turn
+//     runs until the model answers, a call is held, the user stops it, or the
+//     transport fails; SILENCE is bounded by the surface's no-progress
+//     watchdog (turn-driver.js), not by a count here.
 //   - SEQUENTIAL parallel dispatch (P3): several calls in one turn are announced
 //     in ONE assistant message and executed one after another in the order the
 //     provider returned them, never concurrently. Every announced `tool_call_id`
@@ -21,9 +27,11 @@
 //     `argumentsComplete` verdict it produces.
 //   - rendering. The surface observes the loop through `onEvent`.
 //
-// Every exit is guaranteed: plain-text answer, iteration cap, stop request,
-// transport failure, or a held destructive call waiting for consent. There is no
-// path that spins.
+// Every exit is one of: plain-text answer, display refusal, stop request,
+// transport failure, or a held destructive call waiting for consent. The loop
+// sets no bound on how many iterations precede the exit (see the no-ceiling
+// note above); the driver's no-progress watchdog is what ends a turn that
+// goes silent.
 
 import {
   createAssistantTextMessage,
@@ -35,8 +43,6 @@ import { DISPATCH_OUTCOME, formatToolResultForModel } from "./dispatch-pipeline.
 import { formatHeldToolResult } from "./destructive-gate.js";
 import { createDisplayRefusalError, findDisplayClaim } from "./display-claim.js";
 
-export const TOOL_TURN_MAX_ITERATIONS = 12;
-
 export const TOOL_TURN_STOP_REASON = Object.freeze({
   ANSWERED: "answered",
   // BUG-008: the turn's own text claimed it was only SHOWING the action, so its
@@ -45,6 +51,13 @@ export const TOOL_TURN_STOP_REASON = Object.freeze({
   DISPLAY_REFUSED: "display-refused",
   ERROR: "error",
   HELD: "held",
+  // RETIRED (v1.6): the loop no longer ends this way -- its iteration ceiling
+  // was removed (see the module header). The word STAYS in this closed
+  // vocabulary for the same reason `stalled` lives here although the loop
+  // cannot produce it: `turn-log.js` mirrors this enum, a named test asserts
+  // the mirror equals it value for value, and the log's outcome list is
+  // append-only history -- a turn logged before v1.6 carries this word and
+  // must keep validating. Nothing returns it any more.
   ITERATION_CAP: "iteration-cap",
   // BUG-013: the turn stopped making progress and the surface's watchdog ended it.
   // The LOOP cannot produce this reason -- the loop is the thing that stopped
@@ -120,7 +133,6 @@ export async function runToolTurn({
   dispatch, // { dispatchToolCall, executeConfirmedHold }
   history = [], // canonical messages already prepared for the first request
   isStopRequested = () => false,
-  maxIterations = TOOL_TURN_MAX_ITERATIONS,
   onEvent = null,
   sendTurn,
   tools = []
@@ -166,7 +178,7 @@ export async function runToolTurn({
     lastErrorCount = 0;
   };
 
-  for (let iteration = 0; iteration < maxIterations; iteration += 1) {
+  for (let iteration = 0; ; iteration += 1) {
     if (isStopRequested()) {
       return Object.freeze({ messages: Object.freeze(messages), reason: TOOL_TURN_STOP_REASON.STOPPED, turns: Object.freeze(turns) });
     }
@@ -209,7 +221,17 @@ export async function runToolTurn({
     const usage = response?.usage && typeof response.usage === "object" ? response.usage : null;
 
     turns.push(Object.freeze({ iteration, text, toolCallCount: toolCalls.length, usage }));
-    emit({ iteration, text, toolCalls, type: "assistant-turn" });
+    // The provider request facts ride the event for the turn log (diagnostics,
+    // v1.6): host + HTTP status, report-only like `usage` above. A sender that
+    // cannot report them leaves the honest unknowns (`null` / `""`).
+    emit({
+      httpStatus: Number.isInteger(response?.httpStatus) ? response.httpStatus : null,
+      iteration,
+      providerHost: typeof response?.providerHost === "string" ? response.providerHost : "",
+      text,
+      toolCalls,
+      type: "assistant-turn"
+    });
 
     // No calls: this is the plain-text answer, and the loop is done.
     if (!toolCalls.length) {
@@ -445,11 +467,4 @@ export async function runToolTurn({
     }
 
   }
-
-  return Object.freeze({
-    answer: "",
-    messages: Object.freeze(messages),
-    reason: TOOL_TURN_STOP_REASON.ITERATION_CAP,
-    turns: Object.freeze(turns)
-  });
 }

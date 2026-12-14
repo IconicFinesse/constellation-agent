@@ -247,8 +247,9 @@ const REQUEST_MESSAGES = Object.freeze([
 ]);
 
 // First request narrates then calls the tool; every later request answers. A stub
-// that replayed the tool-call turn forever would loop until the iteration cap and
-// paint the same narration repeatedly -- a test bug that looks like a product bug.
+// that replayed the tool-call turn forever would loop without end (the loop has
+// no iteration cap) and paint the same narration repeatedly -- a test bug that
+// looks like a product bug.
 function respondNarrateThenAnswer() {
   return (index) =>
     createStreamResponse(index === 0 ? narratedToolTurnFrames() : answerFrames("Your notes say hello."));

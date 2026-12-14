@@ -420,7 +420,7 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
     //
     // WHY THE `finally` AND NOT THE RETURN: `runTier1ConversationTurn` has ONE exit for
     // a finished turn and a `finally` that every path crosses -- success, transport
-    // error, user stop, held, iteration cap, AND a thrown transport that never reaches
+    // error, user stop, held, AND a thrown transport that never reaches
     // a return statement at all. Recording the end there means a turn that dies cannot
     // leave a record permanently open, which a return-site record would.
     //
@@ -433,6 +433,15 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
     // started-without-finished against finished by id and sees the wedge.
     beginEngineTurnLog({ model = "", tier = "", wireMessageCount = 0 } = {}) {
       try {
+        // A record left open by a hold release whose continuation never settled
+        // (diagnostics, v1.6) is closed before a new turn overwrites the slot:
+        // an abandoned record that stayed `started` forever would read as a
+        // stall that never happened. `stopped` is the honest word for a record
+        // superseded by a later turn.
+        if (state.engineSwapTurnLog) {
+          driver.finishEngineTurnLog({ outcome: "stopped" });
+        }
+
         state.engineSwapTurnLog = {
           lastEventAt: Date.now(),
           record: createTurnLogRecord({ model, startedAt: Date.now(), tier })
@@ -453,6 +462,66 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
 
     recordEngineTurnLogEvent(event) {
       try {
+        const eventType = String(event?.type || "");
+
+        // HOLD RELEASE (diagnostics, v1.6). A held call settles AFTER its turn's
+        // record has finished, so this event is the one place a record is OPENED
+        // outside a turn: the release step heads the record of the turn that
+        // executes the released call — the post-hold continuation, whose loop
+        // events then append to the same record through the ordinary path below
+        // until the session reports it settled. A DENY or CANCEL has no
+        // executing turn after it, so its record opens and closes here with the
+        // one step that tells the story; the step's own `status` carries the
+        // real outcome (`denied` / `cancelled`), and the record's outcome word
+        // is `stopped` — the consent question ended without execution. A hold
+        // can only exist on a Tier 1 session, so the tier is derived, not read.
+        if (eventType === TURN_LOG_STEP_TYPE.HOLD_RELEASED) {
+          const step = turnLogStepFromEvent(event, { durationMs: 0 });
+
+          if (!step) {
+            return;
+          }
+
+          if (!state.engineSwapTurnLog) {
+            driver.beginEngineTurnLog({
+              model: String(event?.model || inputs.settings().model || ""),
+              tier: "tier1"
+            });
+          }
+
+          const active = state.engineSwapTurnLog;
+
+          if (!active) {
+            return;
+          }
+
+          appendTurnLogStep(active.record, step);
+          active.lastEventAt = Date.now();
+
+          if (String(event?.release || "") !== "confirmed") {
+            driver.finishEngineTurnLog({ outcome: "stopped", toolCount: 0, turns: [], wireMessageCount: 0 });
+          }
+
+          return;
+        }
+
+        // The post-hold continuation settled (diagnostics, v1.6): close the
+        // record the release opened, with the continuation's own outcome and
+        // turn records. No open record means the signal is ignored — a
+        // continuation nobody logged stays unlogged.
+        if (eventType === "continuation-settled") {
+          if (state.engineSwapTurnLog) {
+            driver.finishEngineTurnLog({
+              outcome: String(event?.status || ""),
+              toolCount: Number(event?.toolCount) || 0,
+              turns: Array.isArray(event?.turns) ? event.turns : [],
+              wireMessageCount: Number(event?.wireMessageCount) || 0
+            });
+          }
+
+          return;
+        }
+
         const active = state.engineSwapTurnLog;
 
         if (!active) {
@@ -1065,12 +1134,12 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
       } finally {
         // ENGINE TURN LOG (P7-1): ONE guaranteed exit. This `finally` is why the record is
         // finished HERE and not at a return site -- success, transport error, user stop, a
-        // held destructive call, the iteration cap AND a thrown transport all cross this
+        // held destructive call AND a thrown transport all cross this
         // line, and a record left open by the one path that never returns would be the
         // same stranding defect the preview slot was fixed for. Delivered fire-and-forget:
         // nothing is awaited, so logging cannot delay the turn either.
         // THE WATCHDOG DIES WITH THE TURN (BUG-013). Success, stall, transport error,
-        // user stop, held, iteration cap and a thrown turn all cross this line, so no
+        // user stop, held and a thrown turn all cross this line, so no
         // timer can outlive the turn that armed it and fire into the next one.
         try {
           watchdog.disarm();
@@ -1089,7 +1158,7 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
           // Observation must never break a turn.
         }
 
-        // The preview dies with the turn. Commit, hold, error, stop, iteration cap and
+        // The preview dies with the turn. Commit, hold, error, stop and
         // a thrown transport all return through here, so a streamed reply the user
         // watched can never linger as a row that history does not contain.
         //
@@ -1324,7 +1393,7 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
           messageId: tailEntries[tailEntries.length - 1]?.id || ""
         });
       } else {
-        surface.setStatus(result?.status === "iteration-cap" ? "Stopped: the tool turn hit its iteration limit." : "The tool turn produced no answer.");
+        surface.setStatus("The tool turn produced no answer.");
       }
 
       surface.render();

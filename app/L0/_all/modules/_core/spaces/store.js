@@ -446,6 +446,15 @@ function ensureSpacesRuntimeNamespace() {
   }
 
   const previousNamespace = runtime.spaces && typeof runtime.spaces === "object" ? runtime.spaces : {};
+  // Every storage mutation returns the post-write space record; committing it
+  // into the mounted store before the call resolves is what makes the runtime
+  // read-your-writes (listWidgets/current reflect the write in the same agent
+  // block) without waiting for the decoupled refresh drain.
+  const commitPersistedSpaceRecord = (spaceRecord) => {
+    if (activeSpacesStore && spaceRecord?.id) {
+      activeSpacesStore.applyPersistedSpaceRecord(spaceRecord);
+    }
+  };
   const namespace = {
     ...previousNamespace,
     all: Array.isArray(previousNamespace.all) ? [...previousNamespace.all] : [],
@@ -453,9 +462,12 @@ function ensureSpacesRuntimeNamespace() {
     createSpace: async (options = {}) => {
       const createdSpace = await createSpace(options);
 
+      commitPersistedSpaceRecord(createdSpace);
+
       if (options.open !== false && globalThis.space.router) {
         await namespace.openSpace(createdSpace.id, {
-          replace: options.replace === true
+          replace: options.replace === true,
+          spaceRecord: createdSpace
         });
       }
 
@@ -484,6 +496,8 @@ function ensureSpacesRuntimeNamespace() {
         spaceId: targetSpaceId
       });
 
+      commitPersistedSpaceRecord(duplicatedSpace);
+
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(duplicatedSpace.id);
       }
@@ -493,9 +507,12 @@ function ensureSpacesRuntimeNamespace() {
     installExampleSpace: async (options = {}) => {
       const createdSpace = await installExampleSpaceFromStorage(options);
 
+      commitPersistedSpaceRecord(createdSpace);
+
       if (options.open !== false && globalThis.space.router) {
         await namespace.openSpace(createdSpace.id, {
-          replace: options.replace === true
+          replace: options.replace === true,
+          spaceRecord: createdSpace
         });
       }
 
@@ -513,7 +530,7 @@ function ensureSpacesRuntimeNamespace() {
     },
     items: Array.isArray(previousNamespace.items) ? [...previousNamespace.items] : [],
     listSpaces,
-    openSpace(spaceId, options = {}) {
+    openSpace: async (spaceId, options = {}) => {
       const normalizedSpaceId = normalizeOptionalSpaceId(spaceId);
 
       if (!normalizedSpaceId) {
@@ -524,9 +541,27 @@ function ensureSpacesRuntimeNamespace() {
         throw new Error("Router runtime is not available.");
       }
 
-      return options.replace
-        ? globalThis.space.router.replaceTo(SPACES_ROUTE_PATH, { params: { id: normalizedSpaceId } })
-        : globalThis.space.router.goTo(SPACES_ROUTE_PATH, { params: { id: normalizedSpaceId } });
+      const navigationResult = options.replace
+        ? await globalThis.space.router.replaceTo(SPACES_ROUTE_PATH, { params: { id: normalizedSpaceId } })
+        : await globalThis.space.router.goTo(SPACES_ROUTE_PATH, { params: { id: normalizedSpaceId } });
+
+      // Settle the current-space pointer before resolving: the route reaction
+      // (refreshFromRoute -> loadCurrentSpace) still owns rendering, but
+      // callers that read space.current/currentId right after this await must
+      // already see the opened space. The commit reads records only — it
+      // never renders or replays a widget — and its failure must not fail a
+      // navigation that already succeeded, so it is logged, not thrown.
+      if (activeSpacesStore) {
+        try {
+          await activeSpacesStore.commitCurrentSpace(normalizedSpaceId, options.spaceRecord || null);
+        } catch (error) {
+          logSpacesError("openSpace current-space commit failed", error, {
+            spaceId: normalizedSpaceId
+          });
+        }
+      }
+
+      return navigationResult;
     },
     readSpace,
     repositionCurrentSpace: async (options = {}) => {
@@ -558,6 +593,8 @@ function ensureSpacesRuntimeNamespace() {
         spaceId: targetSpaceId
       });
 
+      commitPersistedSpaceRecord(savedSpace);
+
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
           captureThumbnail: true
@@ -580,6 +617,8 @@ function ensureSpacesRuntimeNamespace() {
         spaceId: targetSpaceId,
         widgetId: request.widgetId ?? request.id
       });
+
+      commitPersistedSpaceRecord(result.space);
 
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
@@ -615,6 +654,8 @@ function ensureSpacesRuntimeNamespace() {
         widgetPositions: currentSpace.widgetPositions,
         widgetSizes: currentSpace.widgetSizes
       });
+
+      commitPersistedSpaceRecord(savedSpace);
 
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
@@ -678,6 +719,11 @@ function ensureSpacesRuntimeNamespace() {
       });
 
       if (activeSpacesStore) {
+        // The registry commit is synchronous state only (the deleted space
+        // leaves the list now); the rest of the post-removal settling stays
+        // decoupled on purpose, per the comment below.
+        activeSpacesStore.applyRemovedSpaceRecord(targetSpaceId);
+
         // Decoupled on purpose: removing a space must return its tool result as
         // soon as the tree is deleted. The list reload and the post-removal
         // route change are scheduled instead, because a route transition that
@@ -706,6 +752,8 @@ function ensureSpacesRuntimeNamespace() {
         spaceId: targetSpaceId
       });
 
+      commitPersistedSpaceRecord(result.space);
+
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
           captureThumbnail: true
@@ -727,6 +775,8 @@ function ensureSpacesRuntimeNamespace() {
         ...options,
         spaceId: targetSpaceId
       });
+
+      commitPersistedSpaceRecord(result.space);
 
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
@@ -763,6 +813,8 @@ function ensureSpacesRuntimeNamespace() {
               widgetIds: []
             };
 
+      commitPersistedSpaceRecord(result.space);
+
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
           captureThumbnail: true
@@ -785,6 +837,8 @@ function ensureSpacesRuntimeNamespace() {
         spaceId: targetSpaceId
       });
 
+      commitPersistedSpaceRecord(result.space);
+
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
           captureThumbnail: true,
@@ -802,6 +856,8 @@ function ensureSpacesRuntimeNamespace() {
     saveSpaceLayout: async (options = {}) => {
       const savedSpace = await saveSpaceLayout(options);
 
+      commitPersistedSpaceRecord(savedSpace);
+
       if (activeSpacesStore && options.refresh !== false) {
         void scheduleDecoupledSpacesRefresh(savedSpace.id, {
           captureThumbnail: true
@@ -812,6 +868,8 @@ function ensureSpacesRuntimeNamespace() {
     },
     saveSpaceMeta: async (options = {}) => {
       const savedSpace = await saveSpaceMeta(options);
+
+      commitPersistedSpaceRecord(savedSpace);
 
       if (activeSpacesStore && options.refresh !== false) {
         void scheduleDecoupledSpacesRefresh(savedSpace.id, {
@@ -834,6 +892,8 @@ function ensureSpacesRuntimeNamespace() {
         spaceId: targetSpaceId
       });
 
+      commitPersistedSpaceRecord(savedSpace);
+
       if (activeSpacesStore) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
           captureThumbnail: true
@@ -853,6 +913,8 @@ function ensureSpacesRuntimeNamespace() {
         ...(await applyAutoWidgetPlacementToRequest(options, targetSpaceId)),
         spaceId: targetSpaceId
       });
+
+      commitPersistedSpaceRecord(result.space);
 
       if (activeSpacesStore && options.refresh !== false) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
@@ -879,6 +941,8 @@ function ensureSpacesRuntimeNamespace() {
         ...options,
         spaceId: targetSpaceId
       });
+
+      commitPersistedSpaceRecord(result.space);
 
       if (activeSpacesStore && options.refresh !== false) {
         void scheduleDecoupledSpacesRefresh(targetSpaceId, {
@@ -2930,6 +2994,147 @@ function compileWidgetRenderer(spaceRecord, widgetRecord, widgetId) {
   return compiledRenderer;
 }
 
+// ---------------------------------------------------------------------------
+// The bounded widget render (BUG-013).
+//
+// A widget renderer is arbitrary stored code. It can await something that
+// never happens — a fetch whose promise never resolves, an event that never
+// fires — and so never settle. Every space replay awaits its renderers, so
+// one parked renderer used to park the whole replay forever: the awaited
+// reload seam (`reloadCurrentSpace`, `closeWidget`) never returned, and the
+// decoupled refresh drain's in-flight task never finished, which silently
+// killed that space's refreshes for the rest of the page session. The v1.5.1
+// decoupling took the replay off the agent turn's critical path; this bound
+// is what makes the replay itself always finish.
+//
+// The budget is generous on purpose. It exists to catch code that will NEVER
+// settle, not code that is merely slow: legitimate renderers fetch remote
+// data, sometimes through the runtime proxy. The tree's standard bound for
+// real work is 30 s (worker bootstrap, lock TTL, supervisor startup) and its
+// own name for a long wait is 60 s (the git-history LONG_WAIT_THRESHOLD_MS),
+// so a render gets the full 60 s — still far below the 270 s turn-level
+// no-progress watchdog, so a parked renderer surfaces as a named widget
+// render error long before the watchdog would have to speak for the turn.
+const WIDGET_RENDER_BUDGET_MS = 60_000;
+
+// The load token is a plain counter with no settle event to await, so the
+// bounded wait polls it on this cadence and abandons the render as soon as a
+// newer load supersedes it instead of waiting out the budget.
+const WIDGET_RENDER_LOAD_TOKEN_POLL_MS = 100;
+
+let widgetRenderBudgetOverrideMs = null;
+
+function effectiveWidgetRenderBudgetMs() {
+  return widgetRenderBudgetOverrideMs ?? WIDGET_RENDER_BUDGET_MS;
+}
+
+// Test/diagnostic seam, in the family of readDecoupledSpacesRefreshDiagnostics
+// below: lets a suite shrink the render budget so a parked-renderer case runs
+// in milliseconds instead of sleeping for the production window. Passing null
+// (or anything that is not a positive finite number) restores the production
+// budget. Returns the budget now in effect.
+export function setWidgetRenderBudgetMs(value) {
+  const numeric = Number(value);
+
+  widgetRenderBudgetOverrideMs =
+    value !== null && Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
+
+  return effectiveWidgetRenderBudgetMs();
+}
+
+function formatWidgetRenderBudget(budgetMs) {
+  if (budgetMs < 1000) {
+    return `${budgetMs} milliseconds`;
+  }
+
+  const seconds = Math.round(budgetMs / 1000);
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
+}
+
+function createWidgetRenderTimeoutError(widgetId) {
+  return new Error(
+    `Widget "${widgetId}" renderer did not settle within ${formatWidgetRenderBudget(effectiveWidgetRenderBudgetMs())}, so the render was given up as failed. The widget's stored files were not changed; reload the widget to try rendering it again.`
+  );
+}
+
+// Disposes of a renderer result that arrived after its render was already
+// given up on (budget expired or load superseded), through the same disposal
+// the stale-token branch of renderWidgetCard performs for an in-time result:
+// a returned cleanup runs, a returned output is discarded. A cleanup that
+// throws here has no caller left to report to, so it is logged and swallowed
+// instead of floating as an unhandled rejection.
+function disposeLateWidgetRender(rendered) {
+  try {
+    if (typeof rendered === "function") {
+      rendered();
+      return;
+    }
+
+    if (rendered && typeof rendered === "object" && !Array.isArray(rendered) && typeof rendered.cleanup === "function") {
+      rendered.cleanup();
+    }
+  } catch (error) {
+    logSpacesError("late widget render cleanup failed", error);
+  }
+}
+
+// Awaits one widget renderer under the render budget. The outcome is a plain
+// record so the caller keeps owning the render contract:
+//   { status: "rendered", rendered }  the renderer settled within the budget
+//   { status: "error", error }        the renderer rejected within the budget
+//   { status: "timeout" }             the budget expired first
+//   { status: "superseded" }          a newer load bumped the load token first
+// On timeout and superseded the renderer promise is still out there; a
+// continuation is attached before returning so its eventual result is
+// disposed of (see disposeLateWidgetRender) and its eventual rejection is
+// swallowed rather than surfacing as an unhandled rejection for a render
+// nobody is waiting on anymore.
+async function awaitWidgetRenderer(rendererPromise, { loadToken, widgetId }) {
+  const outcome = await new Promise((resolve) => {
+    let decided = false;
+
+    const decide = (value) => {
+      if (decided) {
+        return;
+      }
+
+      decided = true;
+      clearTimeout(budgetTimer);
+      clearInterval(tokenPollTimer);
+      resolve(value);
+    };
+
+    const budgetTimer = setTimeout(() => {
+      decide({ status: "timeout" });
+    }, effectiveWidgetRenderBudgetMs());
+    // A pending render budget must never be what keeps a headless harness
+    // alive after its assertions finish; browsers return a plain number
+    // here and skip this.
+    budgetTimer.unref?.();
+
+    const tokenPollTimer = setInterval(() => {
+      if (loadToken !== activeSpacesStore?.widgetLoadToken) {
+        decide({ status: "superseded" });
+      }
+    }, WIDGET_RENDER_LOAD_TOKEN_POLL_MS);
+    tokenPollTimer.unref?.();
+
+    rendererPromise.then(
+      (rendered) => decide({ status: "rendered", rendered }),
+      (error) => decide({ status: "error", error })
+    );
+  });
+
+  if (outcome.status === "timeout" || outcome.status === "superseded") {
+    rendererPromise.then(
+      (lateRendered) => disposeLateWidgetRender(lateRendered),
+      () => {}
+    );
+  }
+
+  return outcome;
+}
+
 async function renderWidgetCard(spaceRecord, widgetId, skeleton, loadToken, layoutEntry, renderPhase = "render") {
   const widgetRecord = getWidgetRecord(spaceRecord, widgetId);
 
@@ -2950,7 +3155,27 @@ async function renderWidgetCard(spaceRecord, widgetId, skeleton, loadToken, layo
   runWidgetCleanup(skeleton);
   skeleton.renderTarget.replaceChildren();
 
-  const rendered = await renderer(skeleton.renderTarget, globalThis.space, context);
+  // The renderer runs under the render budget (see awaitWidgetRenderer): a
+  // renderer that never settles must fail this card as a render error through
+  // the caller's normal error path instead of parking the whole replay.
+  const renderOutcome = await awaitWidgetRenderer(
+    Promise.resolve(renderer(skeleton.renderTarget, globalThis.space, context)),
+    { loadToken, widgetId }
+  );
+
+  if (renderOutcome.status === "superseded") {
+    return;
+  }
+
+  if (renderOutcome.status === "timeout") {
+    throw createWidgetRenderTimeoutError(widgetId);
+  }
+
+  if (renderOutcome.status === "error") {
+    throw renderOutcome.error;
+  }
+
+  const rendered = renderOutcome.rendered;
 
   if (loadToken !== activeSpacesStore?.widgetLoadToken) {
     if (typeof rendered === "function") {
@@ -3725,6 +3950,135 @@ const spacesModel = {
     this.updateSpaceListEntry(spaceRecord);
     syncSpacesRuntimeState();
     this.queueCanvasViewportHeightSync();
+  },
+
+  upsertSpaceListEntry(spaceRecord) {
+    if (!spaceRecord?.id) {
+      return;
+    }
+
+    if (this.spaceList.some((entry) => entry?.id === spaceRecord.id)) {
+      this.updateSpaceListEntry(spaceRecord);
+      return;
+    }
+
+    const widgetIds = Array.isArray(spaceRecord.widgetIds) ? spaceRecord.widgetIds : [];
+    const widgetNames = widgetIds
+      .map((widgetId) => spaceRecord.widgets?.[widgetId]?.name || formatTitleFromId(widgetId))
+      .filter(Boolean);
+
+    this.spaceList = [
+      {
+        ...spaceRecord,
+        displayIcon: getSpaceDisplayIcon(spaceRecord),
+        displayIconColor: getSpaceDisplayIconColor(spaceRecord),
+        displayTitle: getSpaceDisplayTitle(spaceRecord),
+        hiddenWidgetCount: Math.max(0, widgetNames.length - 4),
+        thumbnailPath: String(spaceRecord.thumbnailPath || "").trim(),
+        thumbnailUrl: String(spaceRecord.thumbnailUrl || "").trim(),
+        updatedAtLabel: spaceRecord.updatedAt ? new Date(spaceRecord.updatedAt).toLocaleString() : "Unknown update time",
+        widgetCount: widgetIds.length,
+        widgetCountLabel: `${widgetIds.length} ${widgetIds.length === 1 ? "widget" : "widgets"}`,
+        widgetNames,
+        widgetPreviewNames: widgetNames.slice(0, 4)
+      },
+      ...this.spaceList
+    ];
+  },
+
+  // Read-your-writes commit for runtime-namespace mutations. The storage layer
+  // already returns the full post-write space record, so the store adopts that
+  // record immediately instead of waiting for the decoupled refresh drain to
+  // reload it from disk. This touches registry state only (current record,
+  // list entry, runtime sync) — it never renders, replays, or awaits a widget
+  // renderer, so the BUG-013 decoupling is unchanged. Metadata drafts are left
+  // alone on purpose: a widget write must not clobber an in-progress settings
+  // edit, and the record's saved meta fields still land on the record itself.
+  applyPersistedSpaceRecord(spaceRecord) {
+    if (!spaceRecord?.id) {
+      return;
+    }
+
+    if (spaceRecord.id === this.currentSpaceId && this.currentSpace) {
+      this.currentSpace = {
+        ...this.currentSpace,
+        ...spaceRecord,
+        thumbnailPath: String(spaceRecord.thumbnailPath || this.currentSpace.thumbnailPath || "").trim(),
+        thumbnailUrl: String(spaceRecord.thumbnailUrl || this.currentSpace.thumbnailUrl || "").trim(),
+        widgets: spaceRecord.widgets || this.currentSpace.widgets || {}
+      };
+      this.updateSpaceListEntry(this.currentSpace);
+    } else {
+      this.upsertSpaceListEntry(spaceRecord);
+    }
+
+    syncSpacesRuntimeState();
+  },
+
+  // Registry half of a space removal: the deleted space leaves the list (and
+  // therefore space.spaces.all/byId) as soon as the delete resolves. Clearing
+  // a removed CURRENT space and navigating away stay with handleRemovedSpace,
+  // whose route change is deliberately decoupled.
+  applyRemovedSpaceRecord(spaceId) {
+    const targetSpaceId = normalizeOptionalSpaceId(spaceId);
+
+    if (!targetSpaceId) {
+      return;
+    }
+
+    if (this.spaceList.some((entry) => entry?.id === targetSpaceId)) {
+      this.spaceList = this.spaceList.filter((entry) => entry?.id !== targetSpaceId);
+    }
+
+    syncSpacesRuntimeState();
+  },
+
+  // Navigation commit for openSpace/createSpace: settles the current-space
+  // pointer from the target's record as soon as the navigation call resolves,
+  // instead of whenever the route reaction gets around to loadCurrentSpace.
+  // This is the state half of loadCurrentSpace only — same pending-meta flush,
+  // same snapshot commit — with no load-token bump, no card cleanup, and no
+  // render: the route load that follows re-reads and renders as before, and
+  // an in-flight load for the same target is never invalidated by this commit.
+  async commitCurrentSpace(spaceId, knownRecord = null) {
+    const targetSpaceId = normalizeOptionalSpaceId(spaceId);
+
+    if (!targetSpaceId) {
+      return null;
+    }
+
+    if (this.currentSpaceId === targetSpaceId && this.currentSpace?.id === targetSpaceId) {
+      return this.currentSpace;
+    }
+
+    const startingSpaceId = this.currentSpaceId;
+
+    await this.flushCurrentSpaceMetaSave({
+      suppressErrors: true
+    });
+
+    const spaceRecord =
+      knownRecord?.id === targetSpaceId
+        ? {
+            ...knownRecord,
+            minimizedWidgetIds: Array.isArray(knownRecord.minimizedWidgetIds) ? knownRecord.minimizedWidgetIds : [],
+            widgetIds: Array.isArray(knownRecord.widgetIds) ? knownRecord.widgetIds : [],
+            widgetPositions:
+              knownRecord.widgetPositions && typeof knownRecord.widgetPositions === "object" ? knownRecord.widgetPositions : {},
+            widgets: knownRecord.widgets && typeof knownRecord.widgets === "object" ? knownRecord.widgets : {},
+            widgetSizes: knownRecord.widgetSizes && typeof knownRecord.widgetSizes === "object" ? knownRecord.widgetSizes : {}
+          }
+        : await readSpace(targetSpaceId);
+
+    // A newer navigation committed while this one was reading; do not let the
+    // older target land on top of it. The route load settles the final state.
+    if (this.currentSpaceId !== startingSpaceId && this.currentSpaceId !== targetSpaceId) {
+      return this.currentSpace;
+    }
+
+    this.upsertSpaceListEntry(spaceRecord);
+    this.applyCurrentSpaceSnapshot(spaceRecord);
+    return this.currentSpace;
   },
 
   async persistCurrentSpaceMeta() {

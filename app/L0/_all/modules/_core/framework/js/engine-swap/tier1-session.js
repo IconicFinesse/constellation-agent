@@ -38,6 +38,11 @@ export const TIER1_TURN_STATUS = Object.freeze({
   DISPLAY_REFUSED: "display-refused",
   ERROR: "error",
   HELD: "held",
+  // Retained with the loop's retired reason word (v1.6): the loop no longer
+  // ends at an iteration ceiling, but the status vocabulary stays total over
+  // the shared outcome words, so the word still maps to itself in
+  // `tier1StatusForReason` instead of falling through to `answered`, and
+  // historical turn-log records keep their meaning.
   ITERATION_CAP: "iteration-cap",
   // BUG-013: the user's turn stopped making progress and the surface watchdog ended
   // it. Its own status rather than `error` (nothing failed at the provider) and rather
@@ -120,10 +125,24 @@ export function usageOfLastTurn(turns) {
   return last?.usage && typeof last.usage === "object" ? last.usage : null;
 }
 
+// The provider request facts a transport attached to its result (diagnostics,
+// v1.6): the endpoint HOST and the HTTP status, read off whichever shape
+// arrived. Report-only like usage — nothing branches on them; they exist so the
+// loop can hand them to the turn log's `assistant-turn` step. An absent fact is
+// the honest unknown (`null` status, empty host), never a fabricated value.
+function providerFactsFromCompletion(payload) {
+  return {
+    httpStatus:
+      Number.isInteger(payload?.httpStatus) && payload.httpStatus >= 0 ? payload.httpStatus : null,
+    providerHost: typeof payload?.providerHost === "string" ? payload.providerHost : ""
+  };
+}
+
 export function extractToolCallsFromCompletion(payload) {
   if (Array.isArray(payload?.toolCalls)) {
     return Object.freeze({
       finishReason: String(payload?.finishReason || ""),
+      ...providerFactsFromCompletion(payload),
       text: typeof payload?.text === "string" ? payload.text : "",
       usage: usageFromCompletion(payload),
       toolCalls: Object.freeze(
@@ -149,6 +168,7 @@ export function extractToolCallsFromCompletion(payload) {
 
   return Object.freeze({
     finishReason: String(payload?.choices?.[0]?.finish_reason || ""),
+    ...providerFactsFromCompletion(payload),
     text,
     // The non-streamed body reports usage on the same standard block; the helper
     // normalizes it, and a body with no usage stays null (unknown, not a miss).
@@ -294,6 +314,39 @@ export function createTier1Session({
     return extractToolCallsFromCompletion(payload);
   }
 
+  // HOLD-RELEASE REPORTING (diagnostics, v1.6). The held turn's own record has
+  // already finished with outcome `held` by the time the human answers, so the
+  // release is reported through the SAME `onEvent` observer as a
+  // `hold-released` event, and the turn driver opens the record of the turn
+  // that executes the released call (the post-hold continuation) with this step
+  // at its head. Only facts the gate itself knows are reported: the gated
+  // tool's name, the actor word for HOW the hold settled, the wait between
+  // hold and settle, and the gated call's final status. Observation only — a
+  // reporting failure is swallowed here so it can never break a settle.
+  function emitSessionEvent(event) {
+    try {
+      onEvent?.(event);
+    } catch {
+      // Observation must never break a turn.
+    }
+  }
+
+  function emitHoldReleased({ actor = "", release = "", settled = null, status = "" } = {}) {
+    if (!settled) {
+      return;
+    }
+
+    emitSessionEvent({
+      actor,
+      model,
+      release,
+      status,
+      tool: String(settled.tool || ""),
+      type: "hold-released",
+      waitMs: Math.max(0, (Number(settled.resolvedAt) || 0) - (Number(settled.heldAt) || 0))
+    });
+  }
+
   const initialHistory = Array.isArray(initialMessages) && initialMessages.length
     ? Object.freeze([...initialMessages])
     : buildTier1History({ history, systemPrompt, userContent });
@@ -378,7 +431,18 @@ export function createTier1Session({
         return null;
       }
 
-      return pipeline.executeConfirmedHold(settled);
+      const executed = await pipeline.executeConfirmedHold(settled);
+
+      // The release is reported AFTER the execution so the step carries the
+      // gated call's REAL final status (`ok` / `error`), not the consent word.
+      emitHoldReleased({
+        actor: "user",
+        release: "confirmed",
+        settled,
+        status: String(executed?.status || "")
+      });
+
+      return executed;
     },
 
     // Resumes the loop after a hold was settled. `messages` is the message list the
@@ -400,6 +464,17 @@ export function createTier1Session({
             content: String(toolResultText)
           });
         } else {
+          // The continuation never ran, but a release record may be open waiting
+          // for exactly this signal (diagnostics, v1.6): settle it as the error
+          // it is rather than leaving the trail open.
+          emitSessionEvent({
+            status: TIER1_TURN_STATUS.ERROR,
+            toolCount: assembled.tools.length,
+            turns: [],
+            type: "continuation-settled",
+            wireMessageCount: base.length
+          });
+
           return Object.freeze({
             answer: "",
             messages: Object.freeze(base),
@@ -428,6 +503,20 @@ export function createTier1Session({
         tools: assembled.tools
       });
 
+      const status = tier1StatusForReason(outcome.reason);
+
+      // The continuation's turn-log record (opened by the `hold-released` event
+      // above) closes HERE, with the continuation's own outcome and turn records
+      // (diagnostics, v1.6). The driver ignores the signal when no record is
+      // open, so a continuation nobody logged stays unlogged.
+      emitSessionEvent({
+        status,
+        toolCount: assembled.tools.length,
+        turns: outcome.turns,
+        type: "continuation-settled",
+        wireMessageCount: base.length
+      });
+
       return Object.freeze({
         answer: outcome.answer || "",
         messages: outcome.messages,
@@ -436,7 +525,7 @@ export function createTier1Session({
         // `answered ? answered : held` reported any non-answer (a BUG-008 display
         // refusal included) as a HOLD, which would paint a consent bar for a turn
         // that refused. A refusal and a hold are different outcomes by contract.
-        status: tier1StatusForReason(outcome.reason),
+        status,
         turns: outcome.turns
       });
     },
@@ -450,12 +539,33 @@ export function createTier1Session({
 
     // Denying: no execution, structured policy result.
     denyHeld() {
-      return gate.deny();
+      const settled = gate.deny();
+
+      emitHoldReleased({
+        actor: "user",
+        release: "denied",
+        settled,
+        status: "denied"
+      });
+
+      return settled;
     },
 
     // Session end / chat clear / stop: guaranteed exit from the hold state.
     cancelHeld() {
-      return gate.cancelHeld();
+      const settled = gate.cancelHeld();
+
+      // The actor word is `cancelled`, not `user`: this exit fires on lifecycle
+      // paths (session end, chat clear) as well as on a stop press, and the one
+      // fact the code knows is that the hold was CANCELLED rather than decided.
+      emitHoldReleased({
+        actor: "cancelled",
+        release: "cancelled",
+        settled,
+        status: "cancelled"
+      });
+
+      return settled;
     }
   });
 }
