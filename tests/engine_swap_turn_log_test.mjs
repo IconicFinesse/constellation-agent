@@ -278,11 +278,18 @@ test("a plain answer turn records exactly one assistant-turn step", async () => 
   );
   assert.deepEqual(Object.keys(steps[0]).sort(), [
     "durationMs",
+    "httpStatus",
     "iteration",
+    "providerHost",
     "textChars",
     "toolCallCount",
     "type"
   ]);
+  // The scripted sender reports no provider facts, so the step carries the
+  // honest unknowns (diagnostics, v1.6): a NULL status, never a fabricated 0,
+  // and an empty host.
+  assert.equal(steps[0].httpStatus, null);
+  assert.equal(steps[0].providerHost, "");
   assert.equal(steps[0].iteration, 0);
   assert.equal(steps[0].textChars, "Hello there".length, "a LENGTH, never the text");
   assert.equal(steps[0].toolCallCount, 0);

@@ -6,6 +6,7 @@ This doc covers the frontend boot flow, the browser runtime namespace, and the l
 
 - `app/AGENTS.md`
 - `app/L0/_all/modules/_core/framework/AGENTS.md`
+- `app/L0/_all/modules/_core/diagnostics/AGENTS.md`
 - `app/L0/_all/modules/_core/file_explorer/AGENTS.md`
 - `app/L0/_all/modules/_core/login_hooks/AGENTS.md`
 - `app/L0/_all/modules/_core/router/AGENTS.md`
@@ -52,6 +53,7 @@ Logical paths stay stable even when the writable roots move:
 - when `CUSTOMWARE_GIT_HISTORY` is enabled, each writable `L1/<group>/` and `L2/<user>/` root may have its own local Git history repo managed by the server
 - L2 history intentionally ignores and preserves `metadata/password.json`, `metadata/logins.json`, and `metadata/user_crypto.json` so rollback does not alter current login, password, or wrapped browser-key state
 - the `#/time_travel` page defaults to the current user's `~` history and can switch to other write-accessible `L1` or `L2` local-history roots through a server-filtered repository picker
+- the `#/diagnostics` page is a read-only L0 surface over the caller's own engine turn log: it merges the log's started/finished record pairs in the browser, derives stalled turns from orphan starts, and reads per-surface model and endpoint-host facts from `~/config/onscreen-agent.yaml` and `~/config/admin-chat.yaml` without ever reading the files' key fields
 - rollback preserves newer commits in backend-owned history refs when possible so the Time Travel page can still show forward-travel options after moving back
 - Time Travel keeps the same diff, preview, rollback, and revert behavior through the shared history APIs even when the backend falls back from native Git to another supported local-history backend
 

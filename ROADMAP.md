@@ -34,6 +34,37 @@ honestly provide, contract decisions now and content decisions from use.
 The fork began at upstream commit `10f4ffd` (tag `baseline-2026-06-08`, the v0.66
 era). Everything below diverges from that point.
 
+### `v1.6.0` — Second Light
+
+The typed tool loop leaves beta: it is simply the engine now. This release is
+the proving that earned that — a diagnostics surface that shows what the engine
+actually did, the last known wedge closed at its mechanism, and a safeguard
+removed whose only demonstrated effect was ending good turns mid-work.
+
+- **Diagnostics.** A shipped module reads the content-free turn log: every
+  turn's outcome, iterations, dispatches and token usage, with stalled turns
+  visible as started records that never finished. Holds now record their
+  release — who approved, and how long the wait was — and model calls record
+  the provider host and HTTP status, so a failure upstream of the engine is
+  distinguishable from one inside it. The agent gets a matching skill: read
+  the trail before speculating.
+- **BUG-013 closed.** A space refresh awaited every widget renderer; one
+  renderer whose promise never settled parked the refresh forever. The
+  renderer await is now bounded at 60 seconds; on expiry the widget becomes
+  a named render error with the standard error placeholder, and the refresh
+  completes.
+- **The iteration cap is gone.** The 12-iteration ceiling arrived with the
+  engine swap; upstream never had one. It ended healthy turns mid-campaign
+  with no closing response, while the failure it imagined — a runaway loop
+  making steady progress forever — has never occurred in this codebase. The
+  stall watchdog remains the guard against the engine's real failure mode,
+  which is silence.
+- **Spaces read their own writes.** Space mutations and navigation now commit
+  the store's state from the write's own result before resolving:
+  `space.current` is the space just created or opened, and a widget list read
+  in the same breath includes the widget just written. The render refresh
+  stays decoupled — mutations wait for state, never for renders.
+
 ### `v1.5.1` — Engine Hardening (BETA)
 
 Six defects found in the `v1.5.0` beta window, all fixed at the mechanism rather

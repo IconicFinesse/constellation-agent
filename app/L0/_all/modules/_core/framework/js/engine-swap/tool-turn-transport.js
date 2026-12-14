@@ -38,6 +38,50 @@ import {
 import * as proxyUrl from "/modules/_core/framework/js/proxy-url.js";
 import { createStreamingToolCallAssembler } from "/modules/_core/framework/js/engine-swap/stream-assembly.js";
 
+// PROVIDER REQUEST FACTS (diagnostics, v1.6). A completed request knows two
+// content-free facts the turn log wants: the endpoint's HOST (never the path or
+// query, which can carry request-shaping detail) and the HTTP status the
+// provider answered with. They ride the transport's return value as
+// NON-ENUMERABLE properties — the same display-only channel the typed-result
+// payload uses — so every existing reader, serializer and shape assertion sees
+// exactly the value it saw before, while the session's completion parser can
+// still read them off the payload and hand them to the loop. A request that
+// FAILS carries no facts: it throws, and the failure (status included) reaches
+// the trail through the turn-error step instead.
+function providerHostOf(apiEndpoint) {
+  try {
+    return new URL(String(apiEndpoint || "")).host || "";
+  } catch {
+    return "";
+  }
+}
+
+function attachProviderFacts(result, { apiEndpoint = "", response = null } = {}) {
+  if (!result || typeof result !== "object") {
+    return result;
+  }
+
+  try {
+    Object.defineProperties(result, {
+      httpStatus: {
+        configurable: true,
+        enumerable: false,
+        value: Number.isInteger(response?.status) ? response.status : null
+      },
+      providerHost: {
+        configurable: true,
+        enumerable: false,
+        value: providerHostOf(apiEndpoint)
+      }
+    });
+  } catch {
+    // Facts are observability only: a result that refuses decoration still
+    // returns, and the log records the honest unknowns instead.
+  }
+
+  return result;
+}
+
 // Non-streamed completion used by the engine-swap Tier 1 tool loop.
 //
 // P2 shipped this as the ONLY tool-turn transport because the incremental reader
@@ -101,7 +145,7 @@ export async function completeToolTurnTransport({ requestBody, settings, signal 
       throw createUnsupportedCompletionBodyError(response, bodyText);
     }
 
-    return payload;
+    return attachProviderFacts(payload, { apiEndpoint, response });
 }
 
 // STREAMED tool turn (P3). This is the transport the Tier 1 loop uses now: the
@@ -229,7 +273,10 @@ export async function streamToolTurnTransport({
       );
     }
 
-    return assembled;
+    // The assembler's result is FROZEN, so the facts ride a shallow copy: every
+    // field a reader knows is carried over unchanged, and the two facts are
+    // attached non-enumerably (see `attachProviderFacts`).
+    return attachProviderFacts({ ...assembled }, { apiEndpoint, response });
 }
 
 function resolveToolTurnRequestUrl(apiEndpoint) {

@@ -216,6 +216,7 @@ Rules:
 - for remote HTTP data, use plain `fetch(...)` or `space.fetchExternal(...)`; do not hardcode third-party CORS proxy services in widget renderers because the runtime already falls back to `/api/proxy`
 - do not import required widget scripts, styles, fonts, or other non-data runtime assets from external CDNs in repo-owned widgets or bundled demo spaces; vendor required assets locally or use system/browser-native assets so offline app rendering still works
 - return a cleanup function when listeners, timers, or similar long-lived effects are attached
+- a renderer that never settles (a dead fetch, an event that never fires) is given up after a 60-second render budget: the card settles with the standard render-error state naming the widget, the rest of the space finishes loading, and the widget's stored files are unchanged — reloading the widget retries the render
 - widget size is capped at `24x24`
 - choose only the footprint the widget needs
 
@@ -245,6 +246,7 @@ Normal flow:
 Important protocol rules:
 
 - `readWidget(...)` and `listWidgets()` are discovery steps
+- store state is read-your-writes: when a mutation or navigation call (`renderWidget(...)`, `removeWidget(...)`, `createSpace(...)`, `openSpace(...)`, …) resolves, `space.current`/`currentId` and `listWidgets()` already reflect it in the same execution block; only the rendered readback (`Current Widget` envelope) still arrives with the refresh, so dependent edit decisions still stage to the next turn
 - the next dependent mutation should usually happen on the next turn, not in the same execution block
 - `readWidget(...)` returns numbered renderer lines for patch targeting
 - those numeric prefixes are display-only targets, not source text

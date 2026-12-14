@@ -20,6 +20,14 @@ import test from "node:test";
  *   2. the decoupled refresh is SCHEDULED and actually RUNS (not deleted);
  *   3. a mutation whose refresh can never settle still returns (bounded race),
  *      and that refresh stays recorded as in-flight rather than dropped.
+ *   4. the render replay itself is bounded (the render-budget half of the
+ *      BUG-013 fix): a renderer that never settles is given up after the
+ *      render budget everywhere the replay is awaited — the awaited reload
+ *      seam settles it as a named render error with the standard error
+ *      placeholder, the decoupled drain finishes its pass and the next
+ *      refresh renders for real, a slow-but-finite renderer still renders
+ *      its content, and a newer space load abandons a parked render
+ *      promptly instead of waiting out the budget.
  *
  * A node harness cannot reproduce the browser wedge itself; it can only prove
  * the ordering property that caused it.
@@ -734,6 +742,430 @@ test("a mutation whose refresh can never settle still returns instead of wedging
   }
 
   assert.ok(requestCount >= 1, "the stalled refresh must have actually started the never-settling work");
+});
+
+// ---------------------------------------------------------------------------
+// Render-budget cases (BUG-013). The probe renderer parks on a gate the case
+// controls and writes a label the case chooses, so a pass that rendered for
+// real is distinguishable from a pass that settled as an error. The render
+// budget is shrunk through the store's diagnostic seam; on the unpatched
+// store the seam does not exist, the shrink silently no-ops, and the wedge
+// cases below fail on their own terms because nothing ever settles.
+// ---------------------------------------------------------------------------
+
+function setRenderBudgetMs(value) {
+  return spacesStoreModule.setWidgetRenderBudgetMs?.(value);
+}
+
+function probeRendererSource(label) {
+  return [
+    "async (parent, currentSpace, ctx) => {",
+    "  globalThis.__renderBudgetProbe.calls += 1;",
+    "  await globalThis.__renderBudgetProbe.gate();",
+    `  parent.textContent = ${JSON.stringify(label)};`,
+    "}"
+  ].join("\n");
+}
+
+async function seedProbeSpace({ spaceId, title, label }) {
+  const created = await storage.createSpace({ id: spaceId, title });
+
+  await storage.upsertWidget({
+    cols: 6,
+    id: "w1",
+    name: "Probe",
+    renderer: probeRendererSource(label),
+    rows: 3,
+    spaceId: created.id
+  });
+
+  return created.id;
+}
+
+function installProbe() {
+  const probe = { calls: 0, gate: async () => {} };
+  globalThis.__renderBudgetProbe = probe;
+  return probe;
+}
+
+function subtreeText(element) {
+  if (!element) {
+    return "";
+  }
+
+  let text = String(element.textContent || "");
+
+  for (const child of element.children || []) {
+    text += subtreeText(child);
+  }
+
+  return text;
+}
+
+test("the awaited reload seam settles a parked renderer as a named render error instead of wedging (BUG-013)", async () => {
+  await mountStore();
+  const probe = installProbe();
+
+  const spaceId = await seedProbeSpace({ spaceId: "space-render-budget-reload", title: "Reload", label: "initial" });
+  await spacesStore.loadCurrentSpace(spaceId);
+  assert.equal(spacesStore.widgetCards.w1.renderTarget.textContent, "initial");
+  assert.equal(spacesStore.getWidgetRenderCheck("w1").status, "ok");
+
+  // An external edit changes the stored renderer, so the awaited reload must
+  // replay it — and the new renderer parks on a gate that never opens. This
+  // is the kept-awaited seam (`space.spaces.reloadCurrentSpace`) meeting the
+  // original wedge shape.
+  await storage.upsertWidget({
+    cols: 6,
+    id: "w1",
+    name: "Probe",
+    renderer: probeRendererSource("updated"),
+    rows: 3,
+    spaceId
+  });
+  probe.gate = () => new Promise(() => {});
+
+  setRenderBudgetMs(150);
+
+  try {
+    const outcome = await bounded(spacesRuntimeNamespace.reloadCurrentSpace(), 5000);
+    assert.equal(outcome.settled, true, "reloadCurrentSpace must settle even when a renderer never does");
+  } finally {
+    setRenderBudgetMs(null);
+    probe.gate = async () => {};
+  }
+
+  const check = spacesStore.getWidgetRenderCheck("w1");
+  assert.equal(check.status, "error", "the parked render must be recorded as a render error");
+  assert.match(check.message, /w1/u, "the recorded error must name the widget");
+  assert.match(check.message, /did not settle/u, "the recorded error must say the renderer never settled");
+
+  const skeleton = spacesStore.widgetCards.w1;
+  assert.equal(skeleton.card.classList.contains("is-error"), true, "the card must carry the error state");
+  assert.match(subtreeText(skeleton.renderTarget), /did not settle/u, "the card must show the error placeholder");
+});
+
+test("the decoupled refresh drain recovers after a parked renderer: the next refresh renders for real (BUG-013)", async () => {
+  await mountStore();
+  const probe = installProbe();
+
+  const spaceId = await seedProbeSpace({ spaceId: "space-render-budget-drain", title: "Drain", label: "initial" });
+  await spacesStore.loadCurrentSpace(spaceId);
+
+  const before = readDiagnostics();
+
+  // Pass 1: the mutation's decoupled refresh replays a renderer that never
+  // settles. Before the render bound existed, the drain's in-flight task
+  // parked here forever and every later refresh for this space was
+  // swallowed into the dead entry.
+  probe.gate = () => new Promise(() => {});
+  setRenderBudgetMs(150);
+
+  try {
+    const mutation = await bounded(
+      spacesRuntimeNamespace.upsertWidget({
+        cols: 6,
+        id: "w1",
+        name: "Probe",
+        refresh: true,
+        renderer: probeRendererSource("recovered"),
+        rows: 3,
+        spaceId
+      }),
+      3000
+    );
+    assert.equal(mutation.settled, true, "the mutation must still return immediately");
+
+    await waitUntil(
+      () => {
+        const diagnostics = readDiagnostics();
+        return diagnostics ? !diagnostics.pendingKeys.includes(spaceId) : false;
+      },
+      { label: "the first decoupled pass to finish despite the parked renderer", timeoutMs: 5000 }
+    );
+
+    assert.equal(
+      spacesStore.getWidgetRenderCheck("w1").status,
+      "error",
+      "pass 1 must record the parked render as an error"
+    );
+
+    // Pass 2: the renderer can settle now. A fresh mutation must schedule a
+    // NEW pass that actually renders, not disappear into the old entry.
+    probe.gate = async () => {};
+    const callsBeforePass2 = probe.calls;
+
+    const mutation2 = await bounded(
+      spacesRuntimeNamespace.upsertWidget({
+        cols: 6,
+        id: "w1",
+        name: "Probe",
+        refresh: true,
+        renderer: probeRendererSource("recovered"),
+        rows: 3,
+        spaceId
+      }),
+      3000
+    );
+    assert.equal(mutation2.settled, true, "the second mutation must return immediately");
+
+    await waitUntil(() => spacesStore.getWidgetRenderCheck("w1").status === "ok", {
+      label: "the second decoupled pass to render the widget for real",
+      timeoutMs: 5000
+    });
+
+    assert.ok(probe.calls > callsBeforePass2, "the second pass must execute the renderer again");
+    assert.equal(spacesStore.widgetCards.w1.renderTarget.textContent, "recovered");
+
+    // The render check flips inside the pass, before the drain loop's own
+    // bookkeeping lands; wait for the entry to drain so the completed/failed
+    // counts asserted below describe finished passes, not in-flight ones.
+    await waitUntil(
+      () => {
+        const diagnostics = readDiagnostics();
+        return diagnostics ? !diagnostics.pendingKeys.includes(spaceId) : false;
+      },
+      { label: "the second decoupled pass to finish", timeoutMs: 5000 }
+    );
+  } finally {
+    setRenderBudgetMs(null);
+    probe.gate = async () => {};
+  }
+
+  const after = readDiagnostics();
+
+  if (before && after) {
+    assert.ok(after.completed >= before.completed + 2, "both decoupled passes must complete");
+    assert.equal(after.failed, before.failed, "neither pass may fail the drain loop");
+  }
+});
+
+test("a slow-but-finite renderer still renders real content under the render budget (BUG-013)", async () => {
+  await mountStore();
+  const probe = installProbe();
+
+  const spaceId = await seedProbeSpace({ spaceId: "space-render-budget-control", title: "Control", label: "initial" });
+  await spacesStore.loadCurrentSpace(spaceId);
+
+  // The renderer takes real time (a slow fetch's worth) but settles well
+  // inside the budget: it must render its content, not an error placeholder.
+  // This case is green on both trees by design — it pins that the bound
+  // catches never-settling code without cutting slow code.
+  probe.gate = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  await storage.upsertWidget({
+    cols: 6,
+    id: "w1",
+    name: "Probe",
+    renderer: probeRendererSource("slow-but-real"),
+    rows: 3,
+    spaceId
+  });
+
+  setRenderBudgetMs(1000);
+
+  try {
+    const outcome = await bounded(spacesRuntimeNamespace.reloadCurrentSpace(), 5000);
+    assert.equal(outcome.settled, true, "the reload must settle");
+  } finally {
+    setRenderBudgetMs(null);
+    probe.gate = async () => {};
+  }
+
+  const check = spacesStore.getWidgetRenderCheck("w1");
+  assert.equal(check.status, "ok", "a renderer that settles inside the budget must record success");
+  assert.equal(spacesStore.widgetCards.w1.renderTarget.textContent, "slow-but-real");
+  assert.equal(spacesStore.widgetCards.w1.card.classList.contains("is-error"), false);
+});
+
+test("a newer space load abandons a parked render promptly instead of waiting out the budget (BUG-013)", async () => {
+  await mountStore();
+  const probe = installProbe();
+
+  const parkedSpaceId = await seedProbeSpace({ spaceId: "space-render-budget-superseded", title: "Parked", label: "parked" });
+  const nextSpaceId = await seedProbeSpace({ spaceId: "space-render-budget-next", title: "Next", label: "next" });
+
+  // Only the first render parks; every later render settles immediately.
+  let gateCalls = 0;
+  probe.gate = () => {
+    gateCalls += 1;
+    return gateCalls === 1 ? new Promise(() => {}) : Promise.resolve();
+  };
+
+  // A production-length budget proves the load-token race, not the clock,
+  // is what frees the superseded load.
+  setRenderBudgetMs(60000);
+
+  try {
+    const parkedLoad = spacesStore.loadCurrentSpace(parkedSpaceId);
+
+    await waitUntil(() => probe.calls >= 1, {
+      label: "the parked render to start",
+      timeoutMs: 5000
+    });
+
+    await spacesStore.loadCurrentSpace(nextSpaceId);
+
+    const outcome = await bounded(parkedLoad, 5000);
+    assert.equal(outcome.settled, true, "the superseded load must settle once a newer load replaces it");
+    assert.equal(spacesStore.currentSpaceId, nextSpaceId);
+  } finally {
+    setRenderBudgetMs(null);
+    probe.gate = async () => {};
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Read-your-writes cases (the spaces wart, observed live 2026-12-13). The
+// decoupled drain eventually reloads the store from disk, so a read in the
+// NEXT agent block was always correct; the wart is that a read in the SAME
+// block raced that drain. These cases assert on the store in the same tick
+// the mutation/navigation call resolves — no intervening awaits — so the
+// drain (whose list reload is multi-round-trip file I/O) cannot have landed
+// yet. They pass only if the call itself commits the state it wrote. On the
+// unpatched store every one of them fails: mutations committed nothing, and
+// openSpace committed nothing at all (the harness router is a no-op and the
+// route reaction is stubbed out, mirroring the production gap where the
+// pointer moved only when the route load happened to run).
+// ---------------------------------------------------------------------------
+
+function simpleRendererSource(label) {
+  return [
+    "async (parent) => {",
+    `  parent.textContent = ${JSON.stringify(label)};`,
+    "}"
+  ].join("\n");
+}
+
+test("createSpace settles space.current on the new space and a default-target renderWidget lands there (read-your-writes)", async () => {
+  await mountStore();
+  renderStats.gate = async () => {};
+
+  const previousSpaceId = await seedSpace({ spaceId: "space-ryw-previous", title: "Previous" });
+  await spacesStore.loadCurrentSpace(previousSpaceId);
+  assert.equal(spacesStore.currentSpaceId, previousSpaceId);
+
+  const created = await spacesRuntimeNamespace.createSpace({ title: "Read Your Writes" });
+
+  assert.equal(
+    spacesStore.currentSpaceId,
+    created.id,
+    "currentSpaceId must be the created space as soon as createSpace resolves"
+  );
+  assert.equal(
+    spacesRuntimeNamespace.currentId,
+    created.id,
+    "space.spaces.currentId must be the created space as soon as createSpace resolves"
+  );
+  assert.equal(
+    globalThis.space.current?.id,
+    created.id,
+    "space.current must be the created space as soon as createSpace resolves"
+  );
+
+  // No explicit spaceId: the write must target the NEW current space. In the
+  // live incident this call landed in the previous space and the agent had
+  // to remove and re-place the widget.
+  await spacesRuntimeNamespace.renderWidget({
+    cols: 6,
+    id: "ryw-marker",
+    name: "Marker",
+    renderer: simpleRendererSource("marker"),
+    rows: 3
+  });
+
+  await assert.doesNotReject(
+    fs.access(path.join(rootDir, "spaces", created.id, "widgets", "ryw-marker.yaml")),
+    "the default-target widget must be written under the NEW space"
+  );
+  await assert.rejects(
+    fs.access(path.join(rootDir, "spaces", previousSpaceId, "widgets", "ryw-marker.yaml")),
+    "the default-target widget must NOT be written under the previous space"
+  );
+});
+
+test("renderWidget resolves with the new widget already visible to an immediate listWidgets (read-your-writes)", async () => {
+  await mountStore();
+  renderStats.gate = async () => {};
+
+  const spaceId = await seedSpace({ spaceId: "space-ryw-list-after-write", title: "ListAfterWrite" });
+  await spacesStore.loadCurrentSpace(spaceId);
+
+  await globalThis.space.current.renderWidget({
+    cols: 6,
+    id: "ryw-added",
+    name: "Added",
+    renderer: simpleRendererSource("added"),
+    rows: 3
+  });
+
+  // Same-tick read: no awaits between the write resolving and this catalog.
+  const catalog = globalThis.space.current.listWidgets();
+  assert.match(catalog, /ryw-added/u, "an immediate listWidgets must include the just-rendered widget");
+  assert.ok(
+    spacesStore.currentSpace.widgetIds.includes("ryw-added"),
+    "the store's current record must include the just-rendered widget"
+  );
+});
+
+test("removeWidget resolves with the widget already gone from an immediate listWidgets (read-your-writes)", async () => {
+  await mountStore();
+  renderStats.gate = async () => {};
+
+  const spaceId = await seedSpace({ spaceId: "space-ryw-list-after-remove", title: "ListAfterRemove" });
+  await storage.upsertWidget({
+    cols: 6,
+    id: "w2",
+    name: "Doomed",
+    renderer: simpleRendererSource("doomed"),
+    rows: 3,
+    spaceId
+  });
+  await spacesStore.loadCurrentSpace(spaceId);
+  assert.match(globalThis.space.current.listWidgets(), /w2/u, "setup: w2 must be listed before the removal");
+
+  await globalThis.space.current.removeWidget("w2");
+
+  // Same-tick read: no awaits between the removal resolving and this catalog.
+  const catalog = globalThis.space.current.listWidgets();
+  assert.doesNotMatch(catalog, /w2/u, "an immediate listWidgets must exclude the just-removed widget");
+  assert.ok(
+    !spacesStore.currentSpace.widgetIds.includes("w2"),
+    "the store's current record must exclude the just-removed widget"
+  );
+});
+
+test("openSpace resolves with currentId already on the opened space (read-your-writes)", async () => {
+  await mountStore();
+  renderStats.gate = async () => {};
+
+  const firstSpaceId = await seedSpace({ spaceId: "space-ryw-open-from", title: "OpenFrom" });
+  const secondSpaceId = await seedSpace({ spaceId: "space-ryw-open-to", title: "OpenTo" });
+  await spacesStore.loadCurrentSpace(firstSpaceId);
+  assert.equal(spacesRuntimeNamespace.currentId, firstSpaceId);
+
+  await spacesRuntimeNamespace.openSpace(secondSpaceId);
+
+  assert.equal(
+    spacesStore.currentSpaceId,
+    secondSpaceId,
+    "currentSpaceId must be the opened space as soon as openSpace resolves"
+  );
+  assert.equal(
+    spacesRuntimeNamespace.currentId,
+    secondSpaceId,
+    "space.spaces.currentId must be the opened space as soon as openSpace resolves"
+  );
+  assert.equal(
+    globalThis.space.current?.id,
+    secondSpaceId,
+    "space.current must be the opened space as soon as openSpace resolves"
+  );
+  assert.match(
+    globalThis.space.current.listWidgets(),
+    /w1/u,
+    "the opened space's widgets must be readable immediately"
+  );
 });
 
 test.after(async () => {
