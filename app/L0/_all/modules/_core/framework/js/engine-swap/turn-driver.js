@@ -691,6 +691,13 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
       // it must never be killed as a stall. Reading the surface's own pending-hold
       // affordance here means no exit path can leave the exemption unset.
       //
+      // DISPATCHES ARE EXEMPT FOR THE SAME REASON (C4, AUD-ENGINE-STALL-002): the
+      // watchdog's jurisdiction is the model-call phases, where silence is the
+      // wedge's signature. A tool dispatch is silent for its whole duration BY
+      // DESIGN — a `run_code` build legitimately runs for minutes — so its duration
+      // must never read as a stall. The exemption is the in-flight count below,
+      // derived from the loop's own events at fire time, not a paired cleanup.
+      //
       // THE CLOCK IS INJECTABLE. Production passes nothing and `stall-watchdog.js` uses
       // real timers; a suite hands in a fake clock so it can advance 4.5 minutes
       // instantly. A watchdog whose own tests sleep for its window is a suite nobody runs,
@@ -705,6 +712,14 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
         }
       })();
 
+      // In-flight tool dispatches, counted from the loop's own events in the
+      // request wrapper below: `dispatch-start` opens one, `dispatch` closes it.
+      // Floored at zero so an unmatched close can never drive it negative. The
+      // accepted cost, stated plainly: a dispatch that never returns is never
+      // watchdog-killed — tool execution is outside the watchdog's jurisdiction,
+      // exactly as it was before the watchdog existed.
+      let dispatchesInFlight = 0;
+
       const watchdog = createStallWatchdog({
         cancel: watchdogClock.cancel,
         // `now` and `schedule` travel together: a clock that reports fake time while
@@ -714,7 +729,7 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
         schedule: watchdogClock.schedule,
         isExempt: () => {
           try {
-            return Boolean(surface.getPendingHold?.());
+            return Boolean(surface.getPendingHold?.()) || dispatchesInFlight > 0;
           } catch {
             return false;
           }
@@ -876,6 +891,15 @@ export function createTier1TurnDriver({ surface = {}, inputs = {} } = {}) {
         // them re-arms the full window. One wrapper, one meaning, and the chip-settle
         // handler and turn log still receive the untouched event.
         onEvent: (event) => {
+          // The dispatch bookkeeping the watchdog's exemption reads: a dispatch
+          // opens at `dispatch-start` and closes at its `dispatch` event, which
+          // the loop emits for every outcome — ok, error and held alike.
+          if (event?.type === "dispatch-start") {
+            dispatchesInFlight += 1;
+          } else if (event?.type === "dispatch") {
+            dispatchesInFlight = Math.max(0, dispatchesInFlight - 1);
+          }
+
           noteActivity();
 
           return onEvent(event);

@@ -34,6 +34,33 @@ honestly provide, contract decisions now and content decisions from use.
 The fork began at upstream commit `10f4ffd` (tag `baseline-2026-06-08`, the v0.66
 era). Everything below diverges from that point.
 
+### `v1.6.1` — Second Light, steadied
+
+A patch release that closes the stall investigation the Diagnostics module
+made possible. The agent audited its own freezes (AUD-ENGINE-STALL-001/002);
+each fix was verified against the failing shape before it shipped, and the
+last one was verified live on the maintainer's deployment.
+
+- **The wedge, at the mechanism.** A streamed model response that ended on
+  its completion marker never released its reader, so every such call leaked
+  a browser connection. Enough leaks and the next request never started —
+  no status, no step, no error, silence until the watchdog ended the turn.
+  The reader is now released on every exit path, and one malformed stream
+  frame is skipped instead of killing the turn that contains it.
+- **The trail keeps its evidence.** The engine turn log lived in the
+  server's transient temp root, whose janitor swept it mid-investigation —
+  totals were observed going 3 -> 11 -> 1 while the audit was reading them.
+  The trail now lives in durable server storage and carries its surviving
+  records forward, so a stall leaves a record that outlives the restart.
+- **The watchdog's jurisdiction.** The no-progress watchdog ended any turn
+  silent for a full window — including turns whose only silence was a tool
+  dispatch doing real work (a 290-second build was killed at 270). A
+  dispatch is now outside its jurisdiction, counted from the loop's own
+  dispatch events and exempted at fire time, the same discipline as a
+  pending consent hold. The window is unchanged and the watchdog itself is
+  untouched: silence around a model call still fires exactly as before.
+  Verified live: the same 290-second dispatch now completes.
+
 ### `v1.6.0` — Second Light
 
 The typed tool loop leaves beta: it is simply the engine now. This release is

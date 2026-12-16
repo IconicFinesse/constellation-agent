@@ -11,11 +11,23 @@
 //   grows without bound on a long-lived appliance is a disk leak wearing a feature's
 //   clothes. The trim is by LINE COUNT on the JSONL file, which is the same unit the
 //   reader uses, so the two cannot disagree about where the log starts.
+//
+//   DURABLE STORAGE (AUD-ENGINE-STALL-002, Fix 3). The trail lives under the
+//   server's durable data dir (the same root the auth keys resolve through
+//   `buildAuthDataDir`), NOT the runtime temp root. The temp root is
+//   janitor-swept: `server/lib/tmp` deletes every top-level entry older than
+//   25 minutes, and appending to `turns.jsonl` never refreshes the `engine-log`
+//   DIRECTORY's mtime, so the whole trail was deleted 25 minutes after its
+//   directory was created, however active it was — the self-clearing log the
+//   audit observed as totals of 3 -> 11 -> 1 -> 1. Records an older build wrote
+//   into the temp root are carried forward: reads fall back to the legacy file
+//   until the first append lands everything in the durable home.
 
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { SERVER_TMP_DIR } from "../config.js";
+import { PROJECT_ROOT, SERVER_TMP_DIR } from "../config.js";
+import { buildAuthDataDir } from "../lib/auth/keys_manage.js";
 import { createHttpError } from "../lib/customware/file_access.js";
 
 // Exported so the ring-buffer test asserts against the real constant instead of a
@@ -80,9 +92,19 @@ export const STEP_TYPES = Object.freeze([
 let writeQueue = Promise.resolve();
 
 function resolveLogDir(context) {
+  const dataDir =
+    typeof context?.dataDir === "string" && context.dataDir.trim() ? context.dataDir : buildAuthDataDir(PROJECT_ROOT);
+
+  return path.join(dataDir, "engine-log");
+}
+
+// The pre-Fix-3 home of the trail, inside the janitor-swept runtime temp root.
+// Read-only legacy: records stranded there stay readable (and are carried into
+// the durable home by the next append), but nothing is ever written there again.
+function resolveLegacyLogPath(context) {
   const tmpDir = typeof context?.tmpDir === "string" && context.tmpDir.trim() ? context.tmpDir : SERVER_TMP_DIR;
 
-  return path.join(tmpDir, "engine-log");
+  return path.join(tmpDir, "engine-log", "turns.jsonl");
 }
 
 // Exported for the test: it needs the SAME path the handler uses, and re-deriving it
@@ -331,12 +353,28 @@ async function readLines(filePath) {
   }
 }
 
+// The trail's lines, from the durable home when it exists. Before the first
+// post-Fix-3 append, the durable file does not exist yet and the records an
+// older build stranded in the legacy temp location are the trail — read them
+// there so they stay visible, and so the next append carries them forward.
+async function readLogLines(context) {
+  const filePath = resolveEngineLogPath(context);
+
+  try {
+    await fs.stat(filePath);
+  } catch {
+    return readLines(resolveLegacyLogPath(context));
+  }
+
+  return readLines(filePath);
+}
+
 async function appendTurnLogRecord(context, record) {
   const filePath = resolveEngineLogPath(context);
 
   await fs.mkdir(path.dirname(filePath), { recursive: true });
 
-  const lines = await readLines(filePath);
+  const lines = await readLogLines(context);
 
   lines.push(JSON.stringify(record));
 
@@ -380,7 +418,7 @@ export function readLimit(context) {
 
 export async function get(context) {
   const limit = readLimit(context);
-  const lines = await readLines(resolveEngineLogPath(context));
+  const lines = await readLogLines(context);
   const records = [];
 
   for (const line of lines.slice(-limit)) {
