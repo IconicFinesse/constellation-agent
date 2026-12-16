@@ -1,0 +1,26 @@
+# Constellation Agent 2.0 — Phase 0 habitat stack (template)
+# Doors: LAN + Tailscale only. Bind addresses come from the environment at the
+# deployment site (CA2_BIND_LAN / CA2_BIND_TAILNET) — this repo file carries no
+# private network addresses. No Cloudflare door in Phase 0 (plan decision P0-D2).
+# Everything else is Docker/Compose defaults — no added caps or limits.
+services:
+  ca2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ca2-habitat:0.1.0
+    container_name: constellation-agent-2
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "${CA2_BIND_LAN:?set CA2_BIND_LAN}:3220:3220"
+      - "${CA2_BIND_TAILNET:?set CA2_BIND_TAILNET}:3220:3220"
+    volumes:
+      - ca2_l1:/l1
+      - ca2_l2:/l2
+
+volumes:
+  ca2_l1:
+  ca2_l2:
