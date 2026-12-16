@@ -32,7 +32,7 @@ RUN mkdir -p /l1 /l2 /opt/ca \
 
 COPY --from=build /build/backend/dist /opt/ca/backend/dist
 COPY --from=build /build/window/dist /opt/ca/window/dist
-RUN echo "ca2-habitat 0.15.0" > /opt/ca/VERSION \
+RUN echo "ca2-habitat 0.16.0" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 

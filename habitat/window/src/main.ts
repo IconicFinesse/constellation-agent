@@ -337,17 +337,17 @@ async function renderShell(): Promise<void> {
           deltaBuf += evt.text;
           if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
         } else if (evt.type === 'dispatch-start') {
-          const chip = el('span', 'chip', `⏳ ${String(evt.name ?? 'tool')}…`);
+          const chip = el('span', 'chip', `⏳ ${String(evt.tool ?? 'tool')}…`);
           chips.appendChild(chip);
           if (typeof evt.callId === 'string') chipByCall.set(evt.callId, chip);
         } else if (evt.type === 'dispatch') {
           const chip = (typeof evt.callId === 'string' && chipByCall.get(evt.callId)) || el('span', 'chip');
-          chip.textContent = `${evt.ok ? '✓' : '✗'} ${String(evt.name ?? 'tool')}`;
-          chip.classList.add(evt.ok ? 'ok' : 'bad');
+          chip.textContent = `${evt.status === 'ok' ? '✓' : '✗'} ${String(evt.tool ?? 'tool')}`;
+          chip.classList.add(evt.status === 'ok' ? 'ok' : 'bad');
           if (!chip.parentElement) chips.appendChild(chip);
         } else if (evt.type === 'hold') {
           const chip = el('span', 'chip held');
-          const label = el('span', '', `⏸ held for approval: ${String(evt.name ?? 'tool')} `);
+          const label = el('span', '', `⏸ held for approval: ${String(evt.tool ?? 'tool')} `);
           const okBtn = el('button', 'chip-btn', 'Approve') as HTMLButtonElement;
           const noBtn = el('button', 'chip-btn', 'Deny') as HTMLButtonElement;
           const callId = String(evt.callId ?? '');
@@ -366,8 +366,8 @@ async function renderShell(): Promise<void> {
           const chip = typeof evt.callId === 'string' ? holdChipByCall.get(evt.callId) : undefined;
           if (chip) {
             chip.classList.remove('held');
-            chip.classList.add(evt.decision === 'approved' ? 'ok' : 'bad');
-            chip.textContent = `${evt.decision === 'approved' ? '✓ approved' : '✗ denied'}: ${String(evt.name ?? 'tool')}`;
+            chip.classList.add(evt.approved ? 'ok' : 'bad');
+            chip.textContent = `${evt.approved ? '✓ approved' : '✗ denied'}: ${String(evt.tool ?? 'tool')}`;
           }
           void renderHolds();
         } else if (evt.type === 'turn-error') {

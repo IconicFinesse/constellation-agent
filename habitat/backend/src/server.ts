@@ -154,7 +154,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
     };
     try {
       if (url.pathname === '/health') {
-        return json(200, { ok: true, service: 'constellation-agent-2', phase: 2, step: 6, image: versionMarker(), authConfigured: isConfigured(l1Dir) });
+        return json(200, { ok: true, service: 'constellation-agent-2', phase: 2, step: 7, image: versionMarker(), authConfigured: isConfigured(l1Dir) });
       }
       if (url.pathname === '/' && req.method === 'GET') {
         // The window (Phase 2) is the front door. The Phase 1 harness stays
@@ -192,7 +192,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
       }
       if (url.pathname.startsWith('/api/')) {
         if (!verifyToken(l1Dir, bearer(req))) return json(401, { ok: false, error: 'unauthenticated' });
-        if (url.pathname === '/api/me') return json(200, { ok: true, service: 'constellation-agent-2', phase: 2, step: 6, model: cfg.model });
+        if (url.pathname === '/api/me') return json(200, { ok: true, service: 'constellation-agent-2', phase: 2, step: 7, model: cfg.model });
         if (url.pathname === '/api/admin/provider' && req.method === 'GET') {
           return json(200, { ok: true, configured: isProviderConfigured(l1Dir), host: cfg.providerHost, model: cfg.model });
         }
