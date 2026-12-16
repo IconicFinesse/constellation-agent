@@ -1,7 +1,7 @@
-# Constellation Agent 2.0 — Phase 0 habitat stack (template)
+# Constellation Agent 2.0 — habitat stack (template)
 # Doors: LAN + Tailscale only. Bind addresses come from the environment at the
 # deployment site (CA2_BIND_LAN / CA2_BIND_TAILNET) — this repo file carries no
-# private network addresses. No Cloudflare door in Phase 0 (plan decision P0-D2).
+# private network addresses. No Cloudflare door (plan decision P0-D2).
 # Everything else is Docker/Compose defaults — no added caps or limits.
 services:
   ca2:
@@ -14,12 +14,48 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    environment:
+      - RUNNER_URL=http://runner:3300
+    depends_on:
+      - runner
     ports:
       - "${CA2_BIND_LAN:?set CA2_BIND_LAN}:3220:3220"
       - "${CA2_BIND_TAILNET:?set CA2_BIND_TAILNET}:3220:3220"
     volumes:
       - ca2_l1:/l1
       - ca2_l2:/l2
+    networks:
+      - default
+      - sandbox-ctrl
+
+  # Sandbox runner sidecar (Phase 1 Step 5): the ONLY component with the
+  # Docker socket. No published ports — reachable solely on the internal
+  # sandbox-ctrl network, where policy is enforced (see runner/runner.mjs).
+  runner:
+    build:
+      context: ./runner
+      dockerfile: Dockerfile
+    image: ca2-runner:0.1.0
+    container_name: constellation-agent-2-runner
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - sandbox-ctrl
+
+  # Sandbox image builder: builds ca2-sandbox (what run_code tasks run in).
+  # Never runs as a service — `docker compose build sandbox-image` only.
+  sandbox-image:
+    build:
+      context: ./sandbox
+      dockerfile: Dockerfile
+    image: ca2-sandbox:0.1.0
+    profiles: ["build-only"]
+    command: ["true"]
+
+networks:
+  sandbox-ctrl:
+    internal: true
 
 volumes:
   ca2_l1:

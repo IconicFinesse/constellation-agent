@@ -1,0 +1,74 @@
+// Dispatch: one tool call's lifecycle — gate (if gated), execute under the
+// tool's own manifest timeout, report. There is deliberately NO global
+// watchdog here: each manifest carries its timeout, and a turn's length is
+// the sum of its parts, never a guillotine (Brauk's ruling from v1).
+import { ToolManifest, ToolContext } from './tools';
+import { GateBroker } from './gate';
+import { TrailStep } from './types';
+
+export interface DispatchEvents {
+  onDispatchStart: (tool: string, callId: string) => void;
+  onHold: (tool: string, callId: string, reason: string) => void;
+  onHoldReleased: (tool: string, callId: string, actor: string, waitMs: number, approved: boolean) => void;
+  onDispatch: (tool: string, callId: string, status: string, durationMs: number) => void;
+}
+
+export interface DispatchOutcome {
+  resultText: string;
+  steps: TrailStep[];
+}
+
+export async function dispatchTool(
+  manifest: ToolManifest,
+  callId: string,
+  turnId: string,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+  gate: GateBroker,
+  events: DispatchEvents,
+  signal?: AbortSignal,
+): Promise<DispatchOutcome> {
+  const steps: TrailStep[] = [];
+  events.onDispatchStart(manifest.name, callId);
+
+  if (manifest.risk === 'gated') {
+    const reason = `${manifest.name} is a gated tool and needs approval before it runs`;
+    const holdStart = Date.now();
+    steps.push({ kind: 'hold', ts: holdStart, tool: manifest.name, status: reason });
+    events.onHold(manifest.name, callId, reason);
+    const approved = await gate.request({ callId, turnId, tool: manifest.name, args, reason, createdTs: holdStart }, signal);
+    const waitMs = Date.now() - holdStart;
+    steps.push({ kind: 'hold-released', ts: Date.now(), tool: manifest.name, status: approved ? 'approved' : 'denied', durationMs: waitMs });
+    events.onHoldReleased(manifest.name, callId, 'admin', waitMs, approved);
+    if (!approved) {
+      events.onDispatch(manifest.name, callId, 'held', waitMs);
+      return { resultText: `The admin did not approve this ${manifest.name} call, so it did not run.`, steps };
+    }
+  }
+
+  const started = Date.now();
+  let status = 'ok';
+  let resultText: string;
+  let sandboxTaskId: string | null = null;
+  let sandboxExitCode: number | null = null;
+  try {
+    const raw = await Promise.race([
+      manifest.execute(args, ctx),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`tool timed out after ${manifest.timeoutMs}ms`)), manifest.timeoutMs)),
+    ]);
+    if (typeof raw === 'string') {
+      resultText = raw;
+    } else {
+      resultText = raw.text;
+      sandboxTaskId = raw.sandboxTaskId ?? null;
+      sandboxExitCode = raw.sandboxExitCode ?? null;
+    }
+  } catch (err) {
+    status = err instanceof Error && /timed out/.test(err.message) ? 'timeout' : 'error';
+    resultText = `Tool ${manifest.name} failed: ${err instanceof Error ? err.message : 'unknown error'}`;
+  }
+  const durationMs = Date.now() - started;
+  steps.push({ kind: 'dispatch', ts: Date.now(), tool: manifest.name, status, durationMs, sandboxTaskId, sandboxExitCode });
+  events.onDispatch(manifest.name, callId, status, durationMs);
+  return { resultText, steps };
+}

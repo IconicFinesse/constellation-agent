@@ -1,15 +1,27 @@
-# Constellation Agent 2.0 — habitat image skeleton (Phase 0)
+# Constellation Agent 2.0 — habitat image (Phase 0 skeleton; Phase 1 backend since Step 1)
 # L0: the shipped system layer. Replaced whole by an image update; never written at runtime.
 # Debian 13, headless, minimal — preconfigured for CA's job, not a general-purpose PC.
-FROM debian:13-slim
 
-# Backend runtime baked in (Phase 0 placeholder uses Node stdlib only, no npm deps).
-# Pinned by the base image digest at build time; package versions are Debian 13's.
+# --- build stage: compile the TypeScript backend (discarded after build) ---
+FROM debian:13-slim AS build
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends nodejs npm \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY backend/ ./
+RUN npm run build && npm test
+
+# --- runtime stage ---
+FROM debian:13-slim
+# Backend runtime: Node (Debian 13's packaged version). The backend uses Node
+# stdlib only — no node_modules ship in the runtime image.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
-# Non-root service user. The backend (Phase 1+) runs as this user, never root.
+# Non-root service user. The backend runs as this user, never root.
 RUN useradd --create-home --shell /usr/sbin/nologin ca
 
 # Trust zones: /l1 (admin config, root-owned, not writable by ca) and
@@ -18,12 +30,13 @@ RUN mkdir -p /l1 /l2 /opt/ca \
  && chown ca:ca /l2 \
  && chmod 755 /l1
 
-COPY placeholder/ /opt/ca/placeholder/
-RUN echo "ca2-habitat 0.1.1" > /opt/ca/VERSION \
+COPY --from=build /build/dist /opt/ca/backend/dist
+RUN echo "ca2-habitat 0.7.0" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 
 USER ca
 WORKDIR /opt/ca
 EXPOSE 3220
-CMD ["node", "/opt/ca/placeholder/server.js"]
+ENV L1_DIR=/l1 L2_DIR=/l2 PORT=3220
+CMD ["node", "/opt/ca/backend/dist/server.js"]

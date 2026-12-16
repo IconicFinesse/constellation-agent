@@ -1,0 +1,43 @@
+// Prompt prefix assembly — prefix-stable by construction (v1's F4 lesson,
+// designed-in): the system prefix is assembled from fixed parts and NEVER
+// rewritten mid-conversation. Skills and transient context append to history,
+// never to the prefix. The digest makes stability provable from the trail.
+import * as crypto from 'crypto';
+
+export interface PrefixParts {
+  identity: string;
+  model: string;
+  toolManifestDigest: string; // digest of the tool manifest set; '' until tools land (Step 4)
+}
+
+/** The L0 identity text. Deliberately small in Phase 1 — persona/identity
+ *  files in L1 are a later phase's surface; the shape is what matters here. */
+export const IDENTITY_V1 =
+  'You are Constellation Agent, an agent living in its own workspace. ' +
+  'You act through tools, you show your work, and you never claim an action ' +
+  'happened that the record does not show.';
+
+export function buildPrefix(parts: PrefixParts): { systemText: string; digest: string } {
+  const systemText = [parts.identity, `Model: ${parts.model}`, `Tools: ${parts.toolManifestDigest || 'none'}`].join('\n');
+  const digest = crypto.createHash('sha256').update(systemText).digest('hex').slice(0, 16);
+  return { systemText, digest };
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: string; // raw JSON string from the model; parsed at dispatch
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+}
+
+/** Assemble wire messages: stable prefix first, then history as-is.
+ *  History is never folded into the prefix — that is the whole point. */
+export function assembleMessages(systemText: string, history: ChatMessage[]): ChatMessage[] {
+  return [{ role: 'system', content: systemText }, ...history];
+}

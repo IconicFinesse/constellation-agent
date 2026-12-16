@@ -1,0 +1,87 @@
+// CA 2.0 engine contracts — the event vocabulary and trail record shape.
+// These types are the Phase 1 foundation: v1's audits (AUD-ENGINE-STALL-001/002,
+// AUD-PERF-001, bundle 1) are written in this vocabulary, and the trail's shape
+// bugs in v1 are why these contracts are typed and validated at runtime.
+
+export type TurnOutcome =
+  | 'answered'
+  | 'error'
+  | 'held'
+  | 'stalled'
+  | 'stopped'
+  | 'display-refused';
+
+/** Events emitted by the turn loop, in v1's proven vocabulary. */
+export type TurnEvent =
+  | { type: 'turn-start'; turnId: string; ts: number; sessionId: string; model: string }
+  | { type: 'assistant-turn'; turnId: string; ts: number; iteration: number }
+  | { type: 'assistant-delta'; turnId: string; ts: number; text: string }
+  | { type: 'dispatch-start'; turnId: string; ts: number; tool: string; callId: string }
+  | { type: 'dispatch'; turnId: string; ts: number; tool: string; callId: string; status: 'ok' | 'error' | 'held'; durationMs: number }
+  | { type: 'hold'; turnId: string; ts: number; tool: string; callId: string; reason: string }
+  | { type: 'hold-released'; turnId: string; ts: number; tool: string; callId: string; actor: string; waitMs: number; approved: boolean }
+  | { type: 'turn-end'; turnId: string; ts: number; outcome: TurnOutcome };
+
+/** Per-model-call facts. Every field is nullable-honest: null means the
+ *  provider reported nothing, which is a different fact from zero. */
+export interface ModelCallFacts {
+  ttftMs: number | null;
+  generationMs: number | null;
+  promptTokens: number | null;
+  cachedTokens: number | null;
+  completionTokens: number | null;
+  providerHost: string | null;
+  httpStatus: number | null;
+}
+
+/** One trail step — a dispatch, a model call, a hold, or a turn boundary. */
+export interface TrailStep {
+  kind: 'assistant-turn' | 'dispatch' | 'hold' | 'hold-released' | 'turn-error' | 'stalled';
+  ts: number;
+  tool?: string;
+  status?: string;
+  durationMs?: number;
+  call?: ModelCallFacts;
+  sandboxTaskId?: string | null;
+  sandboxExitCode?: number | null;
+}
+
+/** One finished (or started) turn record in the durable trail.
+ *  Started/finished pairing: a turn writes `started` before its first model
+ *  call and `finished` on completion, sharing turnId. An orphan `started`
+ *  record IS the stall signature. The trail is content-free by design:
+ *  timings, tool names, outcomes, sizes — never message text or prompts. */
+export interface TrailRecord {
+  turnId: string;
+  sessionId: string;
+  state: 'started' | 'finished';
+  startedTs: number;
+  endedTs: number | null;
+  outcome: TurnOutcome | null;
+  model: string;
+  iterations: number;
+  prefixDigest: string | null;
+  steps: TrailStep[];
+}
+
+const OUTCOMES: ReadonlySet<string> = new Set([
+  'answered', 'error', 'held', 'stalled', 'stopped', 'display-refused',
+]);
+
+/** Runtime validation for trail records — the server-side strictness v1
+ *  learned to add. Returns an error string, or null when the record is valid. */
+export function validateTrailRecord(r: unknown): string | null {
+  if (typeof r !== 'object' || r === null) return 'record is not an object';
+  const rec = r as Record<string, unknown>;
+  if (typeof rec.turnId !== 'string' || rec.turnId.length === 0) return 'turnId missing';
+  if (typeof rec.sessionId !== 'string') return 'sessionId missing';
+  if (rec.state !== 'started' && rec.state !== 'finished') return 'state invalid';
+  if (typeof rec.startedTs !== 'number') return 'startedTs invalid';
+  if (rec.endedTs !== null && typeof rec.endedTs !== 'number') return 'endedTs invalid';
+  if (rec.outcome !== null && (typeof rec.outcome !== 'string' || !OUTCOMES.has(rec.outcome))) return 'outcome invalid';
+  if (typeof rec.model !== 'string') return 'model missing';
+  if (typeof rec.iterations !== 'number' || rec.iterations < 0) return 'iterations invalid';
+  if (rec.prefixDigest !== null && typeof rec.prefixDigest !== 'string') return 'prefixDigest invalid';
+  if (!Array.isArray(rec.steps)) return 'steps missing';
+  return null;
+}
