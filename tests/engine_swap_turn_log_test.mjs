@@ -17,7 +17,7 @@
 // endpoint's own ring buffer, staged inside a `mkdtemp` tmpdir.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -454,13 +454,13 @@ test("the ring buffer keeps exactly the last 500 records", async (testContext) =
 
   // The REAL handler, through the REAL path resolution, into a hermetic tmpdir.
   for (let index = 0; index < 501; index += 1) {
-    const result = await post({ body: createRecord(index), tmpDir });
+    const result = await post({ body: createRecord(index), dataDir: tmpDir });
 
     assert.equal(result.ok, true);
     assert.equal(result.stored, Math.min(index + 1, MAX_TURN_LOG_RECORDS));
   }
 
-  const filePath = resolveEngineLogPath({ tmpDir });
+  const filePath = resolveEngineLogPath({ dataDir: tmpDir });
   assert.equal(filePath, path.join(tmpDir, "engine-log", "turns.jsonl"), "the documented storage path");
 
   const contents = await readFile(filePath, "utf8");
@@ -479,7 +479,7 @@ test("the ring buffer keeps exactly the last 500 records", async (testContext) =
   );
 
   // The read side sees the same window, newest last, capped by `limit`.
-  const read = await get({ params: { limit: "3" }, tmpDir });
+  const read = await get({ params: { limit: "3" }, dataDir: tmpDir });
 
   assert.equal(read.ok, true);
   assert.equal(read.total, MAX_TURN_LOG_RECORDS);
@@ -502,12 +502,12 @@ test("a concurrent burst of appends still trims to exactly 500 records", async (
   const writes = [];
 
   for (let index = 0; index < 510; index += 1) {
-    writes.push(post({ body: createRecord(index), tmpDir }));
+    writes.push(post({ body: createRecord(index), dataDir: tmpDir }));
   }
 
   await Promise.all(writes);
 
-  const read = await get({ params: { limit: String(MAX_TURN_LOG_RECORDS) }, tmpDir });
+  const read = await get({ params: { limit: String(MAX_TURN_LOG_RECORDS) }, dataDir: tmpDir });
 
   assert.equal(read.total, MAX_TURN_LOG_RECORDS, "interleaved appends must not lose the trim");
 
@@ -536,23 +536,23 @@ test("the endpoint rejects a malformed payload with 400 and stores nothing", asy
     return true;
   };
 
-  await assert.rejects(() => post({ body: null, tmpDir }), isBadRequest);
-  await assert.rejects(() => post({ body: { steps: [] }, tmpDir }), isBadRequest);
+  await assert.rejects(() => post({ body: null, dataDir: tmpDir }), isBadRequest);
+  await assert.rejects(() => post({ body: { steps: [] }, dataDir: tmpDir }), isBadRequest);
   await assert.rejects(
-    () => post({ body: { ...createRecord(1), outcome: "invented" }, tmpDir }),
+    () => post({ body: { ...createRecord(1), outcome: "invented" }, dataDir: tmpDir }),
     isBadRequest
   );
-  await assert.rejects(() => post({ body: { ...createRecord(1), steps: "nope" }, tmpDir }), isBadRequest);
+  await assert.rejects(() => post({ body: { ...createRecord(1), steps: "nope" }, dataDir: tmpDir }), isBadRequest);
   await assert.rejects(
     () =>
       post({
         body: { ...createRecord(1), steps: [{ type: "made-up-step" }] },
-        tmpDir
+        dataDir: tmpDir
       }),
     isBadRequest
   );
 
-  const read = await get({ tmpDir });
+  const read = await get({ dataDir: tmpDir });
 
   assert.equal(read.total, 0, "nothing malformed reached the file");
 });
@@ -573,14 +573,14 @@ test("the endpoint drops unknown keys instead of storing them", async (testConte
     steps: [{ ...createRecord(7).steps[0], leakedText: "ZMARKERsmuggledstep" }]
   };
 
-  await post({ body: smuggled, tmpDir });
+  await post({ body: smuggled, dataDir: tmpDir });
 
   const stored = await readFile(path.join(tmpDir, "engine-log", "turns.jsonl"), "utf8");
 
   assert.equal(stored.includes("ZMARKERsmuggledprompt"), false);
   assert.equal(stored.includes("ZMARKERsmuggledstep"), false);
 
-  const read = await get({ tmpDir });
+  const read = await get({ dataDir: tmpDir });
 
   assert.deepEqual(Object.keys(read.records[0]).sort(), [...REQUIRED_RECORD_FIELDS].sort());
 });
@@ -1036,10 +1036,10 @@ test("the endpoint stores status, turnId and usage, and preserves null as null",
     }
   };
 
-  await post({ body: started, tmpDir });
-  await post({ body: finished, tmpDir });
+  await post({ body: started, dataDir: tmpDir });
+  await post({ body: finished, dataDir: tmpDir });
 
-  const read = await get({ tmpDir });
+  const read = await get({ dataDir: tmpDir });
 
   assert.equal(read.records.length, 2);
   assert.equal(read.records[0].status, "started");
@@ -1070,14 +1070,14 @@ test("the endpoint refuses a started record that carries an outcome or usage", a
   // A finished-shaped record wearing a started label is exactly the confusion the status
   // field exists to prevent, so both halves are rejected.
   await assert.rejects(
-    () => post({ body: { ...createRecord(1), status: "started" }, tmpDir }),
+    () => post({ body: { ...createRecord(1), status: "started" }, dataDir: tmpDir }),
     isBadRequest
   );
   await assert.rejects(
     () =>
       post({
         body: { ...createRecord(1), outcome: "", status: "started", usage: { promptTokens: 1 } },
-        tmpDir
+        dataDir: tmpDir
       }),
     isBadRequest
   );
@@ -1097,11 +1097,110 @@ test("the endpoint drops unknown USAGE keys instead of storing them", async (tes
       ...createRecord(3),
       usage: { promptTokens: 5, smuggledPrompt: "ZMARKERusageprompt" }
     },
-    tmpDir
+    dataDir: tmpDir
   });
 
   const stored = await readFile(path.join(tmpDir, "engine-log", "turns.jsonl"), "utf8");
 
   assert.equal(stored.includes("ZMARKERusageprompt"), false);
   assert.equal(JSON.parse(stored.trim()).usage.smuggledPrompt, undefined);
+});
+
+// --- 5. durable storage (AUD-ENGINE-STALL-002, Fix 3) -----------------------
+// The trail used to live under the runtime temp root, whose janitor deletes
+// every top-level entry older than 25 minutes. Appending to turns.jsonl never
+// refreshes the engine-log DIRECTORY's mtime, so the whole trail was deleted
+// 25 minutes after its directory was created, however active it was — the
+// self-clearing log CA observed as totals of 3 -> 11 -> 1 -> 1.
+
+test("the trail lives in durable server storage, not the swept temp root", async (testContext) => {
+  const { post, resolveEngineLogPath } = await import("../server/api/engine_log.js");
+  const { PROJECT_ROOT, SERVER_TMP_DIR } = await import("../server/config.js");
+  const { buildAuthDataDir } = await import("../server/lib/auth/keys_manage.js");
+
+  const durablePath = path.join(buildAuthDataDir(PROJECT_ROOT), "engine-log", "turns.jsonl");
+
+  testContext.after(async () => {
+    // The production-shaped write below lands in this checkout's REAL durable
+    // home; remove only what this test put there.
+    try {
+      const contents = await readFile(durablePath, "utf8");
+
+      if (contents.includes("s-ring-900")) {
+        await rm(path.dirname(durablePath), { force: true, recursive: true });
+      }
+    } catch {
+      // Nothing was written.
+    }
+  });
+
+  // Default resolution (no override in the context): the server data dir,
+  // never the runtime temp root the janitor sweeps.
+  assert.equal(resolveEngineLogPath({}), durablePath);
+  assert.ok(
+    !resolveEngineLogPath({}).startsWith(SERVER_TMP_DIR),
+    "the trail must not resolve into the swept temp root"
+  );
+
+  // A PRODUCTION-shaped context: the router forwards the runtime tmpDir on
+  // every request. The trail must still land in durable storage.
+  const fakeTmp = await mkdtemp(path.join(os.tmpdir(), "space-engine-log-prod-"));
+
+  testContext.after(async () => {
+    await rm(fakeTmp, { force: true, recursive: true });
+  });
+
+  const result = await post({ body: createRecord(900), tmpDir: fakeTmp });
+
+  assert.equal(result.ok, true);
+
+  const durableContents = await readFile(durablePath, "utf8");
+
+  assert.ok(durableContents.includes("s-ring-900"), "the record landed in durable storage");
+  await assert.rejects(
+    readFile(path.join(fakeTmp, "engine-log", "turns.jsonl")),
+    "nothing was written into the temp root"
+  );
+});
+
+test("records stranded in the legacy temp location are carried into durable storage", async (testContext) => {
+  const { get, post } = await import("../server/api/engine_log.js");
+
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "space-engine-log-data-"));
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "space-engine-log-legacy-"));
+
+  testContext.after(async () => {
+    await rm(dataDir, { force: true, recursive: true });
+    await rm(tmpDir, { force: true, recursive: true });
+  });
+
+  const legacyPath = path.join(tmpDir, "engine-log", "turns.jsonl");
+
+  await mkdir(path.dirname(legacyPath), { recursive: true });
+  await writeFile(legacyPath, `${JSON.stringify(createRecord(901))}\n`, "utf8");
+
+  // A bare read already sees the stranded record.
+  const read = await get({ dataDir, params: { limit: "10" }, tmpDir });
+
+  assert.equal(read.total, 1);
+  assert.equal(read.records[0].sessionId, "s-ring-901");
+
+  // The next write carries the stranded record into the durable home; the
+  // legacy file is never rewritten.
+  await post({ body: createRecord(902), dataDir, tmpDir });
+
+  const durableContents = await readFile(path.join(dataDir, "engine-log", "turns.jsonl"), "utf8");
+  const durableLines = durableContents.split("\n").filter((line) => line.trim());
+
+  assert.equal(durableLines.length, 2);
+  assert.ok(durableContents.includes("s-ring-901"));
+  assert.ok(durableContents.includes("s-ring-902"));
+
+  const legacyAfter = await readFile(legacyPath, "utf8");
+
+  assert.equal(
+    legacyAfter.split("\n").filter((line) => line.trim()).length,
+    1,
+    "the legacy file is left exactly as found"
+  );
 });

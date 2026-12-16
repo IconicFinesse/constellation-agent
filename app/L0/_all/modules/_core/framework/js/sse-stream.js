@@ -218,7 +218,17 @@ export function parseEventBlock(eventBlock, onDelta, meta, onPayload = null) {
       return true;
     }
 
-    const payload = JSON.parse(value);
+    // ONE MALFORMED FRAME IS SKIPPED, NOT FATAL (AUD-ENGINE-STALL-001): a
+    // provider glitch in a single `data:` line must not destroy a turn whose
+    // remaining frames are valid.
+    let payload;
+
+    try {
+      payload = JSON.parse(value);
+    } catch {
+      continue;
+    }
+
     const delta = extractStreamingDelta(payload);
 
     noteCompletionPayload(meta, payload, delta);
@@ -242,36 +252,52 @@ export async function readStreamingResponse(response, onDelta, onPayload = null)
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    buffer += decoder.decode(value || new Uint8Array(), {
-      stream: !done
-    });
+  // THE READER IS RELEASED ON EVERY EXIT (AUD-ENGINE-STALL-001): the `[DONE]`
+  // early return, the natural end, a thrown frame parse, or an aborted read.
+  // Before this finally, the `[DONE]` path — the common success path — left
+  // the reader locked and its HTTP connection out of the browser's per-origin
+  // pool; enough leaked connections and the next `fetch()` never starts,
+  // which produces no status, no step and no error: total silence until the
+  // watchdog ends the turn. `cancel()` on a finished stream is a no-op, so
+  // the finally is safe on the success paths.
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), {
+        stream: !done
+      });
 
-    let boundary = buffer.indexOf("\n\n");
+      let boundary = buffer.indexOf("\n\n");
 
-    while (boundary !== -1) {
-      const eventBlock = buffer.slice(0, boundary).trim();
-      buffer = buffer.slice(boundary + 2);
+      while (boundary !== -1) {
+        const eventBlock = buffer.slice(0, boundary).trim();
+        buffer = buffer.slice(boundary + 2);
 
-      // `onPayload` is forwarded on BOTH callsites. Dropping it here was the P3
-      // audit blocker B1: the assembler then never saw a `tool_calls` fragment on a
-      // real streaming provider, so the turn ended as a blank answer.
-      if (eventBlock && parseEventBlock(eventBlock, onDelta, meta, onPayload)) {
+        // `onPayload` is forwarded on BOTH callsites. Dropping it here was the P3
+        // audit blocker B1: the assembler then never saw a `tool_calls` fragment on a
+        // real streaming provider, so the turn ended as a blank answer.
+        if (eventBlock && parseEventBlock(eventBlock, onDelta, meta, onPayload)) {
+          return finalizeCompletionResponseMeta(meta);
+        }
+
+        boundary = buffer.indexOf("\n\n");
+      }
+
+      if (done) {
+        const remaining = buffer.trim();
+
+        if (remaining) {
+          parseEventBlock(remaining, onDelta, meta, onPayload);
+        }
+
         return finalizeCompletionResponseMeta(meta);
       }
-
-      boundary = buffer.indexOf("\n\n");
     }
-
-    if (done) {
-      const remaining = buffer.trim();
-
-      if (remaining) {
-        parseEventBlock(remaining, onDelta, meta, onPayload);
-      }
-
-      return finalizeCompletionResponseMeta(meta);
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // A cancel on an already-closed stream is not a failure.
     }
   }
 }

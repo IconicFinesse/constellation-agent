@@ -936,3 +936,173 @@ test("the real onscreen store commits the stall notice and ends the submission s
     "a queued message is NOT sent into a chat whose last turn stalled"
   );
 });
+
+// -----------------------------------------------------------------------------------------
+// G. DISPATCHES ARE OUTSIDE THE WATCHDOG'S JURISDICTION (C4, AUD-ENGINE-STALL-002).
+// The watchdog judges the model-call phases, where silence is the wedge's signature. A
+// tool dispatch is silent for its whole duration BY DESIGN — CA's T2b experiment ran a
+// 290 s run_code in production and the watchdog killed it at exactly the window, while a
+// 200 s one survived. These cases script the loop's REAL event sequence (dispatch-start,
+// then the dispatch event when the call returns) over the fake clock.
+// -----------------------------------------------------------------------------------------
+const LONG_CALL = { arguments: "{}", id: "call-long", name: "run_code" };
+
+function answeredTurn() {
+  return {
+    result: {
+      answer: "built it",
+      messages: [{ content: "built it", role: "assistant" }],
+      status: "answered",
+      turns: []
+    },
+    session: {}
+  };
+}
+
+test("a dispatch longer than the window is not a stall (C4)", async () => {
+  const clock = createFakeClock();
+  const records = [];
+  const surface = createRecordingSurface();
+  const driver = createTier1TurnDriver({
+    inputs: createInputs({
+      clock,
+      records,
+      // The T2b shape: one model call, then a run_code that runs 290 s — past the
+      // 270 s window — then a final model call that answers.
+      runTier1Turn: async (request) => {
+        request.onEvent({ iteration: 0, text: "building", toolCalls: [LONG_CALL], type: "assistant-turn" });
+        request.onEvent({ call: LONG_CALL, position: 0, type: "dispatch-start" });
+        await clock.sleep(290000);
+        request.onEvent({
+          call: LONG_CALL,
+          outcome: { status: "ok" },
+          position: 0,
+          result: { content: "done", isError: false },
+          type: "dispatch"
+        });
+        request.onEvent({ iteration: 1, text: "finished", toolCalls: [], type: "assistant-turn" });
+
+        return answeredTurn();
+      }
+    }),
+    surface
+  });
+
+  const pending = driver.runTier1TurnAndCommit(REQUEST_MESSAGES, PREPARED, PLAN);
+
+  assert.ok(await waitUntilArmed(clock));
+
+  await clock.advanceAsync(290000);
+  await clock.advanceAsync(60000);
+
+  const outcome = await pending;
+
+  assert.equal(outcome, "complete", "a healthy long dispatch completes; it is not killed as a stall");
+  assert.equal(records.filter((record) => record.outcome === "stalled").length, 0, "no stalled record");
+  assert.equal(
+    surface.state.history.some((entry) => entry.kind === "turn-notice"),
+    false,
+    "no stall notice is committed"
+  );
+});
+
+test("silence AFTER a long dispatch still fires — the net stays where the wedge bit", async () => {
+  const clock = createFakeClock();
+  const records = [];
+  const surface = createRecordingSurface();
+  const driver = createTier1TurnDriver({
+    inputs: createInputs({
+      clock,
+      records,
+      runTier1Turn: async (request) => {
+        request.onEvent({ iteration: 0, text: "building", toolCalls: [LONG_CALL], type: "assistant-turn" });
+        request.onEvent({ call: LONG_CALL, position: 0, type: "dispatch-start" });
+        await clock.sleep(290000);
+        request.onEvent({
+          call: LONG_CALL,
+          outcome: { status: "ok" },
+          position: 0,
+          result: { content: "done", isError: false },
+          type: "dispatch"
+        });
+
+        // The NEXT model call never answers: the original wedge shape, now after a
+        // long dispatch instead of before one.
+        return new Promise(() => {});
+      }
+    }),
+    surface
+  });
+
+  const pending = driver.runTier1TurnAndCommit(REQUEST_MESSAGES, PREPARED, PLAN);
+  let settledWith = null;
+
+  pending.then((value) => {
+    settledWith = value;
+  });
+
+  assert.ok(await waitUntilArmed(clock));
+
+  // One full window elapses DURING the dispatch: the turn must still be alive.
+  await clock.advanceAsync(WINDOW_MS + 1000);
+  assert.equal(settledWith, null, "no stall is declared while a dispatch is in flight");
+
+  // The dispatch completes, then a full window of model-call silence: NOW it fires.
+  await clock.advanceAsync(290000 - WINDOW_MS - 1000 + WINDOW_MS + 1);
+
+  const outcome = await pending;
+
+  assert.equal(outcome, "stalled", "post-dispatch silence is still a stall");
+  assert.equal(records.filter((record) => record.outcome === "stalled").length, 1, "the stall is logged");
+});
+
+test("two long dispatches in one turn both survive", async () => {
+  const clock = createFakeClock();
+  const records = [];
+  const surface = createRecordingSurface();
+  const secondCall = { arguments: "{}", id: "call-long-2", name: "run_code" };
+  const driver = createTier1TurnDriver({
+    inputs: createInputs({
+      clock,
+      records,
+      runTier1Turn: async (request) => {
+        request.onEvent({ iteration: 0, text: "building", toolCalls: [LONG_CALL], type: "assistant-turn" });
+        request.onEvent({ call: LONG_CALL, position: 0, type: "dispatch-start" });
+        await clock.sleep(290000);
+        request.onEvent({
+          call: LONG_CALL,
+          outcome: { status: "ok" },
+          position: 0,
+          result: { content: "done", isError: false },
+          type: "dispatch"
+        });
+        request.onEvent({ iteration: 1, text: "more building", toolCalls: [secondCall], type: "assistant-turn" });
+        request.onEvent({ call: secondCall, position: 0, type: "dispatch-start" });
+        await clock.sleep(290000);
+        request.onEvent({
+          call: secondCall,
+          outcome: { status: "ok" },
+          position: 0,
+          result: { content: "done", isError: false },
+          type: "dispatch"
+        });
+        request.onEvent({ iteration: 2, text: "finished", toolCalls: [], type: "assistant-turn" });
+
+        return answeredTurn();
+      }
+    }),
+    surface
+  });
+
+  const pending = driver.runTier1TurnAndCommit(REQUEST_MESSAGES, PREPARED, PLAN);
+
+  assert.ok(await waitUntilArmed(clock));
+
+  await clock.advanceAsync(580000);
+  await clock.advanceAsync(60000);
+
+  const outcome = await pending;
+
+  assert.equal(outcome, "complete", "back-to-back long dispatches complete");
+  assert.equal(records.filter((record) => record.outcome === "stalled").length, 0);
+});

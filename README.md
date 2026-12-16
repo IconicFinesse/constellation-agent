@@ -145,17 +145,6 @@ the same contract upstream gave its users, now given by this fork.
 
 <!-- WHATS-NEW:START -->
 
-**`v1.5.1`**
-
-- Record the engine hardening beta in the roadmap and plan
-- Bump manifests to 1.5.1 for the engine hardening beta
-- Unref the watchdog timer so it never holds a process open
-- Fail visibly when a turn stops making progress
-- Refuse dispatch in a turn that claims display-only
-- Keep render refresh off the agent turn's critical path
-- Refuse deletions from run_code and route to the gated tool
-- Record turn starts and per-turn token usage
-
 **`v1.6.0`**
 
 - Record Second Light in the roadmap and plan
@@ -164,6 +153,14 @@ the same contract upstream gave its users, now given by this fork.
 - Remove the iteration cap so long turns finish their work
 - Record hold releases and provider facts in the engine turn log
 - Add the Diagnostics module and teach the agent to read the turn log
+
+**`v1.6.1`**
+
+- Dispatches are outside the watchdog's jurisdiction (C4)
+- Move the engine turn log to durable server storage (AUD-ENGINE-STALL-002)
+- Add durable-storage tests for the engine turn log (AUD-ENGINE-STALL-002)
+- Release the SSE reader on every exit and skip malformed frames (AUD-ENGINE-STALL-001)
+- Add reader-release tests for the SSE stream reader (AUD-ENGINE-STALL-001)
 
 _Newest releases only. The full per-release record lives in [`ROADMAP.md`](./ROADMAP.md). Generated from `baseline-2026-06-08..HEAD` by `packaging/scripts/whats-new.js`._
 <!-- WHATS-NEW:END -->

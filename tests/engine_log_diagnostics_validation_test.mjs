@@ -160,7 +160,7 @@ test("the new shapes round-trip through the endpoint's own storage", async () =>
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "engine-log-diagnostics-"));
 
   try {
-    const context = { body: null, params: {}, tmpDir };
+    const context = { body: null, params: {}, dataDir: tmpDir };
     const posted = baseRecord([
       {
         durationMs: 30,
