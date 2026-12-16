@@ -1,0 +1,167 @@
+/* CA 2.0 window — Phase 2 Step 6 design pass.
+   v1.6.1's visual language, ported per the Step 6 design package
+   (goal files: ca-2.0-step6-design-package.md). Skin only: tokens,
+   surfaces, decoration. §6 defaults applied: static starfield + glow
+   (no drift, no trails), v1 accents exact, system type stack, amber
+   holds, dark-only. Token names are v1's own (colors.css). */
+:root {
+  color-scheme: dark;
+  --color-canvas: #050816;
+  --color-canvas-elevated: #09111f;
+  --color-canvas-deep: #02050d;
+  --color-surface-1: #0d1628;
+  --color-surface-2: #121d33;
+  --color-surface-3: #182540;
+  --color-surface-glass: rgba(11, 18, 34, 0.78);
+  --color-border-soft: rgba(148, 167, 201, 0.16);
+  --color-border-strong: rgba(168, 186, 219, 0.28);
+  --color-text-primary: #f3f7ff;
+  --color-text-secondary: #b8c4da;
+  --color-text-tertiary: #8e9bb2;
+  --color-accent-primary: #7ddcff;
+  --color-accent-primary-strong: #94bcff;
+  --color-accent-primary-soft: rgba(125, 220, 255, 0.14);
+  --color-accent-secondary: #79edd8;
+  --color-accent-ink: #04101d;
+  --color-status-success: #7ce4b0;
+  --color-status-warning: #ffc56f;
+  --color-status-danger: #ff8d98;
+  --space-card-bg: rgba(16, 27, 45, 0.94);
+  --space-card-bg-strong: rgba(13, 23, 39, 0.96);
+  --space-card-border: rgba(148, 167, 201, 0.16);
+  --space-card-border-strong: rgba(168, 186, 219, 0.28);
+  --space-card-focus-ring: rgba(148, 188, 255, 0.26);
+  --exec-bg: #0c1626;
+  --exec-pane: #09131f;
+  --tile: #17263c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; color: var(--color-text-primary); font: 15px/1.5 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+body {
+  background: linear-gradient(180deg, var(--color-canvas-elevated) 0%, var(--color-canvas) 52%, var(--color-canvas-deep) 100%);
+  min-height: 100vh;
+}
+/* Nebula glow (static, package §1.2 layer 1) */
+body::before {
+  content: ""; position: fixed; inset: -6%; z-index: 0; pointer-events: none; opacity: 0.64;
+  transform: rotate(-6deg) scale(1.08);
+  background:
+    radial-gradient(ellipse 46% 38% at 22% 18%, rgba(118, 241, 186, 0.13), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 78% 12%, rgba(148, 188, 255, 0.16), transparent 70%),
+    radial-gradient(ellipse 40% 34% at 64% 82%, rgba(121, 237, 216, 0.11), transparent 70%),
+    radial-gradient(ellipse 70% 55% at 50% 55%, rgba(59, 95, 172, 0.22), transparent 75%);
+}
+/* Starfield (static — §6 Q1 default; five v1 layers as dot tiles) */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    radial-gradient(1.18px 1.18px at 22px 34px, rgba(255,255,255,0.76) 50%, transparent 51%),
+    radial-gradient(0.9px 0.9px at 130px 90px, rgba(148,188,255,0.48) 50%, transparent 51%),
+    radial-gradient(0.7px 0.7px at 240px 160px, rgba(255,255,255,0.26) 50%, transparent 51%),
+    radial-gradient(0.55px 0.55px at 70px 190px, rgba(255,255,255,0.26) 50%, transparent 51%),
+    radial-gradient(1px 1px at 300px 60px, rgba(255,255,255,0.76) 50%, transparent 51%),
+    radial-gradient(0.44px 0.44px at 180px 240px, rgba(148,188,255,0.48) 50%, transparent 51%);
+  background-size: 340px 280px, 340px 280px, 340px 280px, 340px 280px, 340px 280px, 340px 280px;
+}
+#app { position: relative; z-index: 1; }
+::selection { background: var(--color-accent-primary-soft); }
+:focus-visible { outline: 2px solid var(--space-card-focus-ring); outline-offset: 2px; border-radius: 6px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(168, 186, 219, 0.28); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(168, 186, 219, 0.42); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+button { background: rgba(18, 29, 51, 0.68); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 0.55rem 1.15rem; min-height: 2.4rem; cursor: pointer; font-size: 14px; line-height: 1.1; transition: background 120ms ease, border-color 120ms ease, color 120ms ease; }
+button:hover { background: rgba(24, 37, 64, 0.78); border-color: var(--color-border-strong); }
+button.primary { background: linear-gradient(135deg, #7ddcff, #94bcff); color: var(--color-accent-ink); border-color: transparent; font-weight: 650; }
+button.primary:hover { background: linear-gradient(135deg, #8fe6ff, #a8c9ff); border-color: transparent; }
+button.danger { background: rgba(255, 141, 152, 0.10); border-color: rgba(255, 141, 152, 0.18); color: var(--color-status-danger); }
+button.danger:hover { background: rgba(255, 141, 152, 0.16); border-color: rgba(255, 141, 152, 0.28); }
+input[type="password"], input[type="text"] { background: rgba(11, 18, 34, 0.44); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); border-radius: 12px; padding: 8px 12px; font-size: 14px; line-height: 1.45; }
+a { color: var(--color-accent-primary); }
+
+/* sign-in — the handshake (popover spec §1.4) */
+.signin { position: relative; max-width: 400px; margin: 12vh auto; border: 1px solid var(--color-border-soft); border-radius: 18px; padding: 28px;
+  background: radial-gradient(circle at top left, rgba(138, 206, 255, 0.18), transparent 34%), linear-gradient(180deg, rgba(7, 16, 29, 0.98), rgba(10, 20, 36, 0.95));
+  box-shadow: 0 18px 50px rgba(1, 5, 14, 0.42), inset 0 1px 0 rgba(203, 233, 255, 0.1); }
+.signin h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+.signin p { color: var(--color-text-secondary); margin: 0 0 18px; }
+.signin form { display: flex; flex-direction: column; gap: 10px; }
+.signin .err { color: var(--color-status-danger); min-height: 1.2em; }
+
+/* shell — glass chrome (§1.4) */
+.shell { display: flex; flex-direction: column; height: 100vh; }
+.topbar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--color-surface-glass); backdrop-filter: blur(18px) saturate(1.08); -webkit-backdrop-filter: blur(18px) saturate(1.08); border-bottom: 1px solid rgba(168, 186, 219, 0.14); }
+.topbar .title { font-weight: 650; letter-spacing: .02em; }
+.topbar .spacer { flex: 1; }
+.topbar .who { color: var(--color-text-tertiary); font-size: 13px; }
+.view-btn.active { background: var(--color-accent-primary-soft); border-color: var(--color-border-strong); color: var(--color-accent-primary); }
+.badge { background: var(--color-status-warning); color: var(--color-accent-ink); border-radius: 999px; padding: 0 7px; margin-left: 7px; font-size: 12px; font-weight: 700; }
+.body { display: flex; flex: 1; min-height: 0; }
+.sidebar { width: 264px; border-right: 1px solid rgba(168, 186, 219, 0.14); background: var(--color-surface-glass); backdrop-filter: blur(18px) saturate(1.08); -webkit-backdrop-filter: blur(18px) saturate(1.08); padding: 14px; overflow-y: auto; }
+.sidebar h2, .panel-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .15em; color: var(--color-text-secondary); display: flex; align-items: center; gap: 12px; }
+.sidebar h2::after, .panel-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(121, 194, 255, 0.42), transparent); }
+.panel-title { max-width: 760px; margin: 0 auto 12px; font-size: 13px; }
+.new-session { width: 100%; margin-bottom: 14px; }
+.session-item { display: block; width: 100%; text-align: left; background: var(--color-surface-1); border: 1px solid var(--space-card-border); border-radius: 16px; padding: 9px 12px; margin-bottom: 6px; color: var(--color-text-primary); min-height: 0; transition: background 140ms ease, border-color 140ms ease; }
+.session-item:hover { background: var(--color-surface-2); border-color: var(--space-card-border-strong); }
+.session-item.active { background: var(--color-accent-primary-soft); border-color: var(--color-border-strong); }
+.session-item .sid { font-size: 12px; color: var(--color-text-tertiary); }
+
+/* thread (§1.6 — the human gets a card; the agent speaks in the open) */
+.maincol { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.thread-scroll { flex: 1; overflow-y: auto; padding: 18px; }
+.thread { max-width: 52rem; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.msg { white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.msg.user { background: #132033; border: 1px solid var(--color-border-soft); border-radius: 12px; padding: 10px 12px; align-self: flex-end; max-width: min(100% - 46px, 44rem); }
+.msg.assistant { background: transparent; border: none; padding: 2px 0; align-self: flex-start; max-width: min(100% - 52px, 52rem); }
+.msg .role { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; color: var(--color-text-tertiary); margin-bottom: 4px; }
+.msg.tool { background: var(--exec-bg); border: 1px solid var(--color-border-soft); border-radius: 12px; color: var(--color-text-secondary); font-size: 13px; padding: 8px 12px; align-self: flex-start; }
+.empty { color: var(--color-text-secondary); text-align: center; margin-top: 10vh; }
+.note { color: var(--color-text-secondary); font-size: 13px; text-align: center; margin-top: 14px; }
+.composer { display: flex; gap: 10px; align-items: flex-end; padding: 12px 18px; border-top: 1px solid rgba(168, 186, 219, 0.14); background: var(--color-surface-glass); backdrop-filter: blur(18px) saturate(1.08); -webkit-backdrop-filter: blur(18px) saturate(1.08); }
+.composer textarea { flex: 1; background: rgba(11, 18, 34, 0.44); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); border-radius: 12px; padding: 9px 12px; font: inherit; font-size: 14px; line-height: 1.45; resize: vertical; max-height: 30vh; }
+.hidden { display: none !important; }
+
+/* chips — execution family (§1.6/§3.5): dark body, status lives on the edge */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.chips:empty { margin-bottom: 0; }
+.chip { background: var(--exec-bg); border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--color-accent-primary); }
+.chip.ok { color: var(--color-status-success); border-color: rgba(124, 228, 176, 0.35); }
+.chip.bad { color: var(--color-status-danger); border-color: rgba(255, 141, 152, 0.35); }
+.chip.held { color: var(--color-status-warning); border-color: rgba(255, 197, 111, 0.45); }
+.chip-btn { padding: 1px 9px; min-height: 0; font-size: 12px; border-radius: 999px; margin-left: 6px; }
+.chip-btn:disabled { opacity: .45; cursor: default; }
+.error-box { border: 1px solid rgba(255, 141, 152, 0.4); color: var(--color-status-danger); background: rgba(255, 141, 152, 0.06); border-radius: 12px; padding: 10px 14px; }
+
+/* holds + approvals (§3.6 — warning family: paused, awaiting you) */
+.holds-panel { flex: 1; overflow-y: auto; padding: 18px; }
+.hold-card { max-width: 760px; margin: 0 auto 10px; background: var(--space-card-bg-strong); border: 1px solid var(--color-status-warning); border-radius: 16px; padding: 16px 18px; }
+.hold-name { font-weight: 650; margin-bottom: 4px; }
+.hold-meta { color: var(--color-text-secondary); font-size: 13px; word-break: break-all; }
+.hold-actions { display: flex; gap: 10px; margin-top: 12px; }
+
+/* trail viewer (§3.8 — an instrument: terminal family, dense and quiet) */
+.trail-controls { max-width: 760px; margin: 0 auto 10px; }
+.trail-row { max-width: 760px; margin: 0 auto 8px; background: var(--exec-bg); border: 1px solid var(--color-border-soft); border-radius: 12px; padding: 8px 12px; }
+.trail-head { display: flex; gap: 10px; align-items: center; width: 100%; background: transparent; border: none; min-height: 0; text-align: left; padding: 2px 0; }
+.trail-head:hover { background: transparent; border: none; }
+.outcome { border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 650; background: var(--color-surface-2); border: 1px solid var(--color-border-soft); }
+.outcome.answered { color: var(--color-status-success); }
+.outcome.stopped { color: var(--color-status-warning); }
+.outcome.error { color: var(--color-status-danger); }
+.trail-meta { color: var(--color-text-tertiary); font-size: 13px; }
+.trail-detail { margin-top: 8px; border-top: 1px solid var(--color-border-soft); background: var(--exec-pane); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+.trail-step { font-size: 13px; color: var(--color-text-primary); }
+
+/* settings (§3.7 — info card + field pattern) */
+.settings-card { max-width: 760px; margin: 0 auto; background: var(--space-card-bg); border: 1px solid var(--space-card-border); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 12px; line-height: 1.7; }
+.key-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.key-form input { flex: 1; min-width: 220px; }
+
+@media (max-width: 700px) {
+  .body { flex-direction: column; }
+  .sidebar { width: 100%; border-right: none; border-bottom: 1px solid rgba(168, 186, 219, 0.14); max-height: 32vh; }
+  .msg.user { max-width: 96%; }
+  .msg.assistant { max-width: 100%; }
+}

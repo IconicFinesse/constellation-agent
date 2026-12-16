@@ -8,10 +8,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs npm \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
-COPY backend/package.json backend/package-lock.json ./
-RUN npm ci --no-audit --no-fund
-COPY backend/ ./
-RUN npm run build && npm test
+COPY backend/ ./backend/
+COPY window/ ./window/
+RUN cd backend && npm ci --no-audit --no-fund && npm run build && npm test
+RUN cd window && npm ci --no-audit --no-fund && npm run build
 
 # --- runtime stage ---
 FROM debian:13-slim
@@ -30,8 +30,9 @@ RUN mkdir -p /l1 /l2 /opt/ca \
  && chown ca:ca /l2 \
  && chmod 755 /l1
 
-COPY --from=build /build/dist /opt/ca/backend/dist
-RUN echo "ca2-habitat 0.7.0" > /opt/ca/VERSION \
+COPY --from=build /build/backend/dist /opt/ca/backend/dist
+COPY --from=build /build/window/dist /opt/ca/window/dist
+RUN echo "ca2-habitat 0.15.0" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 

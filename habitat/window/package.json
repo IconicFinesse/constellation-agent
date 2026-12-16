@@ -1,0 +1,1 @@
+{"description":"Constellation Agent 2.0 window — the thin web UI over the backend. TypeScript, no framework; compiled to static files served by the backend.","devDependencies":{"typescript":"^5.7.0"},"name":"ca2-window","private":true,"type":"module","scripts":{"build":"tsc -p tsconfig.json && cp index.html style.css dist/"},"version":"0.1.0"}

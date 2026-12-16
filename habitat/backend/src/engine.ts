@@ -64,14 +64,20 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   let outcome: TurnOutcome = 'answered';
   let reply = '';
   let iterations = 0;
+  // Detach semantics (Phase 2 Step 4): once a turn parks at the consent gate,
+  // it belongs to the gate, not to the client's connection. If the client
+  // vanishes mid-hold, the turn detaches — the client signal stops governing
+  // it — and it runs to completion whenever the decision arrives, settling
+  // into the session record for whatever window opens next.
+  let detached = false;
   try {
     for (;;) {
-      if (req.signal?.aborted) throw new Error('turn aborted');
+      if (!detached && req.signal?.aborted) throw new Error('turn aborted');
       iterations++;
       req.emit({ type: 'assistant-turn', turnId, ts: Date.now(), iteration: iterations });
       const messages = assembleMessages(systemText, session.history);
       const result: CallResult = await chatFn({
-        url: cfg.providerUrl, model: cfg.model, messages, l1Dir: deps.l1Dir, signal: req.signal,
+        url: cfg.providerUrl, model: cfg.model, messages, l1Dir: deps.l1Dir, signal: detached ? undefined : req.signal,
         tools: toolsPayload(),
         onDelta: (text) => req.emit({ type: 'assistant-delta', turnId, ts: Date.now(), text }),
       });
@@ -99,12 +105,12 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
           session.history.push({ role: 'tool', tool_call_id: tc.id, content: `Unknown tool: ${tc.name}` });
           continue;
         }
-        const outcomeDispatch = await dispatchTool(manifest, tc.id, turnId, args, { l2Dir: deps.l2Dir, runnerUrl: cfg.runnerUrl }, gate, {
+        const outcomeDispatch = await dispatchTool(manifest, tc.id, turnId, sessionId, args, { l2Dir: deps.l2Dir, runnerUrl: cfg.runnerUrl }, gate, {
           onDispatchStart: (tool, callId) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId }),
-          onHold: (tool, callId, reason) => req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }),
+          onHold: (tool, callId, reason) => { detached = true; req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
           onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
           onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status: status as 'ok' | 'error' | 'held', durationMs }),
-        }, req.signal);
+        });
         steps.push(...outcomeDispatch.steps);
         session.history.push({ role: 'tool', tool_call_id: tc.id, content: outcomeDispatch.resultText });
         saveSession(deps.l2Dir, session);

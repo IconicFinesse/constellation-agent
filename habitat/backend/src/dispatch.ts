@@ -22,11 +22,11 @@ export async function dispatchTool(
   manifest: ToolManifest,
   callId: string,
   turnId: string,
+  sessionId: string,
   args: Record<string, unknown>,
   ctx: ToolContext,
   gate: GateBroker,
   events: DispatchEvents,
-  signal?: AbortSignal,
 ): Promise<DispatchOutcome> {
   const steps: TrailStep[] = [];
   events.onDispatchStart(manifest.name, callId);
@@ -36,7 +36,7 @@ export async function dispatchTool(
     const holdStart = Date.now();
     steps.push({ kind: 'hold', ts: holdStart, tool: manifest.name, status: reason });
     events.onHold(manifest.name, callId, reason);
-    const approved = await gate.request({ callId, turnId, tool: manifest.name, args, reason, createdTs: holdStart }, signal);
+    const approved = await gate.request({ callId, turnId, sessionId, tool: manifest.name, args, reason, createdTs: holdStart });
     const waitMs = Date.now() - holdStart;
     steps.push({ kind: 'hold-released', ts: Date.now(), tool: manifest.name, status: approved ? 'approved' : 'denied', durationMs: waitMs });
     events.onHoldReleased(manifest.name, callId, 'admin', waitMs, approved);

@@ -85,7 +85,7 @@ async function pollHolds() {
   box.innerHTML = '';
   for (const h of d.holds) {
     const div = document.createElement('div');
-    div.textContent = h.tool + ' ' + JSON.stringify(h.args) + ' — waiting since ' + new Date(h.createdTs).toLocaleTimeString() + ' ';
+    div.textContent = h.name + ' ' + JSON.stringify(h.args) + ' — waiting since ' + new Date(h.sinceTs).toLocaleTimeString() + ' ';
     const a = document.createElement('button'); a.textContent = 'Approve';
     const dn = document.createElement('button'); dn.textContent = 'Deny';
     const decide = async (approved) => { await fetch('/api/holds/' + encodeURIComponent(h.callId) + '/decide', {method:'POST', headers:{'Content-Type':'application/json', Authorization: 'Bearer ' + tok()}, body: JSON.stringify({approved})}); pollHolds(); };
@@ -138,7 +138,13 @@ function bearer(req: http.IncomingMessage): string {
   return m ? m[1] : '';
 }
 
-export function createServer(l1Dir = L1_DIR): http.Server {
+const WINDOW_DIR = path.join(__dirname, '..', '..', 'window', 'dist');
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
+};
+
+export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
   const cfg = loadConfig(l1Dir);
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
@@ -148,11 +154,29 @@ export function createServer(l1Dir = L1_DIR): http.Server {
     };
     try {
       if (url.pathname === '/health') {
-        return json(200, { ok: true, service: 'constellation-agent-2', phase: 1, step: 6, image: versionMarker(), authConfigured: isConfigured(l1Dir) });
+        return json(200, { ok: true, service: 'constellation-agent-2', phase: 2, step: 6, image: versionMarker(), authConfigured: isConfigured(l1Dir) });
       }
       if (url.pathname === '/' && req.method === 'GET') {
+        // The window (Phase 2) is the front door. The Phase 1 harness stays
+        // reachable at /harness until Settings (Phase 2 Step 5) absorbs its
+        // functions, so no capability ever has a gap between steps.
+        const index = path.join(WINDOW_DIR, 'index.html');
+        if (fs.existsSync(index)) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          return res.end(fs.readFileSync(index));
+        }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(shellHtml(isConfigured(l1Dir)));
+      }
+      // /harness retired in Phase 2 Step 5: Settings + Approvals + Trail in
+      // the window absorbed every harness function. The shell HTML remains
+      // only as the no-window-build fallback at / above.
+      if (url.pathname.startsWith('/static/') && req.method === 'GET') {
+        const name = path.basename(decodeURIComponent(url.pathname.slice('/static/'.length)));
+        const file = path.join(WINDOW_DIR, name);
+        if (!fs.existsSync(file)) return json(404, { ok: false, error: 'static file not found' });
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(name)] ?? 'application/octet-stream' });
+        return res.end(fs.readFileSync(file));
       }
       if (url.pathname === '/api/auth/setup' && req.method === 'POST') {
         const body = JSON.parse(await readBody(req)) as { password?: string };
@@ -168,7 +192,7 @@ export function createServer(l1Dir = L1_DIR): http.Server {
       }
       if (url.pathname.startsWith('/api/')) {
         if (!verifyToken(l1Dir, bearer(req))) return json(401, { ok: false, error: 'unauthenticated' });
-        if (url.pathname === '/api/me') return json(200, { ok: true, service: 'constellation-agent-2', phase: 1, step: 6, model: cfg.model });
+        if (url.pathname === '/api/me') return json(200, { ok: true, service: 'constellation-agent-2', phase: 2, step: 6, model: cfg.model });
         if (url.pathname === '/api/admin/provider' && req.method === 'GET') {
           return json(200, { ok: true, configured: isProviderConfigured(l1Dir), host: cfg.providerHost, model: cfg.model });
         }
@@ -179,12 +203,12 @@ export function createServer(l1Dir = L1_DIR): http.Server {
         }
         if (url.pathname === '/api/trail' && req.method === 'GET') {
           const limit = Math.min(Number(url.searchParams.get('limit') ?? 20) || 20, 200);
-          return json(200, { ok: true, records: new TrailStore(L2_DIR, cfg.trailRingSize).recent(limit) });
+          return json(200, { ok: true, records: new TrailStore(l2Dir, cfg.trailRingSize).recent(limit) });
         }
         if (url.pathname === '/api/test/call' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { prompt?: string };
           const prompt = typeof body.prompt === 'string' && body.prompt.length > 0 ? body.prompt : 'Say hello in one short sentence.';
-          const trail = new TrailStore(L2_DIR, cfg.trailRingSize);
+          const trail = new TrailStore(l2Dir, cfg.trailRingSize);
           const turnId = `t-${Date.now().toString(36)}-step2`;
           const sessionId = 'step2-test';
           const { systemText, digest } = buildPrefix({ identity: IDENTITY_V1, model: cfg.model, toolManifestDigest: '' });
@@ -213,21 +237,30 @@ export function createServer(l1Dir = L1_DIR): http.Server {
           }
         }
         if (url.pathname === '/api/holds' && req.method === 'GET') {
-          return json(200, { ok: true, holds: GATE.list() });
+          // Stable API shape for the window (Step 3 caught the raw broker
+          // shape leaking through: tool/createdTs vs name/sinceTs).
+          const holds = GATE.list().map((h) => ({ callId: h.callId, name: h.tool, args: h.args, sessionId: h.sessionId, sinceTs: h.createdTs, reason: h.reason }));
+          return json(200, { ok: true, holds });
         }
         if (url.pathname.startsWith('/api/holds/') && url.pathname.endsWith('/decide') && req.method === 'POST') {
           const callId = decodeURIComponent(url.pathname.slice('/api/holds/'.length, -'/decide'.length));
-          const body = JSON.parse(await readBody(req)) as { approved?: boolean };
-          const hold = GATE.decide(callId, body.approved === true);
+          const body = JSON.parse(await readBody(req)) as { approved?: unknown };
+          // The contract is { approved: boolean } — and a malformed body is a
+          // 400, never a silent denial. (Step 4 battery caught a caller
+          // sending a different shape whose undefined read as "denied":
+          // an approval that silently denies is the worst failure this
+          // gate can have.)
+          if (typeof body.approved !== 'boolean') return json(400, { ok: false, error: 'body must be { approved: boolean }' });
+          const hold = GATE.decide(callId, body.approved);
           if (!hold) return json(404, { ok: false, error: 'no such pending hold' });
-          return json(200, { ok: true, callId, approved: body.approved === true });
+          return json(200, { ok: true, callId, approved: body.approved });
         }
         if (url.pathname === '/api/sessions' && req.method === 'GET') {
-          return json(200, { ok: true, sessions: listSessions(L2_DIR) });
+          return json(200, { ok: true, sessions: listSessions(l2Dir) });
         }
         if (url.pathname.startsWith('/api/sessions/') && req.method === 'GET') {
           const id = decodeURIComponent(url.pathname.slice('/api/sessions/'.length));
-          return json(200, { ok: true, session: loadSession(L2_DIR, id) });
+          return json(200, { ok: true, session: loadSession(l2Dir, id) });
         }
         if (url.pathname === '/api/chat' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { sessionId?: string; message?: string };
@@ -242,7 +275,7 @@ export function createServer(l1Dir = L1_DIR): http.Server {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
           const emit = (ev: TurnEvent) => { try { res.write(`data: ${JSON.stringify(ev)}\n\n`); } catch { /* client gone */ } };
           const result = await runTurn(
-            { cfg, l1Dir, l2Dir: L2_DIR, gate: GATE },
+            { cfg, l1Dir, l2Dir, gate: GATE },
             { sessionId: body.sessionId, userText: body.message, signal: ctl.signal, emit },
           );
           try { res.write(`data: ${JSON.stringify({ type: 'result', ...result })}\n\n`); } catch { /* client gone */ }

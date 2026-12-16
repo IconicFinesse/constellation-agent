@@ -1,11 +1,19 @@
 // The consent gate broker. A gated dispatch registers a hold here and waits;
 // the admin's decision (from the authenticated API) releases it. Holds are
-// the product's trust core: nothing gated runs without a recorded decision,
-// and an interrupted wait resolves as denied-by-interruption, never approved.
+// the product's trust core: nothing gated runs without a recorded decision.
+//
+// A hold is released ONLY by a decision — never by a client disappearing.
+// The Phase 1 plan's contract is that a turn parks durably at the gate (it
+// can wait hours); the Phase 2 reconnect battery (Step 4) proved the first
+// implementation broke that contract by resolving holds as denied when the
+// client's stream aborted. A closed tab is not a decision, so the gate no
+// longer takes an abort signal at all: the turn detaches, the hold waits,
+// and whoever holds the admin token — any window, any device — decides it.
 
 export interface PendingHold {
   callId: string;
   turnId: string;
+  sessionId: string;
   tool: string;
   args: Record<string, unknown>;
   reason: string;
@@ -21,15 +29,10 @@ export class GateBroker {
   private waiters = new Map<string, Waiter>();
 
   /** Register a hold and wait for the decision. Resolves true only on an
-   *  explicit approval. */
-  request(hold: PendingHold, signal?: AbortSignal): Promise<boolean> {
+   *  explicit approval. There is no other exit from this promise. */
+  request(hold: PendingHold): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       this.waiters.set(hold.callId, { hold, resolve });
-      if (signal) {
-        signal.addEventListener('abort', () => {
-          if (this.waiters.delete(hold.callId)) resolve(false);
-        }, { once: true });
-      }
     });
   }
 
