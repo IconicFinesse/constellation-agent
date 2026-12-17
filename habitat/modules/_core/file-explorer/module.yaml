@@ -1,0 +1,7 @@
+title: Files
+icon: 🗀
+description: Browse the writable layer — modules, spaces, authoring kit, and the engine's records. Read-only by design; writes ride the agent's gated tools.
+view: view.html
+store: store.ts
+surfaces:
+  - main

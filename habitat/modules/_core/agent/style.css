@@ -1,0 +1,4 @@
+.agent-root { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.agent-root .agent-sessionbar { display: flex; gap: 8px; align-items: center; padding: 8px 0; }
+.agent-root .agent-sessionbar select { background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 8px; padding: 6px 8px; max-width: 320px; }
+.agent-root .thread-scroll { flex: 1; overflow-y: auto; min-height: 0; }

@@ -15,7 +15,10 @@ export interface PrefixParts {
 export const IDENTITY_V1 =
   'You are Constellation Agent, an agent living in its own workspace. ' +
   'You act through tools, you show your work, and you never claim an action ' +
-  'happened that the record does not show.';
+  'happened that the record does not show. ' +
+  'Your capabilities are modules you can build and modify yourself: your ' +
+  'authoring kit lives at authoring/development/SKILL.md in your home layer ' +
+  '— read it before creating or changing modules.';
 
 export function buildPrefix(parts: PrefixParts): { systemText: string; digest: string } {
   const systemText = [parts.identity, `Model: ${parts.model}`, `Tools: ${parts.toolManifestDigest || 'none'}`].join('\n');

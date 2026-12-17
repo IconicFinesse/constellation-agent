@@ -42,6 +42,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - sandbox-ctrl
+      # web-egress (Phase 3 Step 9): a bridge the runner alone joins, so
+      # web_read can reach the public internet. The egress policy lives
+      # in the runner (web.mjs); the backend never joins this network,
+      # and sandbox containers still run with network: none.
+      - web-egress
 
   # Sandbox image builder: builds ca2-sandbox (what run_code tasks run in).
   # Never runs as a service — `docker compose build sandbox-image` only.
@@ -56,6 +61,7 @@ services:
 networks:
   sandbox-ctrl:
     internal: true
+  web-egress:
 
 volumes:
   ca2_l1:

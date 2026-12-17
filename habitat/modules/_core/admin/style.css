@@ -1,0 +1,19 @@
+.admin-root .admin-head h2 { margin: 0 0 4px; }
+.admin-root .admin-tabs { display: flex; gap: 6px; margin: 14px 0; flex-wrap: wrap; }
+.admin-root .admin-tab { background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-secondary); padding: 6px 14px; border-radius: 999px; cursor: pointer; font: inherit; }
+.admin-root .admin-tab.active { background: var(--color-accent-primary-soft); color: var(--color-text-primary); border-color: var(--color-border-strong); }
+.admin-root .admin-row { display: flex; gap: 10px; padding: 7px 10px; border: 1px solid var(--color-border-soft); border-radius: 8px; margin-bottom: 6px; background: var(--space-card-bg); align-items: baseline; flex-wrap: wrap; }
+.admin-root .admin-row.clickable { cursor: pointer; }
+.admin-root .admin-row.clickable:hover { border-color: var(--color-border-strong); }
+.admin-root .admin-k { color: var(--color-text-tertiary); min-width: 130px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.admin-root .admin-v { color: var(--color-text-primary); word-break: break-word; }
+.admin-root .admin-err { color: var(--color-status-danger); }
+.admin-root .admin-ok { color: var(--color-status-success); }
+.admin-root .admin-warn { color: var(--color-status-warning); }
+.admin-root .admin-msg { border-left: 3px solid var(--color-border-strong); padding: 6px 10px; margin-bottom: 8px; background: var(--color-surface-1); border-radius: 0 8px 8px 0; }
+.admin-root .admin-msg .admin-role { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--color-text-tertiary); margin-bottom: 3px; }
+.admin-root .admin-msg .admin-text { white-space: pre-wrap; word-break: break-word; color: var(--color-text-primary); }
+.admin-root .admin-msg.role-user { border-left-color: var(--color-accent-primary); }
+.admin-root .admin-msg.role-tool { border-left-color: var(--color-accent-secondary); }
+.admin-root pre.admin-json { white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--color-text-secondary); margin: 4px 0; }
+.admin-root input[type="password"] { background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 8px; padding: 8px 10px; min-width: 260px; }

@@ -1,0 +1,7 @@
+title: Spaces
+icon: ▦
+description: The spaces canvas — grid canvases of widgets, stored as folders in the writable layer. Layout engine ported from v1 (first-fit + clamp, unchanged).
+view: view.html
+store: store.ts
+surfaces:
+  - main

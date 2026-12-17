@@ -1,0 +1,7 @@
+title: Time Travel
+icon: ⧗
+description: The writable layer's history — every change the agent makes to its own modules and spaces, committed and diffable. Read-only; reverting is an agent action through chat.
+view: view.html
+store: store.ts
+surfaces:
+  - main

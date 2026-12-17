@@ -1,0 +1,37 @@
+[
+  {
+    "path": "docs/overview.md",
+    "title": "Overview",
+    "group": "Start here"
+  },
+  {
+    "path": "docs/module-contract.md",
+    "title": "The Module Contract",
+    "group": "Building"
+  },
+  {
+    "path": "docs/authoring.md",
+    "title": "Authoring Modules",
+    "group": "Building"
+  },
+  {
+    "path": "docs/spaces-and-widgets.md",
+    "title": "Spaces and Widgets",
+    "group": "Building"
+  },
+  {
+    "path": "docs/skills.md",
+    "title": "Skills",
+    "group": "Building"
+  },
+  {
+    "path": "docs/engine-and-trail.md",
+    "title": "The Engine and the Trail",
+    "group": "How it works"
+  },
+  {
+    "path": "docs/safety.md",
+    "title": "Safety Model",
+    "group": "How it works"
+  }
+]

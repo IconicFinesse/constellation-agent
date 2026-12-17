@@ -21,32 +21,34 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-export interface Health { ok: boolean; authConfigured: boolean; phase: number; step: number; image: string }
-export interface SessionSummary { id: string }
-export interface ChatMsg { role: string; content: string; tool_call_id?: string; tool_calls?: { function: { name: string } }[] }
-export interface Session { id: string; createdTs: number; history: ChatMsg[] }
+export interface Health { ok: boolean; authConfigured: boolean; phase: number; phaseLabel?: string; step: number; image: string }
 
-export interface HoldItem { callId: string; name: string; args: Record<string, unknown>; sessionId: string; sinceTs: number }
-export const listHolds = () => api<{ holds: HoldItem[] }>('/api/holds');
-export const decideHold = (callId: string, decision: 'approved' | 'denied') =>
-  // The API contract is { approved: boolean } (Phase 1). The Step 4 battery
-  // caught this call site sending a different shape that the server read
-  // as a denial — fixed here, and the server now 400s malformed bodies.
-  api<{ ok: boolean }>(`/api/holds/${encodeURIComponent(callId)}/decide`, { method: 'POST', body: JSON.stringify({ approved: decision === 'approved' }) });
+export interface ModuleContribution { seam: string; path: string }
+export interface ModuleInfo {
+  id: string; author: string; name: string; title: string; description: string; icon: string; color: string;
+  layers: string[]; status: string; loadError: string | null; warnings: string[];
+  tools: { name: string; gate: string; reach: string; handled: boolean }[];
+  hooks: string[]; surfaces: string[]; seams: string[];
+  hasView: boolean; hasServer: boolean; hasStore: boolean; storeFile: string | null;
+  contributions: ModuleContribution[];
+}
+export const getModules = () => api<{ modules: ModuleInfo[] }>('/api/modules');
+export const rescanModules = () => api<{ modules: ModuleInfo[] }>('/api/admin/modules/rescan', { method: 'POST' });
 
-export interface ProviderStatus { configured: boolean; host: string; model: string }
-export const getProvider = () => api<ProviderStatus>('/api/admin/provider');
-export const setProviderKey = (apiKey: string) => api<{ ok: boolean }>('/api/admin/provider-key', { method: 'POST', body: JSON.stringify({ apiKey }) });
-export interface CallFacts { ttftMs: number | null; generationMs: number | null; promptTokens: number | null; cachedTokens: number | null; completionTokens: number | null; providerHost: string; httpStatus: number }
-export const testCall = (prompt: string) => api<{ ok: boolean; content: string; facts: CallFacts; prefixDigest: string }>('/api/test/call', { method: 'POST', body: JSON.stringify({ prompt }) });
-
-export interface TrailStep { kind: string; ts: number; tool?: string; status?: string; durationMs?: number; sandboxTaskId?: string | null; sandboxExitCode?: number | null; call?: CallFacts }
-export interface TrailRecord { turnId: string; sessionId: string; state: string; startedTs: number; endedTs: number | null; outcome: string | null; model: string; iterations: number; prefixDigest: string; steps: TrailStep[] }
-export const getTrail = (limit: number) => api<{ records: TrailRecord[] }>(`/api/trail?limit=${limit}`);
+/** Fetch a module file's text (view fragments, styles) with the auth token. */
+export async function moduleFileText(author: string, name: string, rel: string): Promise<string> {
+  const token = getToken();
+  const res = await fetch(`/api/modules/${encodeURIComponent(author)}/${encodeURIComponent(name)}/file/${rel.split('/').map(encodeURIComponent).join('/')}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error(`module file ${rel} -> HTTP ${res.status}`);
+  return res.text();
+}
+export const compiledModuleUrl = (author: string, name: string, file: string) =>
+  `/api/modules/${encodeURIComponent(author)}/${encodeURIComponent(name)}/compiled/${encodeURIComponent(file)}`;
 
 export const getHealth = () => api<Health>('/health');
 export const listSessions = () => api<{ sessions: string[] }>('/api/sessions');
-export const getSession = (id: string) => api<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}`);
 
 export async function setup(password: string): Promise<void> {
   const r = await api<{ token: string }>('/api/auth/setup', { method: 'POST', body: JSON.stringify({ password }) });

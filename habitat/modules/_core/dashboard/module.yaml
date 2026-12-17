@@ -1,0 +1,7 @@
+title: Dashboard
+description: The home surface — seams composed of panels from every module
+icon: "⌂"
+view: view.html
+store: store.ts
+seams:
+  - dashboard-main

@@ -1,0 +1,7 @@
+.skills-root .skills-layout { display: flex; gap: 14px; align-items: flex-start; }
+.skills-root .skills-list { display: flex; flex-direction: column; gap: 6px; min-width: 220px; max-width: 320px; }
+.skills-root .skills-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border-radius: 10px; padding: 8px 11px; min-height: 0; }
+.skills-root .skills-item-name { font-weight: 600; color: var(--color-text-primary); }
+.skills-root .skills-item-desc { font-size: 12.5px; color: var(--color-text-secondary); }
+.skills-root .skills-body { flex: 1; min-width: 0; }
+.skills-root .skills-pre { white-space: pre-wrap; word-break: break-word; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; max-height: 560px; overflow: auto; margin: 0; }

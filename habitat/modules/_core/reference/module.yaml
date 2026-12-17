@@ -1,0 +1,14 @@
+title: Reference
+description: The reference module — exercises the whole module contract; read it, copy from it
+icon: "◆"
+view: view.html
+store: store.ts
+server: server.ts
+seams:
+  - reference-notes
+tools:
+  - name: reference_ping
+    description: Prove the module wiring: answers with a stored ping counter
+    reach: storage
+    gate: safe
+    parameters: {"type":"object","properties":{}}

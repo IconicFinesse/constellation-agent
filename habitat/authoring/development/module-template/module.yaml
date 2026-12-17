@@ -1,0 +1,16 @@
+# Copy this folder to modules/<author>/<name>/ and make it yours.
+# Everything is loose except `tools`, which is strict (see ../SKILL.md).
+title: My Module
+description: What this module is, in one line
+icon: "◆"
+view: view.html
+store: store.ts
+server: server.ts
+seams:
+  - my-module-footer
+tools:
+  - name: my_module_ping
+    description: Answer with a stored counter, to prove the wiring
+    reach: storage
+    gate: safe
+    parameters: {"type":"object","properties":{}}

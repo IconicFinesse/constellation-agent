@@ -1,0 +1,8 @@
+title: Agent
+description: The chat surface — the agent as a citizen of its own app, not a page
+icon: "✦"
+view: view.html
+store: store.ts
+surfaces:
+  - main
+  - overlay

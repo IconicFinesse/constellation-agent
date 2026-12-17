@@ -1,0 +1,18 @@
+/* Time Travel — all selectors prefixed .tt- (house rule). */
+.tt-root { display: flex; flex-direction: column; gap: 10px; }
+.tt-layout { display: grid; grid-template-columns: minmax(240px, 1fr) 2fr; gap: 12px; align-items: start; }
+@media (max-width: 720px) { .tt-layout { grid-template-columns: 1fr; } }
+.tt-list { display: flex; flex-direction: column; gap: 2px; max-height: 600px; overflow: auto; }
+.tt-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); padding: 7px 10px; cursor: pointer; text-align: left; }
+.tt-row:hover { border-color: var(--sky); }
+.tt-row-subject { font-size: 13px; }
+.tt-row-meta { color: var(--ink-dim); font-size: 11px; }
+.tt-detail { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-height: 120px; }
+.tt-subject { margin: 0 0 8px; font-size: 14px; }
+.tt-file { display: block; background: transparent; border: none; color: var(--sky); cursor: pointer; font-size: 12px; padding: 2px 0; text-align: left; }
+.tt-file:hover { text-decoration: underline; }
+.tt-diff { margin: 10px 0 0; font-size: 12px; line-height: 1.5; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.tt-add { color: #7ee2a8; }
+.tt-del { color: #ff9a9a; }
+.tt-ctx { color: var(--ink-dim); }
+.tt-note { color: var(--ink-dim); font-size: 13px; }

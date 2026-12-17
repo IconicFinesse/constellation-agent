@@ -1,0 +1,588 @@
+// The backend module host (Phase 2B Step 2). Constellation Agent is modules
+// all the way down; this is where the backend learns that:
+//   - DISCOVERY: folders at modules/<author>/<name>/ under two roots — the
+//     image root (shipped, read-only) and the writable root (L2). Files
+//     resolve per-file, writable shadows image (v1's rule).
+//   - MANIFEST: a thin module.yaml read from the folder. Its `tools`
+//     declaration is the one strict schema — the gate classifies a module
+//     tool from the declaration alone, without running module code.
+//   - SERVER HALVES: TypeScript, compiled at load (cached in .module-cache,
+//     OUTSIDE the git-tracked trees), loaded through a restricted require:
+//     the broker + the module's own files, nothing else (D-2B-10, enforced).
+//   - TOOLS + HOOKS: handlers bind to declarations; hooks fire through
+//     fail-isolated runners that write their firings to the trail.
+import * as fs from 'fs';
+import * as path from 'path';
+import * as crypto from 'crypto';
+import { execFile } from 'child_process';
+import { parseYaml } from './yaml';
+import { ToolManifest, setModuleTools, TOOLS } from './tools';
+import { TrailStep } from './types';
+
+// ---------------------------------------------------------------- manifest
+
+export interface DeclaredTool {
+  name: string;
+  description: string;
+  reach: 'storage' | 'workspace' | 'network' | 'sandbox';
+  gate: 'safe' | 'gated';
+  parameters: Record<string, unknown>;
+  timeoutMs: number;
+}
+
+export interface ModuleManifest {
+  title: string;
+  description: string;
+  icon: string;
+  color: string;
+  view: string | null;
+  store: string | null;
+  server: string | null;
+  surfaces: string[];
+  seams: string[];
+  tools: DeclaredTool[];
+}
+
+const REACHES = new Set(['storage', 'workspace', 'network', 'sandbox']);
+const NAME_RE = /^[a-z][a-z0-9_]*$/;
+
+/** Validate a parsed module.yaml. Returns the manifest, or throws with the
+ *  reason — strict exactly where the declaration touches the gate. */
+export function validateManifest(raw: Record<string, unknown>, folderName: string): ModuleManifest {
+  const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
+  const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const tools: DeclaredTool[] = [];
+  if (raw.tools !== undefined && raw.tools !== null) {
+    if (!Array.isArray(raw.tools)) throw new Error('tools must be a list');
+    for (const t of raw.tools as Record<string, unknown>[]) {
+      if (typeof t !== 'object' || t === null) throw new Error('each tool must be a map');
+      const name = str(t.name);
+      if (!NAME_RE.test(name)) throw new Error(`tool name invalid: "${name}" (lowercase identifier)`);
+      if (typeof t.description !== 'string' || !t.description) throw new Error(`tool ${name}: description required`);
+      if (!REACHES.has(str(t.reach))) throw new Error(`tool ${name}: reach must be storage|workspace|network|sandbox`);
+      if (t.gate !== 'safe' && t.gate !== 'gated') throw new Error(`tool ${name}: gate must be safe|gated`);
+      let parameters: Record<string, unknown> = { type: 'object', properties: {} };
+      if (t.parameters !== undefined && t.parameters !== null) {
+        if (typeof t.parameters !== 'object' || Array.isArray(t.parameters)) throw new Error(`tool ${name}: parameters must be a JSON schema map`);
+        parameters = t.parameters as Record<string, unknown>;
+      }
+      tools.push({
+        name, description: t.description as string,
+        reach: str(t.reach) as DeclaredTool['reach'], gate: t.gate as DeclaredTool['gate'],
+        parameters, timeoutMs: typeof t.timeoutMs === 'number' && t.timeoutMs > 0 ? t.timeoutMs : 30_000,
+      });
+    }
+  }
+  return {
+    title: str(raw.title, folderName), description: str(raw.description), icon: str(raw.icon), color: str(raw.color),
+    view: typeof raw.view === 'string' ? raw.view : null,
+    store: typeof raw.store === 'string' ? raw.store : null,
+    server: typeof raw.server === 'string' ? raw.server : null,
+    surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools,
+  };
+}
+
+// ---------------------------------------------------------------- storage
+
+function resolveInside(root: string, rel: string): string {
+  const full = path.resolve(root, rel.replace(/^\/+/, ''));
+  if (full !== root && !full.startsWith(root + path.sep)) throw new Error(`path escapes its root: ${rel}`);
+  return full;
+}
+
+export interface ModuleStorage {
+  read(rel: string): Promise<string | null>;
+  write(rel: string, content: string): Promise<void>;
+  list(rel?: string): Promise<string[]>;
+  delete(rel: string): Promise<void>;
+}
+
+function makeStorage(root: string): ModuleStorage {
+  fs.mkdirSync(root, { recursive: true });
+  return {
+    async read(rel) { try { return fs.readFileSync(resolveInside(root, rel), 'utf8'); } catch { return null; } },
+    async write(rel, content) { const f = resolveInside(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); },
+    async list(rel = '') { try { return fs.readdirSync(resolveInside(root, rel)); } catch { return []; } },
+    async delete(rel) { fs.unlinkSync(resolveInside(root, rel)); },
+  };
+}
+
+/** The module's own storage root (Phase 4 Step 6's door reads here). */
+export function moduleStorageRoot(l2Dir: string, author: string, name: string): string {
+  return path.join(l2Dir, 'module-data', author, name);
+}
+
+// ---------------------------------------------------------------- host
+
+export type HookPoint = 'prompt:start' | 'prompt:end' | 'dispatch:pre' | 'dispatch:post';
+
+export interface ModuleInfo {
+  id: string;
+  author: string;
+  name: string;
+  title: string;
+  description: string;
+  icon: string;
+  color: string;
+  layers: string[];
+  status: 'loaded' | 'error' | 'no-manifest';
+  loadError: string | null;
+  warnings: string[];
+  tools: { name: string; gate: string; reach: string; handled: boolean }[];
+  hooks: string[];
+  surfaces: string[];
+  seams: string[];
+  hasView: boolean;
+  hasServer: boolean;
+  hasStore: boolean;
+  storeFile: string | null;
+  contributions: { seam: string; path: string }[];
+}
+
+interface LoadedModule {
+  info: ModuleInfo;
+  manifest: ModuleManifest | null;
+  toolManifests: ToolManifest[];
+  hooks: Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>;
+}
+
+export interface HostOptions {
+  imageRoot: string;
+  writableRoot: string;
+  l2Dir: string;
+  cacheDir: string;
+}
+
+const AUTHOR_RE = /^[A-Za-z0-9_-]+$/;
+const NAME_DIR_RE = /^[A-Za-z0-9_-]+$/;
+
+export class ModuleHost {
+  private modules = new Map<string, LoadedModule>();
+  private infos: ModuleInfo[] = [];
+
+  constructor(private opts: HostOptions) {}
+
+  listModules(): ModuleInfo[] { return this.infos; }
+
+  /** Resolve one file of a module per-file across the roots (writable wins). */
+  resolveFile(author: string, name: string, rel: string): { file: string; layer: string } | null {
+    for (const [layer, root] of [['writable', this.opts.writableRoot], ['image', this.opts.imageRoot]] as const) {
+      try {
+        const full = resolveInside(path.join(root, author, name), rel);
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) return { file: full, layer };
+      } catch { /* escape attempt: not in this root */ }
+    }
+    return null;
+  }
+
+  async scan(): Promise<ModuleInfo[]> {
+    const found = new Map<string, { author: string; name: string; layers: string[] }>();
+    for (const [layer, root] of [['image', this.opts.imageRoot], ['writable', this.opts.writableRoot]] as const) {
+      let authors: string[] = [];
+      try { authors = fs.readdirSync(root); } catch { continue; }
+      for (const author of authors) {
+        if (!AUTHOR_RE.test(author)) continue;
+        let names: string[] = [];
+        try { names = fs.readdirSync(path.join(root, author)); } catch { continue; }
+        for (const name of names) {
+          if (!NAME_DIR_RE.test(name)) continue;
+          if (!fs.statSync(path.join(root, author, name)).isDirectory()) continue;
+          const id = `${author}/${name}`;
+          const entry = found.get(id) ?? { author, name, layers: [] };
+          entry.layers.push(layer);
+          found.set(id, entry);
+        }
+      }
+    }
+
+    const next = new Map<string, LoadedModule>();
+    const infos: ModuleInfo[] = [];
+    const allToolManifests: ToolManifest[] = [];
+    for (const { author, name, layers } of [...found.values()].sort((a, b) => `${a.author}/${a.name}`.localeCompare(`${b.author}/${b.name}`))) {
+      const loaded = await this.loadModule(author, name, layers);
+      next.set(loaded.info.id, loaded);
+      infos.push(loaded.info);
+      allToolManifests.push(...loaded.toolManifests);
+    }
+    this.modules = next;
+    this.infos = infos;
+    setModuleTools(allToolManifests);
+    return infos;
+  }
+
+  private async loadModule(author: string, name: string, layers: string[]): Promise<LoadedModule> {
+    const id = `${author}/${name}`;
+    const info: ModuleInfo = {
+      id, author, name, title: name, description: '', icon: '', color: '', layers,
+      status: 'loaded', loadError: null, warnings: [], tools: [], hooks: [],
+      surfaces: [], seams: [], hasView: false, hasServer: false, hasStore: false, storeFile: null, contributions: [],
+    };
+    const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
+    const toolManifests: ToolManifest[] = [];
+    const empty: LoadedModule = { info, manifest: null, toolManifests, hooks };
+
+    const manifestFile = this.resolveFile(author, name, 'module.yaml');
+    if (!manifestFile) { info.status = 'no-manifest'; info.loadError = 'module.yaml not found'; return empty; }
+    let manifest: ModuleManifest;
+    try {
+      manifest = validateManifest(parseYaml(fs.readFileSync(manifestFile.file, 'utf8')), name);
+    } catch (err) {
+      info.status = 'error';
+      info.loadError = err instanceof Error ? err.message : 'manifest invalid';
+      return empty;
+    }
+    info.title = manifest.title; info.description = manifest.description;
+    info.icon = manifest.icon; info.color = manifest.color;
+    info.surfaces = manifest.surfaces; info.seams = manifest.seams;
+    info.hasView = manifest.view ? !!this.resolveFile(author, name, manifest.view) : false;
+    info.hasStore = manifest.store ? !!this.resolveFile(author, name, manifest.store) : false;
+    info.storeFile = manifest.store ? path.basename(manifest.store).replace(/\.ts$/, '.js') : null;
+    info.contributions = this.listContributions(author, name);
+
+    if (!manifest.server) {
+      info.tools = manifest.tools.map((t) => ({ name: t.name, gate: t.gate, reach: t.reach, handled: false }));
+      if (manifest.tools.length) info.warnings.push('tools declared but no server half to handle them');
+      return { info, manifest, toolManifests, hooks };
+    }
+    info.hasServer = true;
+
+    // Compile + load the server half through the restricted loader.
+    const handlers = new Map<string, (args: Record<string, unknown>, ctx: unknown) => Promise<string>>();
+    const storage = makeStorage(path.join(this.opts.l2Dir, 'module-data', author, name));
+    const broker = {
+      moduleId: id,
+      storage,
+      tools: { handle: (toolName: string, fn: never) => { handlers.set(toolName, fn as never); } },
+      hooks: {
+        on: (point: HookPoint, fn: never) => {
+          const list = hooks.get(point) ?? [];
+          list.push({ moduleId: id, fn: fn as never });
+          hooks.set(point, list);
+          if (!info.hooks.includes(point)) info.hooks.push(point);
+        },
+      },
+      log: (msg: string) => console.log(`[module ${id}] ${msg}`),
+    };
+    try {
+      const entry = await this.compileEntry(author, name, manifest.server, 'server');
+      const exportsObj = loadCompiled(entry, new Map()) as { register?: unknown; default?: unknown };
+      const dflt = exportsObj.default as { register?: unknown } | unknown;
+      const registerFn = typeof exportsObj.register === 'function' ? exportsObj.register
+        : typeof dflt === 'function' ? dflt
+        : typeof (dflt as { register?: unknown })?.register === 'function' ? (dflt as { register: unknown }).register
+        : null;
+      if (!registerFn) throw new Error('server half must export register(broker)');
+      await (registerFn as (b: unknown) => Promise<void> | void)(broker);
+    } catch (err) {
+      info.status = 'error';
+      info.loadError = err instanceof Error ? err.message : 'server half failed to load';
+      return { info, manifest, toolManifests: [], hooks: new Map() };
+    }
+
+    // Bind declarations to handlers. A declaration without a handler does
+    // not register; a handler without a declaration does not exist; a name
+    // that collides with a core tool is refused (core wins, always).
+    for (const declared of manifest.tools) {
+      const handler = handlers.get(declared.name);
+      const handled = !!handler;
+      info.tools.push({ name: declared.name, gate: declared.gate, reach: declared.reach, handled });
+      if (!handled) { info.warnings.push(`tool ${declared.name} declared but no handler registered`); continue; }
+      if (TOOLS.some((t) => t.name === declared.name)) { info.warnings.push(`tool ${declared.name} refused: collides with a core tool`); continue; }
+      toolManifests.push({
+        name: declared.name,
+        description: declared.description,
+        parameters: declared.parameters,
+        risk: declared.gate,
+        timeoutMs: declared.timeoutMs,
+        execute: async (args) => handler(args, { storage, log: broker.log }),
+      });
+    }
+    for (const h of handlers.keys()) {
+      if (!manifest.tools.some((t) => t.name === h)) info.warnings.push(`handler for undeclared tool ${h} ignored`);
+    }
+    return { info, manifest, toolManifests, hooks };
+  }
+
+  /** Seam contributions: ext/html/<seam>/<file>.html across both roots,
+   *  merged per-file (writable shadows image), sorted by path. */
+  private listContributions(author: string, name: string): { seam: string; path: string }[] {
+    const byRel = new Map<string, { seam: string; path: string }>();
+    for (const root of [this.opts.imageRoot, this.opts.writableRoot]) {
+      const base = path.join(root, author, name, 'ext', 'html');
+      let seams: string[] = [];
+      try { seams = fs.readdirSync(base); } catch { continue; }
+      for (const seam of seams) {
+        let files: string[] = [];
+        try { files = fs.readdirSync(path.join(base, seam)); } catch { continue; }
+        for (const f of files) {
+          if (!f.endsWith('.html')) continue;
+          const rel = `ext/html/${seam}/${f}`;
+          byRel.set(rel, { seam, path: rel });
+        }
+      }
+    }
+    return [...byRel.values()].sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /** Serve a module's compiled browser file (Phase 2B Step 3, generalized
+   *  in Step 7 for panel stores): the manifest store's compile output, a
+   *  same-named .ts source compiled as its own entry (a panel store), or
+   *  a sibling inside any of the module's store-mode compile outputs.
+   *  Everything confined to the module's own compile dirs. */
+  async compiledStoreFile(author: string, name: string, file: string): Promise<string | null> {
+    const loaded = this.modules.get(`${author}/${name}`);
+    if (!loaded?.manifest) return null;
+    if (!file.endsWith('.js')) return null;
+    const fromEntry = async (entryRel: string): Promise<string | null> => {
+      const entryOut = await this.compileEntry(author, name, entryRel, 'store');
+      const outDir = path.dirname(entryOut);
+      const target = path.resolve(outDir, file);
+      if (target !== outDir && !target.startsWith(outDir + path.sep)) return null;
+      return fs.existsSync(target) && fs.statSync(target).isFile() ? target : null;
+    };
+    if (loaded.manifest.store) {
+      const hit = await fromEntry(loaded.manifest.store).catch(() => null);
+      if (hit) return hit;
+    }
+    const srcName = file.replace(/\.js$/, '.ts');
+    if (srcName !== loaded.manifest.store && this.resolveFile(author, name, srcName)) {
+      const hit = await fromEntry(srcName).catch(() => null);
+      if (hit) return hit;
+    }
+    // Sibling of another entry's compile (relative imports of panel stores).
+    const modCache = path.join(this.opts.cacheDir, `${author}__${name}`);
+    try {
+      for (const dir of fs.readdirSync(modCache)) {
+        if (!dir.startsWith('store-')) continue;
+        const target = path.resolve(modCache, dir, 'out', file);
+        if (fs.existsSync(target) && fs.statSync(target).isFile()) return target;
+      }
+    } catch { /* no cache yet */ }
+    return null;
+  }
+
+  // ---------------------------------------------------------- compilation
+
+  private compilerPaths(): { tsc: string; dts: string; hostDts: string } {
+    // Walk up from this file for the dev-tree candidates — the compiled
+    // module sits at different depths in dist/ vs dist-test/src/.
+    const upward = (rel: string): string[] => {
+      const out: string[] = [];
+      let dir = __dirname;
+      for (let i = 0; i < 5; i++) { out.push(path.join(dir, rel)); dir = path.dirname(dir); }
+      return out;
+    };
+    const tscCandidates = [
+      process.env.CA_TSC,
+      '/opt/ca/compiler/typescript/bin/tsc',
+      ...upward(path.join('node_modules', 'typescript', 'bin', 'tsc')),
+    ].filter(Boolean) as string[];
+    const dtsCandidates = [
+      process.env.CA_BROKER_DTS,
+      '/opt/ca/broker.d.ts',
+      ...upward(path.join('module-types', 'ca-broker.d.ts')),
+    ].filter(Boolean) as string[];
+    const hostDtsCandidates = [
+      process.env.CA_HOST_DTS,
+      '/opt/ca/host.d.ts',
+      ...upward(path.join('module-types', 'ca-host.d.ts')),
+    ].filter(Boolean) as string[];
+    const tsc = tscCandidates.find((p) => fs.existsSync(p));
+    const dts = dtsCandidates.find((p) => fs.existsSync(p));
+    const hostDts = hostDtsCandidates.find((p) => fs.existsSync(p));
+    if (!tsc) throw new Error('TypeScript compiler not found (CA_TSC)');
+    if (!dts) throw new Error('ca:broker type declarations not found (CA_BROKER_DTS)');
+    if (!hostDts) throw new Error('ca:host type declarations not found (CA_HOST_DTS)');
+    return { tsc, dts, hostDts };
+  }
+
+  /** Compile a module entry (and its relative graph) into the cache,
+   *  keyed by the content of the module's .ts sources. Two modes: 'server'
+   *  (CommonJS for the restricted loader, typed against ca:broker) and
+   *  'store' (browser ESM for the window host, typed against ca:host). */
+  private async compileEntry(author: string, name: string, entryRel: string, mode: 'server' | 'store'): Promise<string> {
+    const resolved = this.resolveFile(author, name, entryRel);
+    if (!resolved) throw new Error(`${mode} entry not found: ${entryRel}`);
+    const moduleDir = path.dirname(resolved.file);
+    // Collect the module's TS sources from BOTH roots (per-file shadowing
+    // applies to sources too); hash them for the cache key.
+    const sources = new Map<string, string>();
+    for (const root of [this.opts.imageRoot, this.opts.writableRoot]) {
+      const dir = path.join(root, author, name);
+      let files: string[] = [];
+      try { files = fs.readdirSync(dir); } catch { continue; }
+      for (const f of files) if (f.endsWith('.ts')) sources.set(f, fs.readFileSync(path.join(dir, f), 'utf8'));
+    }
+    const hash = crypto.createHash('sha256');
+    for (const [f, content] of [...sources.entries()].sort()) hash.update(f + '\0' + content + '\0');
+    const cacheDir = path.join(this.opts.cacheDir, `${author}__${name}`, `${mode}-${hash.digest('hex').slice(0, 16)}`);
+    const entryName = path.basename(entryRel).replace(/\.ts$/, '.js');
+    const entryOut = path.join(cacheDir, 'out', entryName);
+    if (fs.existsSync(entryOut)) return entryOut;
+
+    // Stage the effective sources (writable shadows image) into the cache
+    // workdir so tsc sees one coherent folder.
+    const stage = path.join(cacheDir, 'src');
+    fs.mkdirSync(stage, { recursive: true });
+    for (const [f, content] of sources) fs.writeFileSync(path.join(stage, f), content);
+    const { tsc, dts, hostDts } = this.compilerPaths();
+    const tsconfig = {
+      compilerOptions: {
+        module: mode === 'server' ? 'commonjs' : 'esnext', target: 'es2022', moduleResolution: 'node',
+        skipLibCheck: true, strict: false, esModuleInterop: true,
+        outDir: path.join(cacheDir, 'out'), rootDir: stage,
+        paths: mode === 'server' ? { 'ca:broker': [dts] } : { 'ca:host': [hostDts] },
+        lib: mode === 'store' ? ['ES2022', 'DOM', 'DOM.Iterable'] : undefined,
+      },
+      files: [path.join(stage, path.basename(entryRel))],
+    };
+    fs.writeFileSync(path.join(cacheDir, 'tsconfig.json'), JSON.stringify(tsconfig));
+    await new Promise<void>((resolvePromise, reject) => {
+      execFile('node', [tsc, '-p', path.join(cacheDir, 'tsconfig.json')], { timeout: 60_000 }, (err, stdout, stderr) => {
+        if (!err) return resolvePromise();
+        const out = `${stdout}${stderr}`;
+        // An unresolvable BARE specifier is the import restriction speaking
+        // at compile time (the loader refuses the same specifiers at load):
+        // report it in the contract's language, not tsc's.
+        const missing = /Cannot find module '([^']+)'/.exec(out)?.[1];
+        if (missing && !missing.startsWith('.') && missing !== 'ca:broker' && missing !== 'ca:host') {
+          return reject(new Error(`module imports are restricted: '${missing}' is not available to modules (host surface + own files only)`));
+        }
+        reject(new Error(`${mode} compile failed: ${out.trim().split('\n').slice(0, 3).join(' ')}`));
+      });
+    });
+    if (!fs.existsSync(entryOut)) throw new Error('server compile produced no entry file');
+    return entryOut;
+  }
+
+  /** Compile a standalone widget source (Phase 3 Step 3): a space's
+   *  code widget is a single .ts file, compiled with the same store-mode
+   *  settings as module stores (browser ESM, ca:host surface) into the
+   *  shared cache, keyed by content hash. */
+  async compileWidget(spaceId: string, widgetId: string, sourceFile: string): Promise<string> {
+    const content = fs.readFileSync(sourceFile, 'utf8');
+    const hash = crypto.createHash('sha256').update(content).digest('hex').slice(0, 16);
+    const cacheDir = path.join(this.opts.cacheDir, 'widgets', `${spaceId}__${widgetId}`, `store-${hash}`);
+    const entryName = `${widgetId}.js`;
+    const entryOut = path.join(cacheDir, 'out', entryName);
+    if (fs.existsSync(entryOut)) return entryOut;
+    const stage = path.join(cacheDir, 'src');
+    fs.mkdirSync(stage, { recursive: true });
+    fs.writeFileSync(path.join(stage, `${widgetId}.ts`), content);
+    const { tsc, hostDts } = this.compilerPaths();
+    const tsconfig = {
+      compilerOptions: {
+        module: 'esnext', target: 'es2022', moduleResolution: 'node',
+        skipLibCheck: true, strict: false, esModuleInterop: true,
+        outDir: path.join(cacheDir, 'out'), rootDir: stage,
+        paths: { 'ca:host': [hostDts] },
+        lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+      },
+      files: [path.join(stage, `${widgetId}.ts`)],
+    };
+    fs.writeFileSync(path.join(cacheDir, 'tsconfig.json'), JSON.stringify(tsconfig));
+    await new Promise<void>((resolvePromise, reject) => {
+      execFile('node', [tsc, '-p', path.join(cacheDir, 'tsconfig.json')], { timeout: 60_000 }, (err, stdout, stderr) => {
+        if (!err) return resolvePromise();
+        reject(new Error(`widget compile failed: ${`${stdout}${stderr}`.trim().split('\n').slice(0, 3).join(' ')}`));
+      });
+    });
+    if (!fs.existsSync(entryOut)) throw new Error('widget compile produced no entry file');
+    return entryOut;
+  }
+
+  // ---------------------------------------------------------- hooks
+
+  private hookEntries(point: HookPoint) {
+    const all: { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[] = [];
+    for (const m of this.modules.values()) all.push(...(m.hooks.get(point) ?? []));
+    return all;
+  }
+
+  /** Fire prompt hooks; returns appended context strings + trail steps.
+   *  Fail-isolated: a throwing hook is recorded and the turn proceeds. */
+  async runPromptHooks(point: 'prompt:start' | 'prompt:end', ctx: { sessionId: string; userText: string; model: string }): Promise<{ appended: string[]; steps: TrailStep[] }> {
+    const appended: string[] = [];
+    const steps: TrailStep[] = [];
+    for (const { moduleId, fn } of this.hookEntries(point)) {
+      const started = Date.now();
+      try {
+        const out = await fn(ctx as never);
+        const parts = typeof out === 'string' ? [out] : Array.isArray(out) ? out.filter((x): x is string => typeof x === 'string') : [];
+        appended.push(...parts);
+        steps.push({ kind: 'hook', ts: Date.now(), module: moduleId, hook: point, status: 'ok', durationMs: Date.now() - started, note: parts.length ? `appended ${parts.length} context message(s)` : undefined });
+      } catch (err) {
+        steps.push({ kind: 'hook', ts: Date.now(), module: moduleId, hook: point, status: `error: ${err instanceof Error ? err.message.split('\n')[0] : 'hook failed'}`, durationMs: Date.now() - started });
+      }
+    }
+    return { appended, steps };
+  }
+
+  /** Fire dispatch hooks. dispatch:post may return a string, appended to
+   *  the tool result. Same fail-isolation and trail discipline. */
+  async runDispatchHooks(point: 'dispatch:pre' | 'dispatch:post', ctx: { tool: string; args: Record<string, unknown>; resultText?: string; status?: string }): Promise<{ appended: string[]; steps: TrailStep[] }> {
+    const appended: string[] = [];
+    const steps: TrailStep[] = [];
+    for (const { moduleId, fn } of this.hookEntries(point)) {
+      const started = Date.now();
+      try {
+        const out = await fn(ctx as never);
+        if (point === 'dispatch:post' && typeof out === 'string' && out) appended.push(out);
+        steps.push({ kind: 'hook', ts: Date.now(), module: moduleId, hook: point, status: 'ok', durationMs: Date.now() - started, note: point === 'dispatch:post' && out ? 'appended to the tool result' : undefined });
+      } catch (err) {
+        steps.push({ kind: 'hook', ts: Date.now(), module: moduleId, hook: point, status: `error: ${err instanceof Error ? err.message.split('\n')[0] : 'hook failed'}`, durationMs: Date.now() - started });
+      }
+    }
+    return { appended, steps };
+  }
+}
+
+// ---------------------------------------------------------- restricted load
+
+/** Load a compiled server entry with a restricted require: 'ca:broker'
+ *  resolves to a version marker (the live broker arrives via register()),
+ *  relative specifiers load the module's own compiled files through the
+ *  same restriction, and EVERYTHING else throws. This is D-2B-10's
+ *  enforcement: a server half that imports fs/child_process/etc. fails to
+ *  load, and the refusal is the module's recorded load error. */
+export function loadCompiled(entryFile: string, cache: Map<string, Record<string, unknown>>): Record<string, unknown> {
+  const cached = cache.get(entryFile);
+  if (cached) return cached;
+  const code = fs.readFileSync(entryFile, 'utf8');
+  const mod: { exports: Record<string, unknown> } = { exports: {} };
+  cache.set(entryFile, mod.exports);
+  const localRequire = (spec: string): unknown => {
+    if (spec === 'ca:broker') return Object.freeze({ BROKER_VERSION: 1 });
+    if (spec.startsWith('./') || spec.startsWith('../')) {
+      let target = path.resolve(path.dirname(entryFile), spec);
+      if (!target.endsWith('.js')) target += '.js';
+      const root = path.resolve(path.dirname(entryFile));
+      const rel = path.relative(path.dirname(entryFile), target);
+      if (rel.startsWith('..')) throw new Error(`module imports are restricted: '${spec}' escapes the module's own files`);
+      void root;
+      return loadCompiled(target, cache);
+    }
+    throw new Error(`module imports are restricted: '${spec}' is not available to server halves (broker + own files only)`);
+  };
+  const fn = new Function('module', 'exports', 'require', '__filename', '__dirname', code);
+  fn(mod, mod.exports, localRequire, entryFile, path.dirname(entryFile));
+  return mod.exports;
+}
+
+// ---------------------------------------------------------- active host
+
+let activeHost: ModuleHost | null = null;
+
+export function setActiveHost(host: ModuleHost | null): void { activeHost = host; }
+export function getActiveHost(): ModuleHost | null { return activeHost; }
+
+/** Engine-facing hook runners: safe no-ops before a host exists (tests,
+ *  harness contexts), the real registry once the server installs one. */
+export async function runPromptHooks(point: 'prompt:start' | 'prompt:end', ctx: { sessionId: string; userText: string; model: string }) {
+  if (!activeHost) return { appended: [] as string[], steps: [] as TrailStep[] };
+  return activeHost.runPromptHooks(point, ctx);
+}
+export async function runDispatchHooks(point: 'dispatch:pre' | 'dispatch:post', ctx: { tool: string; args: Record<string, unknown>; resultText?: string; status?: string }) {
+  if (!activeHost) return { appended: [] as string[], steps: [] as TrailStep[] };
+  return activeHost.runDispatchHooks(point, ctx);
+}

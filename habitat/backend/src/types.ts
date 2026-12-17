@@ -34,9 +34,12 @@ export interface ModelCallFacts {
   httpStatus: number | null;
 }
 
-/** One trail step — a dispatch, a model call, a hold, or a turn boundary. */
+/** One trail step — a dispatch, a model call, a hold, a hook firing, or a
+ *  turn boundary. Hook steps (Phase 2B) carry the module id and hook point:
+ *  the trail records that a hook shaped a turn, never the content it added
+ *  (the trail stays content-free; effects are visible in the session). */
 export interface TrailStep {
-  kind: 'assistant-turn' | 'dispatch' | 'hold' | 'hold-released' | 'turn-error' | 'stalled';
+  kind: 'assistant-turn' | 'dispatch' | 'hold' | 'hold-released' | 'turn-error' | 'stalled' | 'hook';
   ts: number;
   tool?: string;
   status?: string;
@@ -44,6 +47,9 @@ export interface TrailStep {
   call?: ModelCallFacts;
   sandboxTaskId?: string | null;
   sandboxExitCode?: number | null;
+  module?: string;
+  hook?: string;
+  note?: string;
 }
 
 /** One finished (or started) turn record in the durable trail.

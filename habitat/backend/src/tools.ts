@@ -39,6 +39,13 @@ export function resolveInL2(l2Dir: string, p: unknown): string {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
+/** Cap a text payload, and SAY so when it happens. A silent cut looks like
+ *  success with missing data (CA's capability report, 2026-12-16); a marked
+ *  cut is an honest envelope the agent can reason about. */
+export function capText(s: string, max: number): string {
+  return s.length > max ? s.slice(0, max) + '\n[truncated]' : s;
+}
+
 export const TOOLS: ToolManifest[] = [
   {
     name: 'file_read',
@@ -49,6 +56,28 @@ export const TOOLS: ToolManifest[] = [
     execute: async (args, ctx) => {
       const full = resolveInL2(ctx.l2Dir, args.path);
       return fs.readFileSync(full, 'utf8');
+    },
+  },
+  {
+    name: 'file_list',
+    description: 'List the entries of a workspace folder (defaults to the workspace root): names, whether each is a file or folder, and file sizes. Use it to see what exists instead of guessing paths.',
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [] },
+    risk: 'safe',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const rel = typeof args.path === 'string' && args.path ? args.path : '.';
+      const full = resolveInL2(ctx.l2Dir, rel);
+      const entries = fs.readdirSync(full, { withFileTypes: true });
+      entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
+      const MAX = 500;
+      const lines = entries.slice(0, MAX).map((e) => {
+        if (e.isDirectory()) return `${e.name}/`;
+        let size = -1;
+        try { size = fs.statSync(path.join(full, e.name)).size; } catch { /* raced away */ }
+        return size >= 0 ? `${e.name} (${size} bytes)` : e.name;
+      });
+      if (entries.length > MAX) lines.push(`[truncated: ${entries.length - MAX} more entries]`);
+      return lines.length ? lines.join('\n') : '(empty folder)';
     },
   },
   {
@@ -89,6 +118,28 @@ export const TOOLS: ToolManifest[] = [
     },
   },
   {
+    name: 'web_read',
+    description: 'Fetch a public web page and return its readable text and title. Public addresses only: private, LAN, tailnet, and reserved ranges are refused by the fetcher, and every redirect hop is re-validated. Use for reading articles, docs, and pages the user points at.',
+    parameters: {
+      type: 'object',
+      properties: { url: { type: 'string' } },
+      required: ['url'],
+    },
+    risk: 'safe',
+    timeoutMs: 30_000,
+    execute: async (args, ctx) => {
+      if (!ctx.runnerUrl) return 'web_read unavailable: no runner is configured.';
+      const res = await fetch(`${ctx.runnerUrl}/web/read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: str(args.url) }),
+      });
+      const data = (await res.json()) as { ok: boolean; error?: string; url?: string; title?: string; text?: string; status?: number };
+      if (!res.ok || !data.ok) return `web_read failed: ${data.error ?? `runner returned HTTP ${res.status}`}`;
+      return `${data.title ? `${data.title}\n` : ''}${data.url ?? ''}\n\n${capText(data.text ?? '', 20000)}`;
+    },
+  },
+  {
     name: 'run_code',
     description: 'Run code in a disposable sandbox container (no network, no keys, no admin files). Languages: "node" or "python". Optionally pass input files and declare output filenames to bring back into the workspace.',
     parameters: {
@@ -126,8 +177,8 @@ export const TOOLS: ToolManifest[] = [
       }
       const parts = [
         `exit code: ${data.exitCode}${data.timedOut ? ' (timed out and was stopped)' : ''}`,
-        data.stdout ? `stdout:\n${data.stdout.slice(0, 4000)}` : '',
-        data.stderr ? `stderr:\n${data.stderr.slice(0, 2000)}` : '',
+        data.stdout ? `stdout:\n${capText(data.stdout, 4000)}` : '',
+        data.stderr ? `stderr:\n${capText(data.stderr, 2000)}` : '',
         Object.keys(data.outputs ?? {}).length ? `outputs saved under workspaces/${taskId}/: ${Object.keys(data.outputs).join(', ')}` : '',
         `(output folder: ${outDir})`,
       ].filter(Boolean);
@@ -136,13 +187,26 @@ export const TOOLS: ToolManifest[] = [
   },
 ];
 
+// Module-registered tools (Phase 2B): the module host installs its validated
+// manifests here after each scan. Core tools always win a name collision —
+// the host refuses colliding module tools before they ever reach this list.
+let moduleTools: ToolManifest[] = [];
+
+export function setModuleTools(tools: ToolManifest[]): void {
+  moduleTools = tools;
+}
+
+export function allTools(): ToolManifest[] {
+  return [...TOOLS, ...moduleTools];
+}
+
 export function toolByName(name: string): ToolManifest | undefined {
-  return TOOLS.find((t) => t.name === name);
+  return allTools().find((t) => t.name === name);
 }
 
 /** OpenAI-style tools payload for the provider layer. */
 export function toolsPayload(): unknown[] {
-  return TOOLS.map((t) => ({
+  return allTools().map((t) => ({
     type: 'function',
     function: { name: t.name, description: t.description, parameters: t.parameters },
   }));
@@ -151,6 +215,6 @@ export function toolsPayload(): unknown[] {
 /** Digest of the manifest set — part of the prompt prefix, so the trail
  *  proves exactly which tool set a turn ran with. */
 export function toolManifestDigest(): string {
-  const canonical = TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters, risk: t.risk, timeoutMs: t.timeoutMs }));
+  const canonical = allTools().map((t) => ({ name: t.name, description: t.description, parameters: t.parameters, risk: t.risk, timeoutMs: t.timeoutMs }));
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 16);
 }

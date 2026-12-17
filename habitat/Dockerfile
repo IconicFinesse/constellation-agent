@@ -5,20 +5,25 @@
 # --- build stage: compile the TypeScript backend (discarded after build) ---
 FROM debian:13-slim AS build
 RUN apt-get update \
- && apt-get install -y --no-install-recommends nodejs npm \
+ && apt-get install -y --no-install-recommends nodejs npm git \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY backend/ ./backend/
 COPY window/ ./window/
-RUN cd backend && npm ci --no-audit --no-fund && npm run build && npm test
+COPY authoring/ ./authoring/
+COPY modules/ ./modules/
+COPY runner/ ./runner/
+RUN cd backend && npm ci --no-audit --no-fund && npm run build && timeout 900 npm test && node --test ../runner/web.test.mjs
 RUN cd window && npm ci --no-audit --no-fund && npm run build
 
 # --- runtime stage ---
 FROM debian:13-slim
 # Backend runtime: Node (Debian 13's packaged version). The backend uses Node
-# stdlib only — no node_modules ship in the runtime image.
+# stdlib only — the one node_modules exception is the TypeScript compiler,
+# which ships deliberately (Phase 2B D-2B-8: modules are TypeScript, compiled
+# at load by the module host).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends nodejs ca-certificates \
+ && apt-get install -y --no-install-recommends nodejs ca-certificates git \
  && rm -rf /var/lib/apt/lists/*
 
 # Non-root service user. The backend runs as this user, never root.
@@ -32,7 +37,12 @@ RUN mkdir -p /l1 /l2 /opt/ca \
 
 COPY --from=build /build/backend/dist /opt/ca/backend/dist
 COPY --from=build /build/window/dist /opt/ca/window/dist
-RUN echo "ca2-habitat 0.16.0" > /opt/ca/VERSION \
+COPY --from=build /build/backend/node_modules/typescript /opt/ca/compiler/typescript
+COPY --from=build /build/backend/module-types/ca-broker.d.ts /opt/ca/broker.d.ts
+COPY --from=build /build/backend/module-types/ca-host.d.ts /opt/ca/host.d.ts
+COPY --from=build /build/authoring /opt/ca/authoring
+COPY modules/ /opt/ca/modules/
+RUN echo "ca2-habitat 0.41.0" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 

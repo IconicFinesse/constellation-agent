@@ -165,3 +165,40 @@ a { color: var(--color-accent-primary); }
   .msg.user { max-width: 96%; }
   .msg.assistant { max-width: 100%; }
 }
+
+/* ==========================================================================
+   THE VISUAL KIT (Phase 2B Step 3) — the shared surface module views are
+   built from, formalized from the shell's own styles. Module views render
+   inside this stylesheet: use the --color-* / --space-* tokens above and
+   the shared classes (.card, .muted, .primary, inputs, .badge) rather
+   than restating values. A module's own style.css loads globally after
+   this file — prefix your selectors with your module's root class.
+   ========================================================================== */
+.modules-layout { display: flex; gap: 16px; align-items: flex-start; }
+.module-nav { min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.module-nav h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--color-text-tertiary); }
+.module-link { text-align: left; background: none; border: 1px solid transparent; color: var(--color-text-primary); padding: 6px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
+.module-link:hover:not(:disabled) { background: var(--color-accent-primary-soft); }
+.module-link:disabled { opacity: .45; cursor: default; }
+.module-sub { font-size: 11px; color: var(--color-text-tertiary); padding: 0 10px 6px; }
+.module-stage { flex: 1; min-width: 0; }
+.module-stage x-extension { display: block; }
+.frame-menu { display: inline-flex; gap: 4px; margin-left: 14px; }
+.frame-menu x-extension { display: inline-flex; gap: 4px; }
+.frame-link { color: var(--color-text-secondary); text-decoration: none; padding: 5px 10px; border-radius: 999px; border: 1px solid transparent; font-size: 13px; }
+.frame-link:hover { color: var(--color-text-primary); background: var(--color-accent-primary-soft); border-color: var(--color-border-soft); }
+
+/* The overlay mount (Phase 2B Step 8): a module's second citizenship.
+   Floating and draggable on desktop; a full-screen sheet on phone widths
+   (Brauk's settled call, 2026-12-16). */
+.overlay-launcher { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--color-border-strong); background: var(--color-surface-glass); color: var(--color-accent-primary); font-size: 22px; cursor: pointer; backdrop-filter: blur(8px); box-shadow: 0 8px 28px rgba(0,0,0,.45); }
+.overlay-launcher:hover { background: var(--color-accent-primary-soft); }
+.module-overlay { position: fixed; right: 18px; bottom: 82px; z-index: 59; width: min(430px, 94vw); height: min(620px, 82vh); display: flex; flex-direction: column; background: var(--color-surface-glass); border: 1px solid var(--color-border-strong); border-radius: 14px; backdrop-filter: blur(10px); box-shadow: 0 18px 50px rgba(0,0,0,.55); overflow: hidden; }
+.module-overlay-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--color-border-soft); color: var(--color-text-secondary); font-size: 12px; letter-spacing: .05em; cursor: grab; user-select: none; touch-action: none; }
+.module-overlay-head:active { cursor: grabbing; }
+.module-overlay-close { background: none; border: none; color: var(--color-text-secondary); cursor: pointer; font: inherit; padding: 2px 6px; }
+.module-overlay-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; }
+@media (max-width: 640px) {
+  .module-overlay { inset: 0; width: auto; height: auto; border-radius: 0; }
+  .module-overlay-head { cursor: default; }
+}

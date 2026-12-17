@@ -5,6 +5,7 @@
 import { ToolManifest, ToolContext } from './tools';
 import { GateBroker } from './gate';
 import { TrailStep } from './types';
+import { noteChange } from './versioning';
 
 export interface DispatchEvents {
   onDispatchStart: (tool: string, callId: string) => void;
@@ -70,5 +71,10 @@ export async function dispatchTool(
   const durationMs = Date.now() - started;
   steps.push({ kind: 'dispatch', ts: Date.now(), tool: manifest.name, status, durationMs, sandboxTaskId, sandboxExitCode });
   events.onDispatch(manifest.name, callId, status, durationMs);
+  // Writable-layer versioning: a successful mutation inside the tracked
+  // trees (modules/, spaces/) becomes a git commit — fire-and-forget.
+  if (status === 'ok' && (manifest.name === 'file_write' || manifest.name === 'file_delete') && typeof args.path === 'string') {
+    noteChange(ctx.l2Dir, args.path, manifest.name);
+  }
   return { resultText, steps };
 }

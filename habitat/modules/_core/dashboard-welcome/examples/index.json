@@ -1,0 +1,114 @@
+[
+  {
+    "id": "daily-news",
+    "title": "Daily News",
+    "description": "Top headlines, a live news feed, and weather in one space.",
+    "iconColor": "#93c5ff",
+    "order": [
+      "news-feed",
+      "top-news",
+      "weather"
+    ],
+    "sizes": {
+      "news-feed": "5x9",
+      "top-news": "5x5",
+      "weather": "5x4"
+    },
+    "positions": {
+      "news-feed": "-5,-5",
+      "top-news": "0,-5",
+      "weather": "0,0"
+    },
+    "widgets": [
+      {
+        "id": "news-feed",
+        "name": "News Feed"
+      },
+      {
+        "id": "top-news",
+        "name": "Top News"
+      },
+      {
+        "id": "weather",
+        "name": "Weather"
+      }
+    ]
+  },
+  {
+    "id": "crypto-dashboard",
+    "title": "Crypto Dashboard",
+    "description": "Live prices, BTC versus the S&P 500, and a crypto news feed.",
+    "iconColor": "#f6be63",
+    "order": [
+      "crypto-prices",
+      "btc-vs-sp500",
+      "crypto-news-feed"
+    ],
+    "sizes": {
+      "crypto-prices": "13x3",
+      "btc-vs-sp500": "8x6",
+      "crypto-news-feed": "5x6"
+    },
+    "positions": {
+      "crypto-prices": "-6,-6",
+      "btc-vs-sp500": "-6,-3",
+      "crypto-news-feed": "2,-3"
+    },
+    "widgets": [
+      {
+        "id": "btc-vs-sp500",
+        "name": "BTC vs S&P 500"
+      },
+      {
+        "id": "crypto-news-feed",
+        "name": "Crypto News"
+      },
+      {
+        "id": "crypto-prices",
+        "name": "Crypto Prices"
+      }
+    ]
+  },
+  {
+    "id": "retro-arcade",
+    "title": "Retro Arcade",
+    "description": "Tetris, Minesweeper, Snake, and a neon retro marquee.",
+    "iconColor": "#00ffd5",
+    "order": [
+      "tetris-game",
+      "minesweeper-game",
+      "snake-game",
+      "retro-marquee"
+    ],
+    "sizes": {
+      "tetris-game": "4x5",
+      "minesweeper-game": "4x5",
+      "snake-game": "5x5",
+      "retro-marquee": "13x2"
+    },
+    "positions": {
+      "tetris-game": "-1,-1",
+      "minesweeper-game": "3,-1",
+      "snake-game": "-6,-1",
+      "retro-marquee": "-6,-3"
+    },
+    "widgets": [
+      {
+        "id": "minesweeper-game",
+        "name": "Minesweeper"
+      },
+      {
+        "id": "retro-marquee",
+        "name": "Retro Marquee"
+      },
+      {
+        "id": "snake-game",
+        "name": "Snake"
+      },
+      {
+        "id": "tetris-game",
+        "name": "Tetris"
+      }
+    ]
+  }
+]

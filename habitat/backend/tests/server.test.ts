@@ -15,7 +15,7 @@ test('server serves the front door, health, and rejects unauthenticated API call
   try {
     const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json() as { ok: boolean; phase: number };
     assert.equal(health.ok, true);
-    assert.equal(health.phase, 2);
+    assert.equal(health.phase, 5);
     const root = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(root.status, 200);
     const html = await root.text();

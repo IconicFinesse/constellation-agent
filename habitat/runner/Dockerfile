@@ -3,6 +3,6 @@ FROM debian:13-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-COPY runner.mjs /opt/runner/runner.mjs
+COPY runner.mjs web.mjs /opt/runner/
 EXPOSE 3300
 CMD ["node", "/opt/runner/runner.mjs"]
