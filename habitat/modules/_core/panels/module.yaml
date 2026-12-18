@@ -1,3 +1,7 @@
 title: Panels
 description: The dashboard's Panels row — v1's pill-chip launcher for the app's standing surfaces
 icon: "apps"
+tiles:
+  - id: launchpad
+    title: Launchpad
+    spans: [4]

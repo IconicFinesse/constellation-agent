@@ -5,3 +5,7 @@ view: view.html
 store: store.ts
 surfaces:
   - main
+tiles:
+  - id: files
+    title: Files
+    spans: [1, 2]

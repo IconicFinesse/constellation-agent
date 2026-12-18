@@ -26,11 +26,14 @@
   font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.16em;
   color: rgba(203, 220, 246, 0.68); font-weight: 600;
 }
+/* The examples grid sizes to the TILE, not the viewport (Makeover
+   fix): as a span-2 tile the panel is ~half the dashboard width, and
+   the old viewport breakpoints kept 4 columns until 1120px, clipping
+   the demo labels to a letter ("D…", "C…", "R…"). auto-fit with a
+   floor wraps the pills instead of squeezing them. */
 .welcome-examples {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.6rem;
 }
-@media (max-width: 1120px) { .welcome-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .welcome-examples { grid-template-columns: 1fr; } }
 .welcome-example {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center; gap: 0.65rem;

@@ -25,3 +25,11 @@ for the app's standing surfaces, restored as its own module.
   line — the row is a launcher, not a list of summaries.
 - Chips are plain anchors to module routes; the module has no view,
   no server half, and no state.
+- **Dashboard Makeover (2026-12-17):** this module is the **Launchpad
+  tile** now (`tiles: launchpad`, span 4; the fragment moved from
+  `ext/html/dashboard-panels/` to `ext/tiles/launchpad.html`). The
+  chip row **wraps** inside the tile — v1's horizontal scroller is
+  gone for good (the scrollbar was one of Brauk's two makeover
+  complaints); `.dashboard-panels-launcher-scroll` no longer scrolls.
+  The curated ENTRIES table + the loaded-module filter above remain
+  how the chip set is decided.

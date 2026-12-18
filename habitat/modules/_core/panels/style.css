@@ -1,7 +1,12 @@
-/* Panels launcher (Fidelity Step 4): v1's panels/dashboard-launcher.css
-   ported — a terse chip row, deliberately lower visual weight than the
-   space cards above it. Descriptions never render as second lines;
-   they ride the chip's tooltip (the store sets title/aria-label). */
+/* Panels launcher (Fidelity Step 4; a tile since the Dashboard
+   Makeover): v1's chip row, deliberately lower visual weight than the
+   space cards. Descriptions never render as second lines; they ride
+   the chip's tooltip (the store sets title/aria-label).
+   MAKEOVER CHANGE: the row WRAPS inside its tile — v1's horizontal
+   scroller (overflow-x: auto over a max-content row) is gone for
+   good; the scrollbar was one of the two complaints that motivated
+   the makeover. The scroll wrapper element remains in the DOM (the
+   store builds it) but no longer scrolls. */
 .dashboard-panels-launcher { display: grid; }
 .dashboard-panels-launcher-shell { display: grid; gap: 1.15rem; }
 .dashboard-panels-launcher-empty {
@@ -12,11 +17,11 @@
 .dashboard-panels-launcher-empty p { margin: 0; max-width: 34ch; font-size: 0.88rem; color: var(--color-text-secondary); }
 .dashboard-panels-launcher-empty.is-error { gap: 0.55rem; }
 .dashboard-panels-launcher-scroll {
-  width: 100%; overflow-x: auto; padding-bottom: 0.15rem; scrollbar-width: thin;
+  width: 100%; overflow: visible;
 }
 .dashboard-panels-launcher-row {
-  display: flex; align-items: center; justify-content: center;
-  gap: 0.72rem; width: max-content; min-width: 100%; margin: 0 auto;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 0.72rem; width: auto; margin: 0 auto;
 }
 .dashboard-panel-chip {
   --dashboard-panel-chip-icon-color: var(--color-text-secondary);

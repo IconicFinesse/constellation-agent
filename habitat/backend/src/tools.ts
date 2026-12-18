@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { readLayout, writeLayout, currentTileRegistry, type TilePlacement } from './dashboard';
 
 export interface ToolContext {
   l2Dir: string;
@@ -183,6 +184,111 @@ export const TOOLS: ToolManifest[] = [
         `(output folder: ${outDir})`,
       ].filter(Boolean);
       return { text: parts.join('\n'), sandboxTaskId: taskId, sandboxExitCode: data.exitCode } as ToolResult;
+    },
+  },
+  // ---- The Dashboard tools (Makeover Step 6) -------------------------
+  // The homepage is not a disposable space: reads are safe, every
+  // mutation is GATED, and there is no delete-dashboard verb. Writes
+  // validate against the live tile registry (unknown types and
+  // undeclared spans are refused) and version like every layout write.
+  {
+    name: 'dashboard_get',
+    description: 'Read the homepage (dashboard) layout and the registry of tile types that modules offer. The dashboard is the user\'s homepage — built over time, changed deliberately.',
+    parameters: { type: 'object', properties: {} },
+    risk: 'safe',
+    timeoutMs: 10_000,
+    execute: async (_args, ctx) => {
+      const layout = readLayout(ctx.l2Dir);
+      const registry = [...currentTileRegistry().entries()].map(([type, d]) => ({ type, title: d.title, spans: d.spans }));
+      return JSON.stringify({ layout, registry }, null, 2);
+    },
+  },
+  {
+    name: 'dashboard_add_tile',
+    description: 'Add a tile to the homepage layout (optionally before an existing instance; otherwise appended). The type must be a registered tile type from dashboard_get\'s registry, the span one of its declared spans. One placement per type. GATED: the user approves homepage changes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: 'Tile type, e.g. "_core/skills:skills"' },
+        span: { type: 'number', description: 'Grid columns (1, 2 or 4); must be declared for the type. Defaults to its smallest declared span.' },
+        before: { type: 'string', description: 'Instance id to insert before (optional)' },
+      },
+      required: ['type'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const type = str(args.type);
+      const decl = currentTileRegistry().get(type);
+      if (!decl) throw new Error(`tile type not registered: "${type}" (see dashboard_get for the registry)`);
+      const layout = readLayout(ctx.l2Dir);
+      if (layout.tiles.some((t) => t.type === type)) throw new Error(`tile type already placed: "${type}" (one placement per type)`);
+      const span = typeof args.span === 'number' ? args.span : decl.spans[0];
+      const tileId = type.split(':')[1] ?? 'tile';
+      let instance = tileId;
+      for (let n = 2; layout.tiles.some((t) => t.instance === instance); n++) instance = `${tileId}-${n}`;
+      const placement: TilePlacement = { instance, type, span };
+      const before = str(args.before);
+      const at = before ? layout.tiles.findIndex((t) => t.instance === before) : -1;
+      if (at >= 0) layout.tiles.splice(at, 0, placement); else layout.tiles.push(placement);
+      writeLayout(ctx.l2Dir, layout, currentTileRegistry());
+      return `added tile ${instance} (${type}, span ${span})${at >= 0 ? ` before ${before}` : ''}. The homepage now has ${layout.tiles.length} tiles.`;
+    },
+  },
+  {
+    name: 'dashboard_remove_tile',
+    description: 'Remove one tile placement from the homepage layout by instance id. The tile type stays registered; the user can re-add it. GATED.',
+    parameters: { type: 'object', properties: { instance: { type: 'string' } }, required: ['instance'] },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const layout = readLayout(ctx.l2Dir);
+      const at = layout.tiles.findIndex((t) => t.instance === str(args.instance));
+      if (at < 0) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
+      const [removed] = layout.tiles.splice(at, 1);
+      writeLayout(ctx.l2Dir, layout, currentTileRegistry());
+      return `removed tile ${removed.instance} (${removed.type}). The homepage now has ${layout.tiles.length} tiles.`;
+    },
+  },
+  {
+    name: 'dashboard_move_tile',
+    description: 'Move a tile placement before another instance (or to the end when "before" is omitted). GATED.',
+    parameters: {
+      type: 'object',
+      properties: { instance: { type: 'string' }, before: { type: 'string', description: 'Instance to move before; omit to move to the end' } },
+      required: ['instance'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const layout = readLayout(ctx.l2Dir);
+      const from = layout.tiles.findIndex((t) => t.instance === str(args.instance));
+      if (from < 0) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
+      const [moved] = layout.tiles.splice(from, 1);
+      const before = str(args.before);
+      const to = before ? layout.tiles.findIndex((t) => t.instance === before) : -1;
+      if (to >= 0) layout.tiles.splice(to, 0, moved); else layout.tiles.push(moved);
+      writeLayout(ctx.l2Dir, layout, currentTileRegistry());
+      return `moved tile ${moved.instance} to position ${to >= 0 ? to + 1 : layout.tiles.length} of ${layout.tiles.length}.`;
+    },
+  },
+  {
+    name: 'dashboard_set_span',
+    description: 'Change a tile placement\'s span (grid columns: 1, 2 or 4 — must be one of the type\'s declared spans). GATED.',
+    parameters: {
+      type: 'object',
+      properties: { instance: { type: 'string' }, span: { type: 'number' } },
+      required: ['instance', 'span'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const layout = readLayout(ctx.l2Dir);
+      const tile = layout.tiles.find((t) => t.instance === str(args.instance));
+      if (!tile) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
+      tile.span = typeof args.span === 'number' ? args.span : tile.span;
+      writeLayout(ctx.l2Dir, layout, currentTileRegistry());
+      return `tile ${tile.instance} (${tile.type}) now spans ${tile.span}.`;
     },
   },
 ];

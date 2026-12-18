@@ -1,9 +1,5 @@
 title: Dashboard
-description: The home surface — v1's three sections (Welcome, Spaces, Panels) composed from module contributions, with module panels stacked below
+description: The homepage — a grid of tiles placed by the user's layout record (Dashboard Makeover), composed from module tile contributions. Not a space: its own surface, its own record, no delete verb.
 icon: "space_dashboard"
 view: view.html
-seams:
-  - dashboard-start
-  - dashboard-spaces
-  - dashboard-panels
-  - dashboard-main
+store: store.ts

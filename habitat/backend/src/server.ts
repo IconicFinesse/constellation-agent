@@ -12,6 +12,7 @@ import { buildPrefix, assembleMessages, IDENTITY_V1, ChatMessage } from './prefi
 import { TrailRecord, TurnEvent } from './types';
 import { runTurn } from './engine';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
+import { readLayout, writeLayout, tileRegistry, STARTER_LAYOUT, setTileRegistrySource } from './dashboard';
 import { listFiles, readFileText, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX } from './files';
 import { createZip, readZip } from './zip';
 import { readProfile, writeProfile } from './profile';
@@ -181,6 +182,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
     cacheDir: path.join(l2Dir, '.module-cache'),
   });
   setActiveHost(host);
+  setTileRegistrySource(() => tileRegistry(host.listModules()));
   void host.scan().catch((e) => console.error('module scan failed:', e));
   let watcher: fs.FSWatcher | null = null;
   try {
@@ -615,6 +617,29 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         }
         // Spaces (Phase 3 Step 1): folders in the writable layer, CRUD over
         // the same auth as everything else. Writes version via noteChange.
+        // The Dashboard layout (Makeover Step 2): the homepage's own
+        // record — read (seeding the starter layout on first read of
+        // a habitat that has none) and validated write. There is no
+        // DELETE here, by design.
+        if (url.pathname === '/api/dashboard/layout' && req.method === 'GET') {
+          try {
+            const registry = tileRegistry(host.listModules());
+            return json(200, { ok: true, layout: readLayout(l2Dir), registry: [...registry.entries()].map(([type, d]) => ({ type, title: d.title, icon: d.icon, spans: d.spans })) });
+          } catch (err) { return json(500, { ok: false, error: err instanceof Error ? err.message : 'layout read failed' }); }
+        }
+        if (url.pathname === '/api/dashboard/layout/restore-starter' && req.method === 'POST') {
+          try {
+            const saved = writeLayout(l2Dir, structuredClone(STARTER_LAYOUT), tileRegistry(host.listModules()));
+            return json(200, { ok: true, layout: saved });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'restore failed' }); }
+        }
+        if (url.pathname === '/api/dashboard/layout' && req.method === 'PUT') {
+          const body = JSON.parse(await readBody(req)) as { layout?: unknown };
+          try {
+            const saved = writeLayout(l2Dir, body.layout as never, tileRegistry(host.listModules()));
+            return json(200, { ok: true, layout: saved });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'layout write failed' }); }
+        }
         if (url.pathname === '/api/spaces' && req.method === 'GET') {
           return json(200, { ok: true, spaces: SPACES.list() });
         }

@@ -17,6 +17,7 @@ export interface ModuleInfo {
   color: string;
   status: string;
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
+  tiles: { id: string; title: string; icon: string; spans: number[] }[];
   hooks: string[];
   surfaces: string[];
   seams: string[];
@@ -28,6 +29,7 @@ export interface BrokeredApi {
   get<T = unknown>(path: string): Promise<T>;
   post<T = unknown>(path: string, body?: unknown): Promise<T>;
   del<T = unknown>(path: string): Promise<T>;
+  put<T = unknown>(path: string, body?: unknown): Promise<T>;
   /** Fetch a path as a file download (Fidelity Step 7): the response
    *  body lands in the browser as `filename`, auth included. */
   download(path: string, filename: string): Promise<void>;
@@ -68,6 +70,10 @@ export interface ModuleHostApi {
   navigate(route: string): void;
   /** Show a transient toast (the window's notification voice). */
   toast(message: string, kind?: 'info' | 'success' | 'error'): void;
+  /** Dashboard tiles (Makeover Step 3): fill every [data-tile]
+   *  placeholder under root with its owner's tile fragment and mount
+   *  the panel stores the fragments carry. */
+  composeTiles(root: HTMLElement): Promise<void>;
 }
 
 export interface ModuleStore {

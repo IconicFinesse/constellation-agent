@@ -5,6 +5,7 @@
   { "path": "docs/authoring.md", "title": "Authoring Modules", "group": "Building", "description": "Writing a module end to end, from the template to a loaded surface" },
   { "path": "docs/the-window.md", "title": "The Window", "group": "Building", "description": "The module host: seams, surfaces, the citizen mount, and the visual kit" },
   { "path": "docs/spaces-and-widgets.md", "title": "Spaces and Widgets", "group": "Building", "description": "Spaces as data, the canvas, and the widget SDK" },
+  { "path": "docs/dashboard.md", "title": "The Dashboard", "group": "Building", "description": "The homepage: tiles, the layout record, edit mode, and the gated agent tools — and why it is not a space" },
   { "path": "docs/skills.md", "title": "Skills", "group": "Building", "description": "Know-how as files: catalog-first placement and on-demand bodies" },
   { "path": "docs/engine-and-trail.md", "title": "The Engine and the Trail", "group": "How it works", "description": "The turn loop, the consent gate, and the durable record" },
   { "path": "docs/memory.md", "title": "Memory", "group": "How it works", "description": "Canonical memory files, transient injection, and the correction loop" },

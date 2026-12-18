@@ -30,6 +30,18 @@ export interface DeclaredTool {
   timeoutMs: number;
 }
 
+/** A dashboard tile type (Dashboard Makeover Step 1): a fragment the
+ *  module offers to the homepage canvas. The fragment lives at
+ *  ext/tiles/<id>.html in the module; its root may carry
+ *  data-panel-store like a seam fragment. Spans are grid columns the
+ *  tile may occupy (1, 2, or 4 = full row). */
+export interface DeclaredTile {
+  id: string;
+  title: string;
+  icon: string;
+  spans: number[];
+}
+
 export interface ModuleManifest {
   title: string;
   description: string;
@@ -42,6 +54,7 @@ export interface ModuleManifest {
   surfaces: string[];
   seams: string[];
   tools: DeclaredTool[];
+  tiles: DeclaredTile[];
 }
 
 const REACHES = new Set(['storage', 'workspace', 'network', 'sandbox']);
@@ -74,13 +87,37 @@ export function validateManifest(raw: Record<string, unknown>, folderName: strin
       });
     }
   }
+  const tiles: DeclaredTile[] = [];
+  if (raw.tiles !== undefined && raw.tiles !== null) {
+    if (!Array.isArray(raw.tiles)) throw new Error('tiles must be a list');
+    const seenTiles = new Set<string>();
+    for (const t of raw.tiles as Record<string, unknown>[]) {
+      if (typeof t !== 'object' || t === null) throw new Error('each tile must be a map');
+      const id = str(t.id);
+      if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error(`tile id invalid: "${id}" (lowercase identifier)`);
+      if (seenTiles.has(id)) throw new Error(`tile id duplicated: "${id}"`);
+      seenTiles.add(id);
+      if (typeof t.title !== 'string' || !t.title) throw new Error(`tile ${id}: title required`);
+      let spans = [1];
+      if (t.spans !== undefined && t.spans !== null) {
+        if (!Array.isArray(t.spans) || !t.spans.length) throw new Error(`tile ${id}: spans must be a non-empty list`);
+        spans = [];
+        for (const s of t.spans as unknown[]) {
+          if (s !== 1 && s !== 2 && s !== 4) throw new Error(`tile ${id}: spans must be 1, 2 or 4`);
+          if (!spans.includes(s)) spans.push(s);
+        }
+        spans.sort((a, b) => a - b);
+      }
+      tiles.push({ id, title: t.title as string, icon: str(t.icon), spans });
+    }
+  }
   return {
     title: str(raw.title, folderName), description: str(raw.description), icon: str(raw.icon), color: str(raw.color),
     view: typeof raw.view === 'string' ? raw.view : null,
     citizenView: typeof raw.citizenView === 'string' ? raw.citizenView : null,
     store: typeof raw.store === 'string' ? raw.store : null,
     server: typeof raw.server === 'string' ? raw.server : null,
-    surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools,
+    surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools, tiles,
   };
 }
 
@@ -131,6 +168,7 @@ export interface ModuleInfo {
   loadError: string | null;
   warnings: string[];
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
+  tiles: DeclaredTile[];
   hooks: string[];
   surfaces: string[];
   seams: string[];
@@ -218,7 +256,7 @@ export class ModuleHost {
     const id = `${author}/${name}`;
     const info: ModuleInfo = {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
-      status: 'loaded', loadError: null, warnings: [], tools: [], hooks: [],
+      status: 'loaded', loadError: null, warnings: [], tools: [], tiles: [], hooks: [],
       surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null, contributions: [],
     };
     const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
@@ -238,6 +276,7 @@ export class ModuleHost {
     info.title = manifest.title; info.description = manifest.description;
     info.icon = manifest.icon; info.color = manifest.color;
     info.surfaces = manifest.surfaces; info.seams = manifest.seams;
+    info.tiles = manifest.tiles;
     info.hasView = manifest.view ? !!this.resolveFile(author, name, manifest.view) : false;
     info.citizenView = manifest.citizenView && this.resolveFile(author, name, manifest.citizenView) ? path.basename(manifest.citizenView) : null;
     info.hasStore = manifest.store ? !!this.resolveFile(author, name, manifest.store) : false;

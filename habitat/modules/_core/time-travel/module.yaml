@@ -5,3 +5,7 @@ view: view.html
 store: store.ts
 surfaces:
   - main
+tiles:
+  - id: time-travel
+    title: Time Travel
+    spans: [1, 2]

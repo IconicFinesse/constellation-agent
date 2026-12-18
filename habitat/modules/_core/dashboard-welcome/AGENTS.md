@@ -14,6 +14,17 @@ and layouts.
   (`toggle.ts`): it appears in the shell header's cluster only while
   the panel is hidden. Panel and toggle stay in sync through the
   record plus the `ca2-welcome-changed` window event.
+- **Dashboard Makeover (2026-12-17) supersedes the mechanism above:**
+  the panel is the **welcome tile** (`tiles: welcome`, spans
+  [1, 2, 4]; fragment at `ext/tiles/welcome.html`). Visibility is the
+  dashboard layout's `hidden` flag — the canvas never instantiates a
+  hidden placement, so `panel.ts` no longer reads the profile at
+  all. The dismiss and the toggle both go through
+  `setWelcomeHidden()` (GET the layout, flip the flag, PUT it back;
+  an absent placement is re-added at the head by the toggle).
+  `profile.welcomeHidden` is retired (the field lingers harmlessly
+  in the record). The examples grid sizes to the TILE via auto-fit
+  minmax — viewport breakpoints clipped the demo labels at span 2.
 - The panel's form is v1's: pill-grid examples (icon chip in the
   example's color, title only — descriptions ride the tooltip), the
   "Demo Spaces" section title, and the circular chrome dismiss. The

@@ -17,6 +17,10 @@ module code.
 - `tools` — declared tools: `name` (`^[a-z][a-z0-9_]*$`), `reach`
   (`storage` | `workspace` | `network` | `sandbox`), `gate`
   (`safe` | `gated`), optional `timeoutMs`.
+- `tiles` — dashboard tile types offered to the homepage: `id`
+  (`^[a-z][a-z0-9_-]*$`), `title`, optional `icon`, optional `spans`
+  (⊆ {1, 2, 4}, default [1]). The fragment lives at
+  `ext/tiles/<id>.html`; see *The Dashboard*.
 
 ## The two halves
 

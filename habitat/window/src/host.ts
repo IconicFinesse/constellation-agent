@@ -13,6 +13,7 @@ export interface BrokeredApi {
   get<T = unknown>(path: string): Promise<T>;
   post<T = unknown>(path: string, body?: unknown): Promise<T>;
   del<T = unknown>(path: string): Promise<T>;
+  put<T = unknown>(path: string, body?: unknown): Promise<T>;
   download(path: string, filename: string): Promise<void>;
   moduleFile(rel: string): Promise<string>;
   moduleStorage(rel?: string): Promise<StorageListing | StorageRead>;
@@ -25,6 +26,10 @@ export interface ModuleHostApi {
   api: BrokeredApi;
   navigate(route: string): void;
   toast(message: string, kind?: 'info' | 'success' | 'error'): void;
+  /** Dashboard tiles (Makeover Step 3): fill every [data-tile]
+   *  placeholder under root with its owner's ext/tiles/<id>.html
+   *  fragment and mount any panel stores the fragments carry. */
+  composeTiles(root: HTMLElement): Promise<void>;
 }
 
 /** The toast stack (Fidelity Pass Step 2; v1's space.visual.showToast as a
@@ -263,6 +268,38 @@ export class WindowHost {
     await this.mountPanelStores(root, modules);
   }
 
+  /** Dashboard tiles (Makeover Step 3): a placeholder element carrying
+   *  data-tile="<author>/<name>:<tileId>" gets the owning module's
+   *  ext/tiles/<tileId>.html fragment imported into it (data-module set
+   *  on the fragment root, the contributor's CSS ensured), then panel
+   *  stores mount over the result — the seam machinery, driven
+   *  dynamically by the dashboard canvas instead of static slots. A
+   *  tile whose fragment can't be fetched keeps its placeholder
+   *  content (the canvas renders a named placeholder, never a hole). */
+  async composeTiles(root: HTMLElement): Promise<void> {
+    const { modules } = await getModules().catch(() => ({ modules: [] as ModuleInfo[] }));
+    const slots = [...root.querySelectorAll('[data-tile]')].filter((s) => !s.hasAttribute('data-tile-composed'));
+    for (const slot of slots) {
+      slot.setAttribute('data-tile-composed', '1');
+      const type = slot.getAttribute('data-tile') ?? '';
+      const m = /^([a-z0-9_-]+)\/([a-z0-9_-]+):([a-z][a-z0-9_-]*)$/.exec(type);
+      if (!m) continue;
+      const owner = modules.find((x) => x.author === m[1] && x.name === m[2]);
+      if (!owner) continue;
+      await this.ensureModuleCss(owner);
+      const html = await moduleFileText(owner.author, owner.name, `ext/tiles/${m[3]}.html`).catch(() => '');
+      if (!html) continue;
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const nodes = [...doc.body.childNodes].map((n) => document.importNode(n, true));
+      slot.replaceChildren();
+      for (const n of nodes) {
+        if (n instanceof HTMLElement && !n.hasAttribute('data-module')) n.setAttribute('data-module', owner.id);
+        slot.appendChild(n);
+      }
+    }
+    await this.mountPanelStores(root, modules);
+  }
+
   /** A module's stylesheet is global once loaded (v1's rule, the same
    *  one mountInto applies to pages): seam fragments need their
    *  contributor's sheet too, or fragment layout renders unstyled on
@@ -308,6 +345,7 @@ export class WindowHost {
         get: <T = unknown>(path: string) => api<T>(path),
         post: <T = unknown>(path: string, body?: unknown) => api<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
         del: <T = unknown>(path: string) => api<T>(path, { method: 'DELETE' }),
+        put: <T = unknown>(path: string, body?: unknown) => api<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }),
         download: async (path: string, filename: string) => {
           const res = await fetch(path, { headers: { Authorization: `Bearer ${getToken() ?? ''}` } });
           if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
@@ -346,6 +384,7 @@ export class WindowHost {
       },
       navigate: (route: string) => { location.hash = route; },
       toast: (message: string, kind?: 'info' | 'success' | 'error') => { showToast(message, kind); },
+      composeTiles: (root: HTMLElement) => this.composeTiles(root),
     };
   }
 }

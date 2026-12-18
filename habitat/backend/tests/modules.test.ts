@@ -74,6 +74,15 @@ test('manifest validation is strict where the declaration touches the gate', () 
   assert.throws(() => validateManifest({ tools: [{ name: 'Bad Name', description: 'd', reach: 'storage', gate: 'safe' }] }, 'm'), /tool name invalid/);
   assert.throws(() => validateManifest({ tools: [{ name: 'x', reach: 'storage', gate: 'safe' }] }, 'm'), /description required/);
   const ok = validateManifest({ tools: [{ name: 'x', description: 'd', reach: 'network', gate: 'gated' }] }, 'm');
+  // Dashboard tiles (Makeover Step 1): strict ids, titles, spans.
+  const tiled = validateManifest({ tiles: [{ id: 'status', title: 'Status', spans: [2, 1] }] }, 'm');
+  assert.deepEqual(tiled.tiles, [{ id: 'status', title: 'Status', icon: '', spans: [1, 2] }]);
+  const defaulted = validateManifest({ tiles: [{ id: 'plain', title: 'Plain' }] }, 'm');
+  assert.deepEqual(defaulted.tiles[0].spans, [1]);
+  assert.throws(() => validateManifest({ tiles: [{ id: 'Bad Id', title: 'X' }] }, 'm'), /tile id invalid/);
+  assert.throws(() => validateManifest({ tiles: [{ id: 'x' }] }, 'm'), /title required/);
+  assert.throws(() => validateManifest({ tiles: [{ id: 'x', title: 'X', spans: [3] }] }, 'm'), /spans must be 1, 2 or 4/);
+  assert.throws(() => validateManifest({ tiles: [{ id: 'x', title: 'X' }, { id: 'x', title: 'Y' }] }, 'm'), /duplicated/);
   assert.equal(ok.tools[0].timeoutMs, 30_000);
 });
 

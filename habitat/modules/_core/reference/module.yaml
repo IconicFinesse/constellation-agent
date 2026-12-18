@@ -12,3 +12,7 @@ tools:
     reach: storage
     gate: safe
     parameters: {"type":"object","properties":{}}
+tiles:
+  - id: reference
+    title: Reference
+    spans: [1, 2]

@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 
-export const TRACKED_TREES = ['modules', 'spaces', 'memory', 'skills', 'starforge'];
+export const TRACKED_TREES = ['modules', 'spaces', 'memory', 'skills', 'starforge', 'dashboard'];
 
 function git(l2Dir: string, args: string[]): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {

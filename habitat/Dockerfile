@@ -42,7 +42,7 @@ COPY --from=build /build/backend/module-types/ca-broker.d.ts /opt/ca/broker.d.ts
 COPY --from=build /build/backend/module-types/ca-host.d.ts /opt/ca/host.d.ts
 COPY --from=build /build/authoring /opt/ca/authoring
 COPY modules/ /opt/ca/modules/
-RUN echo "ca2-habitat 0.70.0" > /opt/ca/VERSION \
+RUN echo "ca2-habitat 0.74.0" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 

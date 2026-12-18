@@ -1,3 +1,7 @@
 title: Dashboard Welcome
 description: The welcome card at the head of the dashboard
 icon: "✦"
+tiles:
+  - id: welcome
+    title: Welcome
+    spans: [1, 2, 4]

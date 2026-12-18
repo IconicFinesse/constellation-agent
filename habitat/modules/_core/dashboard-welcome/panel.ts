@@ -2,12 +2,14 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 
 // Dashboard Welcome — v1's module in its real form (Fidelity Step 4):
 // the "Start fast" panel at the head of the dashboard, its examples as
-// a pill grid with icon chips, a chrome dismiss button, and the hidden
-// preference kept SERVER-SIDE in the profile record (v1 kept it in
-// ~/config/dashboard.yaml) so it follows the admin across browsers.
-// The restore control is this module's bar_start contribution
-// (toggle.ts); the two halves stay in sync through the profile record
-// plus a window event for the already-mounted case.
+// a pill grid with icon chips, and a chrome dismiss button. Since the
+// Dashboard Makeover (Step 4) the panel is a TILE: visibility is the
+// layout record's business (the canvas skips hidden placements), the
+// dismiss sets the welcome tile's hidden flag in the layout, and the
+// restore control is this module's bar_start contribution (toggle.ts);
+// the two halves stay in sync through the layout plus a window event
+// for the already-mounted case. (Before the makeover, visibility rode
+// on the profile record's welcomeHidden; that field is retired.)
 //
 // The three example spaces ship inside this module as data (examples/,
 // copied from v1 verbatim); installing one creates the space through
@@ -23,9 +25,23 @@ interface Example {
   widgets: ExampleWidget[];
 }
 
-interface Profile { welcomeHidden?: boolean }
+interface TilePlacement { instance: string; type: string; span: number; hidden?: boolean }
+interface LayoutResponse { ok: boolean; layout: { version: 1; tiles: TilePlacement[] } }
 
 export const WELCOME_EVENT = 'ca2-welcome-changed';
+export const WELCOME_TYPE = '_core/dashboard-welcome:welcome';
+
+/** Set the welcome tile's hidden flag in the layout (adding the
+ *  placement back at the head when it was removed entirely). */
+export async function setWelcomeHidden(host: ModuleHostApi, hidden: boolean): Promise<void> {
+  const res = await host.api.get('/api/dashboard/layout') as LayoutResponse;
+  const tiles = res.layout.tiles.map((t) => ({ ...t }));
+  const at = tiles.findIndex((t) => t.type === WELCOME_TYPE);
+  if (at >= 0) tiles[at].hidden = hidden;
+  else if (!hidden) tiles.unshift({ instance: 'welcome', type: WELCOME_TYPE, span: 2, hidden: false });
+  else return;
+  await host.api.put('/api/dashboard/layout', { layout: { version: 1, tiles } });
+}
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let installing = '';
@@ -73,14 +89,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       disposed = false;
 
       const render = async (): Promise<void> => {
-        let hidden = false;
-        try {
-          const res = await host.api.get('/api/profile') as { profile: Profile };
-          hidden = res.profile.welcomeHidden === true;
-        } catch { /* unreachable profile reads as visible; the panel is the default state */ }
         if (disposed) return;
-        if (hidden) { el.style.display = 'none'; body.replaceChildren(); return; }
-        el.style.display = '';
+        // Visibility is the canvas's business now (hidden placements
+        // are never instantiated); a mounted welcome tile just renders.
         body.replaceChildren();
 
         const dismiss = document.createElement('button');
@@ -93,9 +104,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         dismiss.appendChild(dismissIcon);
         dismiss.addEventListener('click', () => {
           void (async () => {
-            try { await host.api.post('/api/profile', { welcomeHidden: true }); } catch { /* the record is the source of truth; a failed write changes nothing */ }
+            try { await setWelcomeHidden(host, true); } catch { /* the layout is the source of truth; a failed write changes nothing */ }
             window.dispatchEvent(new CustomEvent(WELCOME_EVENT));
-            await render();
           })();
         });
 

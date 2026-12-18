@@ -5,3 +5,7 @@ view: view.html
 store: store.ts
 surfaces:
   - main
+tiles:
+  - id: spaces
+    title: Spaces
+    spans: [4]

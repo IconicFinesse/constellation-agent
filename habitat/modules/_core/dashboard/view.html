@@ -1,15 +1,27 @@
 <section class="dashboard-root">
   <div class="dashboard-shell">
-    <x-extension seam="dashboard-start"></x-extension>
-    <div class="dashboard-stack">
-      <h2 class="dashboard-section-title">Spaces</h2>
-      <x-extension seam="dashboard-spaces"></x-extension>
+    <div class="dash-toolbar" data-role="toolbar" hidden>
+      <button type="button" class="dash-tool-btn" data-action="customize">
+        <span class="material-symbols-outlined">tune</span>Customize
+      </button>
     </div>
-    <div class="dashboard-stack">
-      <h2 class="dashboard-section-title dashboard-panels-title">Panels</h2>
-      <x-extension seam="dashboard-panels"></x-extension>
+    <div class="dash-editbar" data-role="editbar" hidden>
+      <span class="dash-editbar-label"><span class="material-symbols-outlined">tune</span>Editing your homepage</span>
+      <button type="button" class="dash-tool-btn" data-action="add-tile">
+        <span class="material-symbols-outlined">add_box</span>Add tile
+      </button>
+      <button type="button" class="dash-tool-btn" data-action="restore-starter">
+        <span class="material-symbols-outlined">restart_alt</span>Restore starter
+      </button>
+      <span class="dash-editbar-spacer"></span>
+      <button type="button" class="dash-tool-btn" data-action="cancel-edit">Cancel</button>
+      <button type="button" class="dash-tool-btn dash-tool-primary" data-action="save-edit">
+        <span class="material-symbols-outlined">check</span>Save
+      </button>
     </div>
-    <x-extension seam="dashboard-main"></x-extension>
+    <div class="dash-picker" data-role="picker" hidden></div>
+    <div class="dash-grid" data-role="grid"></div>
+    <p class="dash-note" data-role="note" hidden></p>
     <div class="dashboard-end-overscroll"></div>
   </div>
 </section>

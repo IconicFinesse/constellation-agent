@@ -41,8 +41,10 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/api/modules` | GET | The module index (status, layers, tools, hooks) |
+| `/api/modules` | GET | The module index (status, layers, tools, tiles, hooks) |
 | `/api/admin/modules/rescan` | POST | Re-discover modules |
+| `/api/dashboard/layout` | GET / PUT | The homepage layout record + the tile registry (PUT validates against the registry; there is no DELETE — the homepage is not disposable) |
+| `/api/dashboard/layout/restore-starter` | POST | Write the starter layout (itself a versioned write) |
 | `/api/admin/modules/:author/:name` | DELETE | Remove a writable-layer module |
 | `/api/spaces` | GET / POST | List / create spaces |
 | `/api/spaces/import` | POST | A space export ZIP becomes a space |
