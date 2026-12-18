@@ -63,9 +63,9 @@ function serializeSpace(f: SpaceFields): string {
 }
 
 export class SpacesStore {
-  constructor(private l2Dir: string) {}
+  constructor(private dataDir: string) {}
 
-  private root(): string { return path.join(this.l2Dir, 'spaces'); }
+  private root(): string { return path.join(this.dataDir, 'spaces'); }
 
   private spaceDir(id: string): string | null {
     if (!SPACE_ID_RE.test(id)) return null;
@@ -93,7 +93,7 @@ export class SpacesStore {
     if (!dir) throw new Error(`invalid space id: ${id}`);
     fs.mkdirSync(path.join(dir, 'widgets'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'space.yaml'), serializeSpace(fields));
-    noteChange(this.l2Dir, `spaces/${id}/space.yaml`, 'spaces write');
+    noteChange(this.dataDir, `spaces/${id}/space.yaml`, 'spaces write');
   }
 
   private widgetIds(id: string): string[] {
@@ -208,7 +208,7 @@ export class SpacesStore {
     const dir = this.spaceDir(id);
     if (!dir || !fs.existsSync(dir)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
-    noteChange(this.l2Dir, `spaces/${id}`, 'spaces delete');
+    noteChange(this.dataDir, `spaces/${id}`, 'spaces delete');
     return true;
   }
 
@@ -321,8 +321,8 @@ export default defineWidget({
 });
 `;
 
-export function ensureStarterSpace(l2Dir: string): void {
-  const store = new SpacesStore(l2Dir);
+export function ensureStarterSpace(dataDir: string): void {
+  const store = new SpacesStore(dataDir);
   if (store.list().length > 0) return;
   store.create('home', 'Home');
   store.upsertWidget('home', 'welcome', 'yaml',

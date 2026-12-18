@@ -74,7 +74,7 @@ export async function dispatchTool(
   // Writable-layer versioning: a successful mutation inside the tracked
   // trees (modules/, spaces/) becomes a git commit — fire-and-forget.
   if (status === 'ok' && (manifest.name === 'file_write' || manifest.name === 'file_delete') && typeof args.path === 'string') {
-    noteChange(ctx.l2Dir, args.path, manifest.name);
+    noteChange(ctx.dataDir, args.path, manifest.name);
   }
   return { resultText, steps };
 }

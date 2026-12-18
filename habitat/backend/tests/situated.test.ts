@@ -27,7 +27,7 @@ function harness(l2: string, roster: { id: string; title: string; icon: string; 
     return { content: 'a reply', facts, toolCalls: [] } as CallResult;
   }) as never;
   const deps: TurnDeps = {
-    cfg: { ...CONFIG_DEFAULTS }, l1Dir: l2, l2Dir: l2, chatFn,
+    cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn,
     spaceInstructions: () => 'Stand watch.',
     spacesRoster: () => roster,
     spaceWidgets: () => [{ id: 'clock', kind: 'code', title: 'Clock' }, { id: 'notes', kind: 'yaml', title: 'Field Notes' }],

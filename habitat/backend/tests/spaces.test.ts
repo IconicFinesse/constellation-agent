@@ -91,7 +91,7 @@ test('widgets: a code widget compiles to browser ESM through the host', async ()
   const source = store.widgetSourcePath('lab', 'clock');
   assert.ok(source);
   const { ModuleHost } = await import('../src/modules');
-  const host = new ModuleHost({ imageRoot: path.join(l2, 'img-modules'), writableRoot: path.join(l2, 'modules'), l2Dir: l2, cacheDir: path.join(l2, '.module-cache') });
+  const host = new ModuleHost({ imageRoot: path.join(l2, 'img-modules'), writableRoot: path.join(l2, 'modules'), dataDir: l2, cacheDir: path.join(l2, '.module-cache') });
   const out = await host.compileWidget('lab', 'clock', source);
   const compiled = fs.readFileSync(out, 'utf8');
   assert.ok(compiled.includes('defineWidget'));
@@ -112,7 +112,7 @@ test('spaces: instructions ride the transient context and the trail notes it', a
     return { content: 'a reply', facts, toolCalls: [] } as CallResult;
   }) as never;
   const deps: TurnDeps = {
-    cfg: { ...CONFIG_DEFAULTS }, l1Dir: l2, l2Dir: l2, chatFn,
+    cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn,
     spaceInstructions: (id) => store.instructionsFor(id),
   };
   const result = await runTurn(deps, { userText: 'hi', spaceId: 'lab', emit: () => {} });
@@ -133,7 +133,7 @@ test('files: the read surface is confined to the layer', () => {
   fs.writeFileSync(path.join(l2, 'modules', 'x', 'a.txt'), 'hello');
   fs.writeFileSync(path.join(l2, 'img.png'), Buffer.from([0x89, 0x50, 0x00]));
   
-  const root = listFiles(l2, '');
+  const root = listFiles(l2, 'L1');
   assert.ok(root && root.entries.some((e) => e.name === 'modules' && e.dir));
   const read = readFileText(l2, 'modules/x/a.txt');
   assert.ok(read && 'content' in read && read.content === 'hello');

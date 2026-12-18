@@ -21,8 +21,7 @@ export type StreamChatFn = typeof streamChat;
 
 export interface TurnDeps {
   cfg: CaConfig;
-  l1Dir: string;
-  l2Dir: string;
+  dataDir: string;
   gate?: GateBroker;
   chatFn?: StreamChatFn;
   /** Phase 3: resolves a space's agent instructions for the transient
@@ -57,7 +56,7 @@ export interface TurnRequest {
    *  Its priming rides the transient context the same way. */
   benchId?: string;
   /** Fidelity Pass Step 3: files attached to this message (validated by
-   *  the server to live under L2 `uploads/`). Recorded on the user
+   *  the server to live under L1 `uploads/`). Recorded on the user
    *  history entry and announced in the transient context. */
   attachments?: { name: string; path: string; size: number }[];
 }
@@ -73,9 +72,9 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   const { cfg } = deps;
   const chatFn = deps.chatFn ?? streamChat;
   const gate = deps.gate ?? new GateBroker();
-  const trail = new TrailStore(deps.l2Dir, cfg.trailRingSize);
+  const trail = new TrailStore(deps.dataDir, cfg.trailRingSize);
   const sessionId = req.sessionId ?? newSessionId();
-  const session = loadSession(deps.l2Dir, sessionId);
+  const session = loadSession(deps.dataDir, sessionId);
   const turnId = `t-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
   const manifestDigest = toolManifestDigest();
   const { systemText, digest } = buildPrefix({ identity: IDENTITY_V1, model: cfg.model, toolManifestDigest: manifestDigest });
@@ -83,7 +82,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   const steps: TrailStep[] = [];
 
   session.history.push({ role: 'user', content: req.userText, ...(req.attachments?.length ? { attachments: req.attachments } : {}) });
-  saveSession(deps.l2Dir, session); // durable BEFORE the call — an interrupted turn still tells the truth
+  saveSession(deps.dataDir, session); // durable BEFORE the call — an interrupted turn still tells the truth
 
   trail.append({
     turnId, sessionId, state: 'started', startedTs, endedTs: null,
@@ -273,14 +272,14 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
               text: cap(session.history.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n'), 120_000),
             },
           ];
-          savePromptSnapshot(deps.l2Dir, sessionId, {
+          savePromptSnapshot(deps.dataDir, sessionId, {
             ts: Date.now(), turnId, model: cfg.model, prefixDigest: digest,
             totalTokens: sections.reduce((n, s) => n + s.tokens, 0), sections,
           });
         } catch { /* inspection is a lens, not a load-bearing wall */ }
       }
       const result: CallResult = await chatFn({
-        url: cfg.providerUrl, model: cfg.model, messages, l1Dir: deps.l1Dir, signal: detached ? undefined : req.signal,
+        url: cfg.providerUrl, model: cfg.model, messages, dataDir: deps.dataDir, signal: detached ? undefined : req.signal,
         tools: toolsPayload(),
         onDelta: (text) => req.emit({ type: 'assistant-delta', turnId, ts: Date.now(), text }),
       });
@@ -292,7 +291,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       if (result.toolCalls.length === 0) {
         reply = result.content;
         session.history.push({ role: 'assistant', content: reply });
-        saveSession(deps.l2Dir, session);
+        saveSession(deps.dataDir, session);
         break;
       }
 
@@ -301,7 +300,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         content: result.content,
         tool_calls: result.toolCalls.map((tc) => ({ id: tc.id, type: 'function' as const, function: { name: tc.name, arguments: tc.arguments } })),
       });
-      saveSession(deps.l2Dir, session);
+      saveSession(deps.dataDir, session);
 
       for (const tc of result.toolCalls) {
         const manifest = toolByName(tc.name);
@@ -313,7 +312,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         }
         const preHooks = await runDispatchHooks('dispatch:pre', { tool: manifest.name, args });
         steps.push(...preHooks.steps);
-        const outcomeDispatch = await dispatchTool(manifest, tc.id, turnId, sessionId, args, { l2Dir: deps.l2Dir, runnerUrl: cfg.runnerUrl }, gate, {
+        const outcomeDispatch = await dispatchTool(manifest, tc.id, turnId, sessionId, args, { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl }, gate, {
           onDispatchStart: (tool, callId) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId }),
           onHold: (tool, callId, reason) => { detached = true; req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
           onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
@@ -325,7 +324,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         steps.push(...postHooks.steps);
         const finalText = postHooks.appended.length ? `${outcomeDispatch.resultText}\n${postHooks.appended.join('\n')}` : outcomeDispatch.resultText;
         session.history.push({ role: 'tool', tool_call_id: tc.id, content: finalText });
-        saveSession(deps.l2Dir, session);
+        saveSession(deps.dataDir, session);
       }
     }
   } catch (err) {

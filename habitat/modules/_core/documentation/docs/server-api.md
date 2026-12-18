@@ -31,10 +31,10 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 | `/api/chat` | POST | One turn, streamed as SSE (`message`, optional `spaceId`, `benchId`, `attachments`) |
 | `/api/sessions` | GET | Session ids |
 | `/api/sessions/:id` | GET | One session's history |
-| `/api/files` | GET | List a directory in the layer |
-| `/api/files/read` | GET | Read a text file (`?edit=1` for the 1 MB editor read) |
-| `/api/files/write` · `mkdir` · `rename` · `copy` · `delete` | POST | The file manager's writes |
-| `/api/files/download` | GET | A file raw, or a folder as ZIP |
+| `/api/files` | GET | List a directory — paths are layer-prefixed (`L1/…`, `L0/…`); the empty path lists the two layers |
+| `/api/files/read` | GET | Read a text file, either layer (`?edit=1` for the 1 MB editor read) |
+| `/api/files/write` · `mkdir` · `rename` · `copy` · `delete` | POST | The file manager's writes — L1 only; L0 paths are refused as read-only (copying OUT of L0 into L1 is allowed) |
+| `/api/files/download` | GET | A file raw, or a folder as ZIP, either layer |
 | `/api/uploads` | POST | Chat attachments into `uploads/` |
 
 ## Modules, spaces, memory, skills

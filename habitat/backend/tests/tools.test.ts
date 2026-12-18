@@ -7,7 +7,7 @@ import { runTurn } from '../src/engine';
 import { CONFIG_DEFAULTS } from '../src/config';
 import { TrailStore } from '../src/trail';
 import { GateBroker } from '../src/gate';
-import { toolByName, resolveInL2, toolManifestDigest } from '../src/tools';
+import { toolByName, resolveInL1, toolManifestDigest } from '../src/tools';
 import { CallResult } from '../src/provider';
 import { TurnEvent } from '../src/types';
 
@@ -19,17 +19,17 @@ function tmpL2(): string {
 
 test('tools are confined to L2: escapes are rejected', async () => {
   const l2 = tmpL2();
-  assert.throws(() => resolveInL2(l2, '../secret.txt'));
-  assert.throws(() => resolveInL2(l2, '/etc/passwd'.replace('/etc', '..')));
+  assert.throws(() => resolveInL1(l2, '../secret.txt'));
+  assert.throws(() => resolveInL1(l2, '/etc/passwd'.replace('/etc', '..')));
   const write = toolByName('file_write')!;
-  await assert.rejects(write.execute({ path: '../escape.txt', content: 'x' }, { l2Dir: l2 }));
+  await assert.rejects(write.execute({ path: '../escape.txt', content: 'x' }, { dataDir: l2 }));
   assert.equal(fs.existsSync(path.join(l2, '..', 'escape.txt')), false);
 });
 
 test('file_write then file_read round-trips inside the workspace', async () => {
   const l2 = tmpL2();
-  await toolByName('file_write')!.execute({ path: 'notes/a.txt', content: 'hello' }, { l2Dir: l2 });
-  const back = await toolByName('file_read')!.execute({ path: 'notes/a.txt' }, { l2Dir: l2 });
+  await toolByName('file_write')!.execute({ path: 'notes/a.txt', content: 'hello' }, { dataDir: l2 });
+  const back = await toolByName('file_read')!.execute({ path: 'notes/a.txt' }, { dataDir: l2 });
   assert.equal(back, 'hello');
 });
 
@@ -45,7 +45,7 @@ test('a gated delete holds, and a DENY leaves the file standing with the hold in
   }) as never;
   const events: TurnEvent[] = [];
   const turn = runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: tmpL2(), l2Dir: l2, gate, chatFn },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete keep.txt', emit: (ev) => events.push(ev) },
   );
   await new Promise((r) => setTimeout(r, 60)); // let the hold register
@@ -79,7 +79,7 @@ test('a disconnect during a hold does NOT decide it — the turn parks, then com
     return { content: 'Deleted after all.', facts, toolCalls: [] } as CallResult;
   }) as never;
   const turn = runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: tmpL2(), l2Dir: l2, gate, chatFn },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete parked.txt', signal: ctl.signal, emit: () => {} },
   );
   await new Promise((r) => setTimeout(r, 60)); // hold registered
@@ -106,7 +106,7 @@ test('an APPROVED gated delete runs, and the dispatch lands in the trail', async
     return { content: 'Deleted.', facts, toolCalls: [] } as CallResult;
   }) as never;
   const turn = runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: tmpL2(), l2Dir: l2, gate, chatFn },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete gone.txt', emit: () => {} },
   );
   await new Promise((r) => setTimeout(r, 60));
@@ -129,7 +129,7 @@ test('a safe tool dispatch runs without any hold', async () => {
   }) as never;
   const events: TurnEvent[] = [];
   const result = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: tmpL2(), l2Dir: l2, chatFn },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn },
     { userText: 'write x', emit: (ev) => events.push(ev) },
   );
   assert.equal(result.outcome, 'answered');

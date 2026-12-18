@@ -23,7 +23,6 @@ services:
       - "${CA2_BIND_TAILNET:?set CA2_BIND_TAILNET}:3220:3220"
     volumes:
       - ca2_l1:/l1
-      - ca2_l2:/l2
     networks:
       - default
       - sandbox-ctrl
@@ -65,4 +64,3 @@ networks:
 
 volumes:
   ca2_l1:
-  ca2_l2:

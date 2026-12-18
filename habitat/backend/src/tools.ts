@@ -1,7 +1,7 @@
 // Tool registry. Every tool is a manifest: name, description, JSON-schema
 // parameters, risk class, and its OWN timeout. Risk class drives the consent
 // gate: 'gated' tools hold for the admin's decision before they run.
-// All starter tools are confined to L2 — paths resolve against the L2 root
+// All starter tools are confined to L1 — paths resolve against the L1 root
 // and escapes are rejected; L1 is not reachable from any tool, by construction.
 import * as fs from 'fs';
 import * as path from 'path';
@@ -9,7 +9,7 @@ import * as crypto from 'crypto';
 import { readLayout, writeLayout, currentTileRegistry, type TilePlacement } from './dashboard';
 
 export interface ToolContext {
-  l2Dir: string;
+  dataDir: string;
   runnerUrl?: string;
 }
 
@@ -28,11 +28,11 @@ export interface ToolManifest {
   execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<string | ToolResult>;
 }
 
-/** Resolve a tool-supplied path inside L2, or throw. The agent's world is
- *  L2; anything that resolves outside it does not exist as far as tools know. */
-export function resolveInL2(l2Dir: string, p: unknown): string {
+/** Resolve a tool-supplied path inside L1, or throw. The agent's world is
+ *  L1; anything that resolves outside it does not exist as far as tools know. */
+export function resolveInL1(dataDir: string, p: unknown): string {
   if (typeof p !== 'string' || p.length === 0) throw new Error('path required');
-  const root = path.resolve(l2Dir);
+  const root = path.resolve(dataDir);
   const full = path.resolve(root, p.replace(/^\/+/, ''));
   if (full !== root && !full.startsWith(root + path.sep)) throw new Error(`path escapes the workspace: ${p}`);
   return full;
@@ -55,7 +55,7 @@ export const TOOLS: ToolManifest[] = [
     risk: 'safe',
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
-      const full = resolveInL2(ctx.l2Dir, args.path);
+      const full = resolveInL1(ctx.dataDir, args.path);
       return fs.readFileSync(full, 'utf8');
     },
   },
@@ -67,7 +67,7 @@ export const TOOLS: ToolManifest[] = [
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
       const rel = typeof args.path === 'string' && args.path ? args.path : '.';
-      const full = resolveInL2(ctx.l2Dir, rel);
+      const full = resolveInL1(ctx.dataDir, rel);
       const entries = fs.readdirSync(full, { withFileTypes: true });
       entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
       const MAX = 500;
@@ -88,7 +88,7 @@ export const TOOLS: ToolManifest[] = [
     risk: 'safe',
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
-      const full = resolveInL2(ctx.l2Dir, args.path);
+      const full = resolveInL1(ctx.dataDir, args.path);
       fs.mkdirSync(path.dirname(full), { recursive: true });
       fs.writeFileSync(full, str(args.content));
       return `wrote ${args.path} (${str(args.content).length} chars)`;
@@ -101,7 +101,7 @@ export const TOOLS: ToolManifest[] = [
     risk: 'gated',
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
-      const full = resolveInL2(ctx.l2Dir, args.path);
+      const full = resolveInL1(ctx.dataDir, args.path);
       fs.unlinkSync(full);
       return `deleted ${args.path}`;
     },
@@ -170,9 +170,9 @@ export const TOOLS: ToolManifest[] = [
       const data = (await res.json()) as { exitCode: number; stdout: string; stderr: string; outputs: Record<string, string>; timedOut?: boolean };
       // Declared outputs land in the workspace under the task's own folder —
       // the explicit hand-off: nothing else comes back from the sandbox.
-      const outDir = path.join(ctx.l2Dir, 'workspaces', taskId);
+      const outDir = path.join(ctx.dataDir, 'workspaces', taskId);
       for (const [name, content] of Object.entries(data.outputs ?? {})) {
-        const dest = resolveInL2(ctx.l2Dir, path.join('workspaces', taskId, name));
+        const dest = resolveInL1(ctx.dataDir, path.join('workspaces', taskId, name));
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.writeFileSync(dest, content);
       }
@@ -198,7 +198,7 @@ export const TOOLS: ToolManifest[] = [
     risk: 'safe',
     timeoutMs: 10_000,
     execute: async (_args, ctx) => {
-      const layout = readLayout(ctx.l2Dir);
+      const layout = readLayout(ctx.dataDir);
       const registry = [...currentTileRegistry().entries()].map(([type, d]) => ({ type, title: d.title, spans: d.spans }));
       return JSON.stringify({ layout, registry }, null, 2);
     },
@@ -221,7 +221,7 @@ export const TOOLS: ToolManifest[] = [
       const type = str(args.type);
       const decl = currentTileRegistry().get(type);
       if (!decl) throw new Error(`tile type not registered: "${type}" (see dashboard_get for the registry)`);
-      const layout = readLayout(ctx.l2Dir);
+      const layout = readLayout(ctx.dataDir);
       if (layout.tiles.some((t) => t.type === type)) throw new Error(`tile type already placed: "${type}" (one placement per type)`);
       const span = typeof args.span === 'number' ? args.span : decl.spans[0];
       const tileId = type.split(':')[1] ?? 'tile';
@@ -231,7 +231,7 @@ export const TOOLS: ToolManifest[] = [
       const before = str(args.before);
       const at = before ? layout.tiles.findIndex((t) => t.instance === before) : -1;
       if (at >= 0) layout.tiles.splice(at, 0, placement); else layout.tiles.push(placement);
-      writeLayout(ctx.l2Dir, layout, currentTileRegistry());
+      writeLayout(ctx.dataDir, layout, currentTileRegistry());
       return `added tile ${instance} (${type}, span ${span})${at >= 0 ? ` before ${before}` : ''}. The homepage now has ${layout.tiles.length} tiles.`;
     },
   },
@@ -242,11 +242,11 @@ export const TOOLS: ToolManifest[] = [
     risk: 'gated',
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
-      const layout = readLayout(ctx.l2Dir);
+      const layout = readLayout(ctx.dataDir);
       const at = layout.tiles.findIndex((t) => t.instance === str(args.instance));
       if (at < 0) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
       const [removed] = layout.tiles.splice(at, 1);
-      writeLayout(ctx.l2Dir, layout, currentTileRegistry());
+      writeLayout(ctx.dataDir, layout, currentTileRegistry());
       return `removed tile ${removed.instance} (${removed.type}). The homepage now has ${layout.tiles.length} tiles.`;
     },
   },
@@ -261,14 +261,14 @@ export const TOOLS: ToolManifest[] = [
     risk: 'gated',
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
-      const layout = readLayout(ctx.l2Dir);
+      const layout = readLayout(ctx.dataDir);
       const from = layout.tiles.findIndex((t) => t.instance === str(args.instance));
       if (from < 0) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
       const [moved] = layout.tiles.splice(from, 1);
       const before = str(args.before);
       const to = before ? layout.tiles.findIndex((t) => t.instance === before) : -1;
       if (to >= 0) layout.tiles.splice(to, 0, moved); else layout.tiles.push(moved);
-      writeLayout(ctx.l2Dir, layout, currentTileRegistry());
+      writeLayout(ctx.dataDir, layout, currentTileRegistry());
       return `moved tile ${moved.instance} to position ${to >= 0 ? to + 1 : layout.tiles.length} of ${layout.tiles.length}.`;
     },
   },
@@ -283,11 +283,11 @@ export const TOOLS: ToolManifest[] = [
     risk: 'gated',
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
-      const layout = readLayout(ctx.l2Dir);
+      const layout = readLayout(ctx.dataDir);
       const tile = layout.tiles.find((t) => t.instance === str(args.instance));
       if (!tile) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
       tile.span = typeof args.span === 'number' ? args.span : tile.span;
-      writeLayout(ctx.l2Dir, layout, currentTileRegistry());
+      writeLayout(ctx.dataDir, layout, currentTileRegistry());
       return `tile ${tile.instance} (${tile.type}) now spans ${tile.span}.`;
     },
   },

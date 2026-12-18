@@ -67,7 +67,7 @@ test('dashboard tools: risk classes are as designed, mutations validate and pers
   }
   assert.ok(![...byName.keys()].filter((n) => n.startsWith('dashboard')).some((n) => /delete|destroy/.test(n)), 'no dashboard-delete verb exists');
   const l2 = tmpL2();
-  const ctx = { l2Dir: l2 };
+  const ctx = { dataDir: l2 };
   const get = byName.get('dashboard_get')!;
   const parsed = JSON.parse(String(await get.execute({}, ctx))) as { layout: DashboardLayout };
   assert.equal(parsed.layout.tiles.length, STARTER_LAYOUT.tiles.length);
@@ -100,4 +100,38 @@ test('dashboard: write → read round trip persists the layout', async () => {
   writeLayout(l2, layout, REG);
   await flushVersioning();
   assert.deepEqual(readLayout(l2), layout);
+});
+
+test('files door: two layers — virtual root, L0 read-only, L1 writable', async () => {
+  const { listFiles, readFileText, writeFileText, createFolder, deletePaths, copyPaths, setL0Root } = await import('../src/files');
+  const l1 = tmpL2();
+  const l0 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l0-'));
+  fs.mkdirSync(path.join(l0, 'modules'), { recursive: true });
+  fs.writeFileSync(path.join(l0, 'modules', 'shipped.md'), 'shipped');
+  setL0Root(l0);
+  // Virtual root lists exactly the two layers.
+  const root = listFiles(l1, '');
+  assert.deepEqual(root?.entries.map((e) => e.name), ['L0', 'L1']);
+  // L0 reads work.
+  assert.deepEqual(listFiles(l1, 'L0')?.entries.map((e) => e.name), ['modules']);
+  assert.equal((readFileText(l1, 'L0/modules/shipped.md') as { content?: string })?.content, 'shipped');
+  // Every L0 write verb refuses by name.
+  for (const attempt of [
+    () => writeFileText(l1, 'L0/modules/new.md', 'x'),
+    () => createFolder(l1, 'L0/modules/newdir'),
+    () => deletePaths(l1, ['L0/modules/shipped.md']),
+    () => copyPaths(l1, ['L1/profile.json'], 'L0/modules'),
+  ]) {
+    const r = attempt() as { ok: boolean; error?: string };
+    assert.equal(r.ok, false);
+    assert.match(r.error ?? '', /L0 is read-only/);
+  }
+  // L1 writes work, bare and prefixed; copying OUT of L0 into L1 works.
+  assert.equal((writeFileText(l1, 'L1/brauk-note.md', 'hi') as { ok: boolean }).ok, true);
+  assert.equal((copyPaths(l1, ['L0/modules/shipped.md'], 'L1') as { ok: boolean }).ok, true);
+  assert.equal((readFileText(l1, 'shipped.md') as { content?: string })?.content, 'shipped');
+  // Cross-layer escapes still fail: L0/.. never reaches L1's files.
+  assert.equal(readFileText(l1, 'L0/../brauk-note.md'), null);
+  assert.equal(listFiles(l1, 'L1/../..'), null);
+  setL0Root('/opt/ca');
 });

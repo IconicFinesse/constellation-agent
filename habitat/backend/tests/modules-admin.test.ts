@@ -22,7 +22,7 @@ test('admin: removing a writable module deletes, rescans, and versions the chang
   noteChange(l2, 'modules/brauk/doomed', 'test seed');
   await flushVersioning();
 
-  const server = createServer(l1, l2);
+  const server = createServer(l2);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 0;

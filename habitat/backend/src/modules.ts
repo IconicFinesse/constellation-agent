@@ -1,7 +1,7 @@
 // The backend module host (Phase 2B Step 2). Constellation Agent is modules
 // all the way down; this is where the backend learns that:
 //   - DISCOVERY: folders at modules/<author>/<name>/ under two roots — the
-//     image root (shipped, read-only) and the writable root (L2). Files
+//     image root (shipped, read-only) and the writable root (L1). Files
 //     resolve per-file, writable shadows image (v1's rule).
 //   - MANIFEST: a thin module.yaml read from the folder. Its `tools`
 //     declaration is the one strict schema — the gate classifies a module
@@ -147,8 +147,8 @@ function makeStorage(root: string): ModuleStorage {
 }
 
 /** The module's own storage root (Phase 4 Step 6's door reads here). */
-export function moduleStorageRoot(l2Dir: string, author: string, name: string): string {
-  return path.join(l2Dir, 'module-data', author, name);
+export function moduleStorageRoot(dataDir: string, author: string, name: string): string {
+  return path.join(dataDir, 'module-data', author, name);
 }
 
 // ---------------------------------------------------------------- host
@@ -190,7 +190,7 @@ interface LoadedModule {
 export interface HostOptions {
   imageRoot: string;
   writableRoot: string;
-  l2Dir: string;
+  dataDir: string;
   cacheDir: string;
 }
 
@@ -292,7 +292,7 @@ export class ModuleHost {
 
     // Compile + load the server half through the restricted loader.
     const handlers = new Map<string, (args: Record<string, unknown>, ctx: unknown) => Promise<string>>();
-    const storage = makeStorage(path.join(this.opts.l2Dir, 'module-data', author, name));
+    const storage = makeStorage(path.join(this.opts.dataDir, 'module-data', author, name));
     const broker = {
       moduleId: id,
       storage,

@@ -74,7 +74,7 @@ test('streamChat assembles content, captures usage, skips a malformed frame, and
   ];
   const fakeFetch = (async () => sseResponse(frames, () => { cancelled = true; })) as typeof fetch;
   const result = await streamChat(
-    { url: 'https://api.synthetic.new/v1/chat/completions', model: 'm', messages: [{ role: 'user', content: 'hi' }], l1Dir: l1 },
+    { url: 'https://api.synthetic.new/v1/chat/completions', model: 'm', messages: [{ role: 'user', content: 'hi' }], dataDir: l1 },
     fakeFetch,
   );
   assert.equal(result.content, 'Hello');
@@ -101,7 +101,7 @@ test('streamChat abort mid-stream cancels the reader — the AUD-ENGINE-STALL di
   const fakeFetch = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
   const ctl = new AbortController();
   const call = streamChat(
-    { url: 'https://api.synthetic.new/v1/chat/completions', model: 'm', messages: [], l1Dir: l1, signal: ctl.signal },
+    { url: 'https://api.synthetic.new/v1/chat/completions', model: 'm', messages: [], dataDir: l1, signal: ctl.signal },
     fakeFetch,
   );
   setTimeout(() => ctl.abort(), 50);
@@ -117,7 +117,7 @@ test('streamChat with an already-aborted signal rejects before any fetch (gauntl
   const ctl = new AbortController();
   ctl.abort();
   await assert.rejects(
-    streamChat({ url: 'https://api.synthetic.new/v1/chat/completions', model: 'm', messages: [], l1Dir: l1, signal: ctl.signal }, fakeFetch),
+    streamChat({ url: 'https://api.synthetic.new/v1/chat/completions', model: 'm', messages: [], dataDir: l1, signal: ctl.signal }, fakeFetch),
     /aborted/,
   );
   assert.equal(fetchCalled, false);
@@ -128,7 +128,7 @@ test('streamChat surfaces a non-200 as a clean error, never as content', async (
   storeProviderKey(l1, 'test-key-123456');
   const fakeFetch = (async () => new Response('<html>524 error page</html>', { status: 524 })) as unknown as typeof fetch;
   await assert.rejects(
-    streamChat({ url: 'https://api.synthetic.new/v1/chat/completions', model: 'm', messages: [], l1Dir: l1 }, fakeFetch),
+    streamChat({ url: 'https://api.synthetic.new/v1/chat/completions', model: 'm', messages: [], dataDir: l1 }, fakeFetch),
     /HTTP 524/,
   );
 });

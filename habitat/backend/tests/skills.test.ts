@@ -63,7 +63,7 @@ test('skills: the catalog rides the transient context; bodies never do', async (
     seen.push(opts.messages);
     return { content: 'a reply', facts, toolCalls: [] } as CallResult;
   }) as never;
-  const deps: TurnDeps = { cfg: { ...CONFIG_DEFAULTS }, l1Dir: l2, l2Dir: l2, chatFn, skillCatalog: () => store.catalog() };
+  const deps: TurnDeps = { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn, skillCatalog: () => store.catalog() };
   await runTurn(deps, { userText: 'hi', emit: () => {} });
   const joined = seen[0].map((m) => m.content).join('\n');
   assert.ok(joined.includes('[skills catalog]'));

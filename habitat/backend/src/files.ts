@@ -1,13 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// File surface over the writable layer (Phase 3 Step 5 reads;
-// Fidelity Step 7 writes, per D-F-1). The file explorer module is a
-// full manager over this surface: reads, writes, renames, copies,
+// File surface over the two layers (Phase 3 Step 5 reads; Fidelity
+// Step 7 writes, per D-F-1; two-layer form since the Filesystem
+// Layout Fix, 2026-12-17). The file explorer module is a full
+// manager over this surface: reads, writes, renames, copies,
 // deletes, editor reads, and ZIP downloads — Brauk's hands in the UI
 // under admin auth. The agent's writes still ride its gated tools.
-// Confinement is the whole contract: paths resolve inside L2 or not
-// at all — `..`, absolute paths, and symlink escapes all fail.
+//
+// Paths are layer-prefixed: `L1/…` is the writable layer (the data
+// root), `L0/…` is the system layer (the image's /opt/ca tree,
+// READ-ONLY — it ships in the image), and the empty path is the
+// virtual root listing the two layers. Bare relative paths resolve
+// as L1 (internal callers and the agent's tools speak data-root
+// paths). A real L1 folder named "L0" is shadowed by the prefix —
+// the same trade v1 made. Confinement is the whole contract, per
+// layer: `..`, absolute paths, and symlink escapes all fail, and
+// every write verb refuses L0 by name.
 
 export interface FileEntry { name: string; dir: boolean; size: number }
 export interface FileListing { path: string; entries: FileEntry[] }
@@ -15,11 +24,28 @@ export interface FileContent { path: string; content: string; size: number; trun
 
 const MAX_READ = 200_000;
 
-function confined(l2Dir: string, rel: string): string | null {
+// The system layer's root inside the container (the habitat install
+// tree). server.ts sets it at startup; tests point it at a fixture.
+let l0Root = '/opt/ca';
+export function setL0Root(dir: string): void { l0Root = dir; }
+export function getL0Root(): string { return l0Root; }
+
+interface Layered { root: string; inner: string; layer: 'L0' | 'L1'; readonly: boolean }
+function layered(dataDir: string, rel: string): Layered | null {
+  if (typeof rel !== 'string') return null;
+  const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (clean === 'L0' || clean.startsWith('L0/')) return { root: l0Root, inner: clean.slice(3), layer: 'L0', readonly: true };
+  if (clean === 'L1' || clean.startsWith('L1/')) return { root: dataDir, inner: clean.slice(3), layer: 'L1', readonly: false };
+  return { root: dataDir, inner: clean, layer: 'L1', readonly: false };
+}
+
+export const L0_READONLY_ERROR = 'L0 is read-only — the system layer ships in the image and cannot be changed from here';
+
+function confined(dataDir: string, rel: string): string | null {
   if (typeof rel !== 'string') return null;
   const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
   if (clean.split('/').some((seg) => seg === '..')) return null;
-  const root = fs.realpathSync(l2Dir);
+  const root = fs.realpathSync(dataDir);
   const target = path.join(root, clean);
   if (target !== root && !target.startsWith(root + path.sep)) return null;
   if (fs.existsSync(target)) {
@@ -30,8 +56,10 @@ function confined(l2Dir: string, rel: string): string | null {
   return target; // nonexistent-but-confined: the caller reports not found
 }
 
-export function listFiles(l2Dir: string, rel: string): FileListing | null {
-  const target = confined(l2Dir, rel || '');
+/** Raw confined listing under an arbitrary root (no layer routing) —
+ *  the module storage door lists its own root through this. */
+export function listDirConfined(rootDir: string, rel: string): FileListing | null {
+  const target = confined(rootDir, rel || '');
   if (target === null || !fs.existsSync(target) || !fs.statSync(target).isDirectory()) return null;
   const entries = fs.readdirSync(target, { withFileTypes: true })
     .map((e) => {
@@ -44,10 +72,23 @@ export function listFiles(l2Dir: string, rel: string): FileListing | null {
   return { path: rel || '', entries };
 }
 
+export function listFiles(dataDir: string, rel: string): FileListing | null {
+  const clean = (rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (clean === '') {
+    // The virtual root: the two layers, v1's top-level shape.
+    return { path: '', entries: [{ name: 'L0', dir: true, size: 0 }, { name: 'L1', dir: true, size: 0 }] };
+  }
+  const lay = layered(dataDir, rel);
+  if (!lay) return null;
+  const listing = listDirConfined(lay.root, lay.inner);
+  return listing ? { ...listing, path: rel } : null;
+}
+
 const BINARY_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf', '.zip', '.gz', '.tgz', '.woff', '.woff2', '.mp3', '.mp4', '.wasm', '.node']);
 
-export function readFileText(l2Dir: string, rel: string): FileContent | { path: string; binary: true } | null {
-  const target = confined(l2Dir, rel);
+/** Raw confined text read under an arbitrary root (no layer routing). */
+export function readTextConfined(rootDir: string, rel: string): FileContent | { path: string; binary: true } | null {
+  const target = confined(rootDir, rel);
   if (target === null || !fs.existsSync(target) || !fs.statSync(target).isFile()) return null;
   if (BINARY_EXT.has(path.extname(target).toLowerCase())) return { path: rel, binary: true };
   const buf = fs.readFileSync(target);
@@ -56,19 +97,26 @@ export function readFileText(l2Dir: string, rel: string): FileContent | { path: 
   return { path: rel, content: buf.subarray(0, MAX_READ).toString('utf8'), size: buf.length, truncated };
 }
 
+export function readFileText(dataDir: string, rel: string): FileContent | { path: string; binary: true } | null {
+  const lay = layered(dataDir, rel);
+  if (!lay) return null;
+  const out = readTextConfined(lay.root, lay.inner);
+  return out ? { ...out, path: rel } : null;
+}
+
 /**
  * A bounded sketch of the writable layer's top levels (Fidelity 5B,
  * situated context): names only, directories first, children capped
  * per directory, machinery directories skipped. This is the map the
  * agent gets every turn — contents still take a deliberate file_read.
  */
-export function homeSketch(l2Dir: string): { text: string; entries: number } | null {
+export function homeSketch(dataDir: string): { text: string; entries: number } | null {
   const SKIP = new Set(['.module-cache', '.git']);
   const MAX_TOP = 32;
   const MAX_CHILDREN = 8;
   let top: fs.Dirent[];
   try {
-    top = fs.readdirSync(l2Dir, { withFileTypes: true });
+    top = fs.readdirSync(dataDir, { withFileTypes: true });
   } catch {
     return null;
   }
@@ -88,7 +136,7 @@ export function homeSketch(l2Dir: string): { text: string; entries: number } | n
     let children: string[] = [];
     let more = 0;
     try {
-      const kids = fs.readdirSync(path.join(l2Dir, e.name), { withFileTypes: true })
+      const kids = fs.readdirSync(path.join(dataDir, e.name), { withFileTypes: true })
         .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
       entries += kids.length;
       more = Math.max(0, kids.length - MAX_CHILDREN);
@@ -111,36 +159,42 @@ const fail = (error: string): WriteResult => ({ ok: false, error });
 
 export const EDIT_MAX = 1_000_000;
 
-function confinedParent(l2Dir: string, rel: string): { dir: string; name: string } | null {
+function confinedParent(dataDir: string, rel: string): { dir: string; name: string } | null {
   if (typeof rel !== 'string') return null;
   const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
   const segs = clean.split('/').filter(Boolean);
   if (!segs.length || segs.some((s) => s === '..' || s === '.')) return null;
   const name = segs[segs.length - 1];
   const parentRel = segs.slice(0, -1).join('/');
-  const root = fs.realpathSync(l2Dir);
-  const parent = parentRel ? confined(l2Dir, parentRel) : root;
+  const root = fs.realpathSync(dataDir);
+  const parent = parentRel ? confined(dataDir, parentRel) : root;
   if (parent === null || !fs.existsSync(parent) || !fs.statSync(parent).isDirectory()) return null;
   return { dir: parent, name };
 }
 
-export function writeFileText(l2Dir: string, rel: string, content: string): WriteResult {
-  const p = confinedParent(l2Dir, rel);
+export function writeFileText(dataDir: string, rel: string, content: string): WriteResult {
+  const lay = layered(dataDir, rel);
+  if (!lay) return fail('path is outside the writable layer or its folder does not exist');
+  if (lay.readonly) return fail(L0_READONLY_ERROR);
+  const p = confinedParent(lay.root, lay.inner);
   if (!p) return fail('path is outside the writable layer or its folder does not exist');
   const target = path.join(p.dir, p.name);
   if (fs.existsSync(target) && fs.statSync(target).isDirectory()) return fail('a folder with that name exists');
   if (fs.existsSync(target)) {
     // Overwriting through a symlink that escapes is a write outside.
     const real = fs.realpathSync(target);
-    const root = fs.realpathSync(l2Dir);
+    const root = fs.realpathSync(lay.root);
     if (real !== root && !real.startsWith(root + path.sep)) return fail('the file resolves outside the writable layer');
   }
   fs.writeFileSync(target, content, 'utf8');
   return { ok: true };
 }
 
-export function createFolder(l2Dir: string, rel: string): WriteResult {
-  const p = confinedParent(l2Dir, rel);
+export function createFolder(dataDir: string, rel: string): WriteResult {
+  const lay = layered(dataDir, rel);
+  if (!lay) return fail('path is outside the writable layer or its folder does not exist');
+  if (lay.readonly) return fail(L0_READONLY_ERROR);
+  const p = confinedParent(lay.root, lay.inner);
   if (!p) return fail('path is outside the writable layer or its folder does not exist');
   const target = path.join(p.dir, p.name);
   if (fs.existsSync(target)) return fail('something with that name already exists');
@@ -148,10 +202,15 @@ export function createFolder(l2Dir: string, rel: string): WriteResult {
   return { ok: true };
 }
 
-export function renamePath(l2Dir: string, from: string, to: string): WriteResult {
-  const src = confined(l2Dir, from);
+export function renamePath(dataDir: string, from: string, to: string): WriteResult {
+  const fromLay = layered(dataDir, from);
+  const toLay = layered(dataDir, to);
+  if (!fromLay || !toLay) return fail('path is outside the writable layer');
+  if (fromLay.readonly || toLay.readonly) return fail(L0_READONLY_ERROR);
+  if (fromLay.layer !== toLay.layer) return fail('cannot move between layers — copy instead');
+  const src = confined(fromLay.root, fromLay.inner);
   if (src === null || !fs.existsSync(src)) return fail('source not found');
-  const p = confinedParent(l2Dir, to);
+  const p = confinedParent(toLay.root, toLay.inner);
   if (!p) return fail('destination is outside the writable layer or its folder does not exist');
   const dest = path.join(p.dir, p.name);
   if (fs.existsSync(dest)) return fail('something with that name already exists at the destination');
@@ -160,11 +219,18 @@ export function renamePath(l2Dir: string, from: string, to: string): WriteResult
   return { ok: true };
 }
 
-export function copyPaths(l2Dir: string, froms: string[], toDirRel: string): WriteResult {
-  const destDir = confined(l2Dir, toDirRel || '');
+export function copyPaths(dataDir: string, froms: string[], toDirRel: string): WriteResult {
+  const destLay = layered(dataDir, toDirRel || '');
+  if (!destLay) return fail('destination folder not found');
+  if (destLay.readonly) return fail(L0_READONLY_ERROR);
+  const destDir = confined(destLay.root, destLay.inner || '');
   if (destDir === null || !fs.existsSync(destDir) || !fs.statSync(destDir).isDirectory()) return fail('destination folder not found');
   for (const from of froms) {
-    const src = confined(l2Dir, from);
+    // Copying OUT of L0 into L1 is the one cross-layer flow allowed:
+    // it is a read of the system layer plus a write to the user's.
+    const fromLay = layered(dataDir, from);
+    if (!fromLay) return fail(`source not found: ${from}`);
+    const src = confined(fromLay.root, fromLay.inner);
     if (src === null || !fs.existsSync(src)) return fail(`source not found: ${from}`);
     const dest = path.join(destDir, path.basename(src));
     if (fs.existsSync(dest)) return fail(`something named ${path.basename(src)} already exists at the destination`);
@@ -174,10 +240,13 @@ export function copyPaths(l2Dir: string, froms: string[], toDirRel: string): Wri
   return { ok: true };
 }
 
-export function deletePaths(l2Dir: string, rels: string[]): WriteResult {
-  const root = fs.realpathSync(l2Dir);
+export function deletePaths(dataDir: string, rels: string[]): WriteResult {
   for (const rel of rels) {
-    const target = confined(l2Dir, rel);
+    const lay = layered(dataDir, rel);
+    if (!lay) return fail(`not found: ${rel}`);
+    if (lay.readonly) return fail(L0_READONLY_ERROR);
+    const root = fs.realpathSync(lay.root);
+    const target = confined(lay.root, lay.inner);
     if (target === null || target === root || !fs.existsSync(target)) return fail(`not found: ${rel}`);
     fs.rmSync(target, { recursive: true, force: true });
   }
@@ -185,8 +254,10 @@ export function deletePaths(l2Dir: string, rels: string[]): WriteResult {
 }
 
 export interface EditContent { path: string; content: string; size: number; tooBig: boolean }
-export function readFileForEdit(l2Dir: string, rel: string): EditContent | { path: string; binary: true } | null {
-  const target = confined(l2Dir, rel);
+export function readFileForEdit(dataDir: string, rel: string): EditContent | { path: string; binary: true } | null {
+  const lay = layered(dataDir, rel);
+  if (!lay) return null;
+  const target = confined(lay.root, lay.inner);
   if (target === null || !fs.existsSync(target) || !fs.statSync(target).isFile()) return null;
   if (BINARY_EXT.has(path.extname(target).toLowerCase())) return { path: rel, binary: true };
   const size = fs.statSync(target).size;
@@ -198,8 +269,10 @@ export function readFileForEdit(l2Dir: string, rel: string): EditContent | { pat
 
 /** Entries for a ZIP download: a file zips as itself; a folder zips
  *  with its name as the top entry, contents beneath it. */
-export function collectZipEntries(l2Dir: string, rel: string): { name: string; data: Buffer }[] | null {
-  const target = confined(l2Dir, rel);
+export function collectZipEntries(dataDir: string, rel: string): { name: string; data: Buffer }[] | null {
+  const lay = layered(dataDir, rel);
+  if (!lay) return null;
+  const target = confined(lay.root, lay.inner);
   if (target === null || !fs.existsSync(target)) return null;
   const entries: { name: string; data: Buffer }[] = [];
   const topName = path.basename(target);
@@ -217,8 +290,10 @@ export function collectZipEntries(l2Dir: string, rel: string): { name: string; d
 }
 
 /** Resolve a download target inside the layer (files and folders). */
-export function resolveDownload(l2Dir: string, rel: string): { abs: string; isDir: boolean; name: string } | null {
-  const target = confined(l2Dir, rel);
+export function resolveDownload(dataDir: string, rel: string): { abs: string; isDir: boolean; name: string } | null {
+  const lay = layered(dataDir, rel);
+  if (!lay) return null;
+  const target = confined(lay.root, lay.inner);
   if (target === null || !fs.existsSync(target)) return null;
   const st = fs.statSync(target);
   return { abs: target, isDir: st.isDirectory(), name: path.basename(target) };

@@ -27,16 +27,16 @@ export const CONFIG_DEFAULTS: CaConfig = {
   runnerUrl: 'http://runner:3300',
 };
 
-/** Load config from <l1Dir>/config.json, falling back to defaults per field.
+/** Load config from <dataDir>/config.json, falling back to defaults per field.
  *  Unknown keys are ignored; wrong-typed values fall back rather than crash. */
-export function loadConfig(l1Dir: string): CaConfig {
+export function loadConfig(dataDir: string): CaConfig {
   const cfg: CaConfig = { ...CONFIG_DEFAULTS };
   const envPort = Number(process.env.PORT);
   if (Number.isFinite(envPort) && envPort > 0) cfg.port = envPort;
   if (process.env.RUNNER_URL) cfg.runnerUrl = process.env.RUNNER_URL;
   let raw: Record<string, unknown> = {};
   try {
-    raw = JSON.parse(fs.readFileSync(path.join(l1Dir, 'config.json'), 'utf8')) as Record<string, unknown>;
+    raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8')) as Record<string, unknown>;
   } catch {
     return cfg; // no config file yet — defaults are the product's starting state
   }
@@ -56,13 +56,13 @@ export function loadConfig(l1Dir: string): CaConfig {
  *  the Settings UI edits endpoint + model, and the service may only
  *  write its own corner of L1 — Brauk's config.json stays the base,
  *  these values layer over it. */
-function providerOverridePath(l1Dir: string): string {
-  return path.join(l1Dir, '.service', 'provider-config.json');
+function providerOverridePath(dataDir: string): string {
+  return path.join(dataDir, '.service', 'provider-config.json');
 }
 
-export function readProviderOverride(l1Dir: string): { providerUrl?: string; model?: string } {
+export function readProviderOverride(dataDir: string): { providerUrl?: string; model?: string } {
   try {
-    const raw = JSON.parse(fs.readFileSync(providerOverridePath(l1Dir), 'utf8')) as Record<string, unknown>;
+    const raw = JSON.parse(fs.readFileSync(providerOverridePath(dataDir), 'utf8')) as Record<string, unknown>;
     const out: { providerUrl?: string; model?: string } = {};
     if (typeof raw.providerUrl === 'string' && raw.providerUrl.length > 0) out.providerUrl = raw.providerUrl;
     if (typeof raw.model === 'string' && raw.model.length > 0) out.model = raw.model;
@@ -72,17 +72,17 @@ export function readProviderOverride(l1Dir: string): { providerUrl?: string; mod
   }
 }
 
-export function saveProviderOverride(l1Dir: string, patch: { providerUrl?: string; model?: string }): void {
-  const current = readProviderOverride(l1Dir);
+export function saveProviderOverride(dataDir: string, patch: { providerUrl?: string; model?: string }): void {
+  const current = readProviderOverride(dataDir);
   const next = { ...current, ...patch };
-  const file = providerOverridePath(l1Dir);
+  const file = providerOverridePath(dataDir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(next, null, 2), { mode: 0o600 });
 }
 
 /** Apply the service-corner provider override over a loaded config. */
-export function applyProviderOverride(cfg: CaConfig, l1Dir: string): CaConfig {
-  const o = readProviderOverride(l1Dir);
+export function applyProviderOverride(cfg: CaConfig, dataDir: string): CaConfig {
+  const o = readProviderOverride(dataDir);
   if (o.providerUrl) {
     cfg.providerUrl = o.providerUrl;
     try { cfg.providerHost = new URL(o.providerUrl).host; } catch { /* keep the loaded host label */ }

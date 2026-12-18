@@ -28,7 +28,7 @@ test('run_code hands the task to the runner and lands declared outputs in the wo
     const runCode = toolByName('run_code')!;
     const raw = await runCode.execute(
       { language: 'node', code: "console.log('hello')", outputs: ['result.txt'] },
-      { l2Dir: l2, runnerUrl: `http://127.0.0.1:${port}` },
+      { dataDir: l2, runnerUrl: `http://127.0.0.1:${port}` },
     );
     const result = raw as ToolResult;
     assert.equal(result.sandboxExitCode, 0);
@@ -43,6 +43,6 @@ test('run_code hands the task to the runner and lands declared outputs in the wo
 
 test('run_code without a runner configured says so honestly', async () => {
   const l2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l2-'));
-  const out = await toolByName('run_code')!.execute({ code: 'x' }, { l2Dir: l2 });
+  const out = await toolByName('run_code')!.execute({ code: 'x' }, { dataDir: l2 });
   assert.ok(String(out).includes('unavailable'));
 });

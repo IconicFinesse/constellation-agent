@@ -38,7 +38,7 @@ test('turn events carry the typed contract fields the window renders (tool / sta
   const gate = new GateBroker();
   const events: TurnEvent[] = [];
   const turn = runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn, gate },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn, gate },
     { userText: 'write, then delete with my approval', emit: (ev) => events.push(ev) },
   );
   // approve the hold as soon as it parks

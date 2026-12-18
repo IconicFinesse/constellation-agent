@@ -32,7 +32,7 @@ test('prompt snapshot: sections, totals, and list hygiene', async () => {
   fs.writeFileSync(path.join(l2, 'memory', 'notes.transient.include.md'), '# Notes\n\n- Alpha fact one.\n');
   const memoryFiles = () => [{ name: 'notes', content: fs.readFileSync(path.join(l2, 'memory', 'notes.transient.include.md'), 'utf8') }];
   const result = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn: fakeChat('Understood.'), memoryFiles },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn: fakeChat('Understood.'), memoryFiles },
     { userText: 'What do you know?', emit: () => {} },
   );
   const snap = loadPromptSnapshot(l2, result.sessionId);
@@ -50,7 +50,7 @@ test('prompt snapshot: sections, totals, and list hygiene', async () => {
   assert.deepEqual(listSessions(l2), [result.sessionId], 'snapshot file does not leak into the session list');
   // A second turn overwrites with the newer assembly.
   const second = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn: fakeChat('More.'), memoryFiles },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn: fakeChat('More.'), memoryFiles },
     { sessionId: result.sessionId, userText: 'And now?', emit: () => {} },
   );
   const snap2 = loadPromptSnapshot(l2, result.sessionId);

@@ -23,7 +23,7 @@ lands in the trail.
 
 ## The trail
 
-The trail is the durable record: JSONL in L2 `engine-log/`, validated
+The trail is the durable record: JSONL in L1 `engine-log/`, validated
 on write and on read, ring-pruned with started/finished pairs kept
 together. It is content-free by design — facts about calls (model,
 tokens, timings, outcomes), never message text. If the window and

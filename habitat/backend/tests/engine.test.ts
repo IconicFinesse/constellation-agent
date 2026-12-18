@@ -30,7 +30,7 @@ test('a turn streams events, persists history, and writes a started/finished tra
   const { l1, l2 } = tmpDirs();
   const events: TurnEvent[] = [];
   const result = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn: fakeChat('Hello there.') },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn: fakeChat('Hello there.') },
     { userText: 'Hi', emit: (ev) => events.push(ev) },
   );
   assert.equal(result.outcome, 'answered');
@@ -53,8 +53,8 @@ test('a second turn in the same session carries history and keeps the same prefi
     opts.onDelta?.('ok');
     return { content: 'ok', facts, toolCalls: [] } as CallResult;
   }) as never;
-  const first = await runTurn({ cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn }, { userText: 'one', emit: () => {} });
-  const second = await runTurn({ cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn }, { sessionId: first.sessionId, userText: 'two', emit: () => {} });
+  const first = await runTurn({ cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn }, { userText: 'one', emit: () => {} });
+  const second = await runTurn({ cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn }, { sessionId: first.sessionId, userText: 'two', emit: () => {} });
   // system + user + assistant + user — history grew, prefix stayed the prefix
   assert.equal(seenMessages.length, 4);
   const trail = new TrailStore(l2, 500).readAll().filter((r) => r.state === 'finished');
@@ -67,7 +67,7 @@ test('a provider error records outcome error, keeps the user message, and invent
   const { l1, l2 } = tmpDirs();
   const chatFn = (async () => { throw new Error('provider returned HTTP 500'); }) as never;
   const result = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn },
     { userText: 'will fail', emit: () => {} },
   );
   assert.equal(result.outcome, 'error');
@@ -82,7 +82,7 @@ test('an aborted call records outcome stopped', async () => {
   const { l1, l2 } = tmpDirs();
   const chatFn = (async () => { throw new Error('call aborted'); }) as never;
   const result = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn },
     { userText: 'stop me', emit: () => {} },
   );
   assert.equal(result.outcome, 'stopped');

@@ -26,13 +26,13 @@ test('file_list lists a folder with types and sizes, and stays inside the worksp
   fs.writeFileSync(path.join(l2, 'top.md'), '# hi');
   const list = toolByName('file_list');
   assert.ok(list);
-  const root = await list.execute({}, { l2Dir: l2 });
+  const root = await list.execute({}, { dataDir: l2 });
   const rootText = typeof root === 'string' ? root : root.text;
   assert.match(rootText, /docs\//);
   assert.match(rootText, /top\.md \(4 bytes\)/);
-  const docs = await list.execute({ path: 'docs' }, { l2Dir: l2 });
+  const docs = await list.execute({ path: 'docs' }, { dataDir: l2 });
   assert.match(typeof docs === 'string' ? docs : docs.text, /a\.txt \(5 bytes\)/);
-  await assert.rejects(() => list.execute({ path: '../outside' }, { l2Dir: l2 }), /escapes the workspace/);
+  await assert.rejects(() => list.execute({ path: '../outside' }, { dataDir: l2 }), /escapes the workspace/);
 });
 
 test('versioning: changes inside modules/ and spaces/ become commits; other paths do not', async () => {

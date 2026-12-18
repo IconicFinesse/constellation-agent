@@ -6,6 +6,12 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // Confinement lives in the backend (backend/src/files.ts); this module
 // renders what the surface returns and sends mutations back through
 // it. File contents render via textContent only.
+//
+// Two layers (Filesystem Layout Fix, 2026-12-17): paths are display
+// paths — '' is the virtual root (L0 + L1), 'L1…' is the writable
+// layer (the manager's home), 'L0…' is the system layer, browsable
+// and readable but READ-ONLY here: no create/rename/cut/delete/paste
+// affordances, and the editor opens read-only with a marker.
 
 interface FileEntry { name: string; dir: boolean; size: number }
 interface Listing { path: string; entries: FileEntry[] }
@@ -40,6 +46,8 @@ function iconFor(e: FileEntry): string {
 }
 function join(dir: string, name: string): string { return dir ? `${dir}/${name}` : name; }
 function parentOf(p: string): string { const i = p.lastIndexOf('/'); return i >= 0 ? p.slice(0, i) : ''; }
+function inL0(p: string): boolean { return p === 'L0' || p.startsWith('L0/'); }
+function displayPath(p: string): string { return p === '' ? '/' : `${p}/`; }
 
 interface Clipboard { mode: 'copy' | 'cut'; paths: string[] }
 
@@ -53,7 +61,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let noticeEl: El | null = null;
   let dialogBack: El | null = null;
 
-  let cwd = '';
+  let cwd = 'L1';
   let entries: FileEntry[] = [];
   let selected = new Set<string>();
   let clipboard: Clipboard | null = null;
@@ -72,11 +80,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     cwd = dir;
     selected = new Set();
     activeName = '';
-    if (pathInput) pathInput.value = dir;
+    if (pathInput) pathInput.value = displayPath(dir);
     if (listEl) {
       listEl.innerHTML = '';
       const loading = h('div', 'files-state');
-      loading.append(h('div', 'files-state-tile', ''), h('p', 'files-state-title', 'Loading folder…'), h('p', 'muted', 'Reading the writable layer.'));
+      loading.append(h('div', 'files-state-tile', ''), h('p', 'files-state-title', 'Loading folder…'), h('p', 'muted', dir === '' ? 'Reading the layers.' : inL0(dir) ? 'Reading the system layer.' : 'Reading the writable layer.'));
       loading.querySelector('.files-state-tile')!.appendChild(icon('folder_open'));
       listEl.appendChild(loading);
     }
@@ -99,6 +107,17 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       }
     }
     paintBars();
+    paintChrome();
+  }
+
+  // Create affordances exist only inside L1 — never at the virtual
+  // root, never in read-only L0.
+  let newFileBtn: El | null = null;
+  let newFolderBtn: El | null = null;
+  function paintChrome(): void {
+    const canCreate = cwd !== '' && !inL0(cwd);
+    if (newFileBtn) (newFileBtn as HTMLElement).hidden = !canCreate;
+    if (newFolderBtn) (newFolderBtn as HTMLElement).hidden = !canCreate;
   }
 
   function paint(): void {
@@ -118,6 +137,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const row = h('div', `files-row${selected.has(e.name) ? ' checked' : ''}${activeName === e.name ? ' active' : ''}`);
     row.dataset.name = e.name;
     row.setAttribute('role', 'option');
+    const atRoot = cwd === '';
     const check = h('button', 'files-check', '') as HTMLButtonElement;
     check.appendChild(icon(selected.has(e.name) ? 'check_box' : 'check_box_outline_blank'));
     check.title = 'Select';
@@ -129,12 +149,17 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const tile = h('span', 'files-tile');
     tile.appendChild(icon(iconFor(e)));
     const texts = h('span', 'files-texts');
-    texts.append(h('span', 'files-name', e.name), h('span', 'files-sub', e.dir ? join(cwd, e.name) : `${join(cwd, e.name)} · ${fmtSize(e.size)}`));
+    // v1's subline: the entry's full display path (folders with a
+    // trailing slash), never the bare name repeated.
+    texts.append(h('span', 'files-name', e.name), h('span', 'files-sub', e.dir ? `${join(cwd, e.name)}/` : `${join(cwd, e.name)} · ${fmtSize(e.size)}`));
     const menuBtn = h('button', 'files-menu-btn', '') as HTMLButtonElement;
     menuBtn.appendChild(icon('more_vert'));
     menuBtn.title = 'Actions';
     menuBtn.addEventListener('click', (ev) => { ev.stopPropagation(); openMenu(e, menuBtn); });
-    row.append(check, tile, texts, menuBtn);
+    // At the virtual root the rows ARE the layers: no selection, no
+    // per-layer actions — just navigation into them.
+    if (atRoot) row.append(tile, texts);
+    else row.append(check, tile, texts, menuBtn);
     row.addEventListener('click', () => {
       activeName = e.name;
       paint();
@@ -176,12 +201,13 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       menu.appendChild(b);
     };
     item('Open', 'open_in_new', () => void activate(e));
-    if (!e.dir) item('Edit', 'edit', () => void openEditor(rel));
-    item('Rename', 'drive_file_rename_outline', () => openRename(e));
+    if (cwd === '') { anchor.parentElement?.appendChild(menu); openMenuEl = menu; setTimeout(() => document.addEventListener('click', closeMenu, { once: true }), 0); return; }
+    if (!e.dir) item(inL0(rel) ? 'View' : 'Edit', 'edit', () => void openEditor(rel));
+    if (!inL0(rel)) item('Rename', 'drive_file_rename_outline', () => openRename(e));
     item('Copy', 'content_copy', () => { clipboard = { mode: 'copy', paths: [rel] }; paintBars(); });
-    item('Cut', 'content_cut', () => { clipboard = { mode: 'cut', paths: [rel] }; paintBars(); });
+    if (!inL0(rel)) item('Cut', 'content_cut', () => { clipboard = { mode: 'cut', paths: [rel] }; paintBars(); });
     item('Download', 'download', () => void download(rel, e));
-    item('Delete', 'delete', () => openDelete([rel]));
+    if (!inL0(rel)) item('Delete', 'delete', () => openDelete([rel]));
     anchor.parentElement?.appendChild(menu);
     openMenuEl = menu;
     setTimeout(() => document.addEventListener('click', closeMenu, { once: true }), 0);
@@ -201,11 +227,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       clipBar.innerHTML = '';
       if (clipboard) {
         clipBar.hidden = false;
-        clipBar.append(
-          h('span', '', `${clipboard.mode === 'copy' ? 'Copying' : 'Cutting'} ${clipboard.paths.length} item${clipboard.paths.length === 1 ? '' : 's'}`),
-          btn('Paste here', () => void paste()),
-          btn('Cancel', () => { clipboard = null; paintBars(); }),
-        );
+        clipBar.append(h('span', '', `${clipboard.mode === 'copy' ? 'Copying' : 'Cutting'} ${clipboard.paths.length} item${clipboard.paths.length === 1 ? '' : 's'}`));
+        // Paste lands in the CURRENT folder, so it is offered only
+        // where writes live: inside L1.
+        if (cwd !== '' && !inL0(cwd)) clipBar.appendChild(btn('Paste here', () => void paste()));
+        clipBar.appendChild(btn('Cancel', () => { clipboard = null; paintBars(); }));
       } else clipBar.hidden = true;
     }
     if (selBar) {
@@ -216,10 +242,14 @@ export function createStore(host: ModuleHostApi): ModuleStore {
           h('span', '', `${selected.size} selected`),
           btn('Select all', () => { selected = new Set(entries.map((e) => e.name)); paint(); paintBars(); }),
           btn('Copy', () => { clipboard = { mode: 'copy', paths: [...selected].map((n) => join(cwd, n)) }; paintBars(); }),
-          btn('Cut', () => { clipboard = { mode: 'cut', paths: [...selected].map((n) => join(cwd, n)) }; paintBars(); }),
-          btn('Delete', () => openDelete([...selected].map((n) => join(cwd, n)))),
-          btn('Clear', () => { selected = new Set(); paint(); paintBars(); }),
         );
+        if (!inL0(cwd)) {
+          selBar.append(
+            btn('Cut', () => { clipboard = { mode: 'cut', paths: [...selected].map((n) => join(cwd, n)) }; paintBars(); }),
+            btn('Delete', () => openDelete([...selected].map((n) => join(cwd, n)))),
+          );
+        }
+        selBar.appendChild(btn('Clear', () => { selected = new Set(); paint(); paintBars(); }));
       } else selBar.hidden = true;
     }
   }
@@ -230,7 +260,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   }
 
   async function paste(): Promise<void> {
-    if (!clipboard) return;
+    if (!clipboard || cwd === '' || inL0(cwd)) return;
     try {
       if (clipboard.mode === 'copy') {
         await host.api.post('/api/files/copy', { from: clipboard.paths, toDir: cwd });
@@ -352,6 +382,14 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     area.rows = 18;
     area.value = file.content ?? '';
     area.spellcheck = false;
+    if (inL0(rel)) {
+      // L0 ships in the image: the editor is a reader here.
+      area.readOnly = true;
+      card.appendChild(h('p', 'muted', 'L0 is read-only — the system layer ships in the image. Copy the file into L1 to work on it.'));
+      card.appendChild(area);
+      dialogButtons(card, 'Close', close, close);
+      return;
+    }
     card.appendChild(area);
     dialogButtons(card, 'Save', () => {
       void (async () => {
@@ -378,8 +416,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       const wire = (role: string, run: () => void) => {
         el.querySelector(`[data-role="${role}"]`)?.addEventListener('click', run);
       };
+      newFileBtn = el.querySelector('[data-role="new-file"]');
+      newFolderBtn = el.querySelector('[data-role="new-folder"]');
       wire('up', () => { if (cwd) void open(parentOf(cwd)); });
-      wire('home', () => void open(''));
+      wire('home', () => void open('L1'));
       wire('refresh', () => void open(cwd, true));
       wire('new-file', () => openCreate('file'));
       wire('new-folder', () => openCreate('folder'));
@@ -401,10 +441,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         } else if (ev.key === ' ') {
           ev.preventDefault();
           const e = entries[idx];
-          if (e) { if (selected.has(e.name)) selected.delete(e.name); else selected.add(e.name); paint(); paintBars(); }
+          if (e && cwd !== '') { if (selected.has(e.name)) selected.delete(e.name); else selected.add(e.name); paint(); paintBars(); }
         }
       });
-      void open('');
+      void open('L1');
     },
     unmount() {
       root = null; listEl = null; previewEl = null; pathInput = null;

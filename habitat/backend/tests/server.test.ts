@@ -9,7 +9,7 @@ import { createServer } from '../src/server';
 test('server serves the front door, health, and rejects unauthenticated API calls', async () => {
   const l1 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l1-'));
   const l2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l2-'));
-  const server = createServer(l1, l2);
+  const server = createServer(l2);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as AddressInfo).port;
   try {
@@ -32,7 +32,7 @@ test('server serves the front door, health, and rejects unauthenticated API call
 test('the decide contract is { approved: boolean } — a malformed body is a 400, never a silent denial', async () => {
   const l1 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l1-'));
   const l2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l2-'));
-  const server = createServer(l1, l2);
+  const server = createServer(l2);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as AddressInfo).port;
   try {

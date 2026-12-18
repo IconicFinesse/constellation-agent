@@ -34,7 +34,7 @@ test('storage door: lists and reads a module\'s own storage; refuses everything 
   fs.writeFileSync(path.join(other, 'secret.txt'), 'not yours');
   fs.writeFileSync(path.join(l2, 'secret.txt'), 'layer secret');
 
-  const server = createServer(l1, l2);
+  const server = createServer(l2);
   await new Promise<void>((r) => server.listen(3411, '127.0.0.1', () => r()));
   try {
     const setup = await req(3411, 'POST', '/api/auth/setup', { password: 'battery-pw' });

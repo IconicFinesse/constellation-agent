@@ -18,17 +18,17 @@ const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days — a product default,
 // habitat/provision.sh). The rest of L1 stays admin-owned and read-only to
 // the service: the zone model holds, and the service gets exactly the one
 // corner it legitimately needs to write. Agent code never sees L1 at all.
-function authPath(l1Dir: string): string {
-  return path.join(l1Dir, '.service', 'auth.json');
+function authPath(dataDir: string): string {
+  return path.join(dataDir, '.service', 'auth.json');
 }
 
-export function isConfigured(l1Dir: string): boolean {
-  return fs.existsSync(authPath(l1Dir));
+export function isConfigured(dataDir: string): boolean {
+  return fs.existsSync(authPath(dataDir));
 }
 
-function readAuth(l1Dir: string): AuthFile | null {
+function readAuth(dataDir: string): AuthFile | null {
   try {
-    return JSON.parse(fs.readFileSync(authPath(l1Dir), 'utf8')) as AuthFile;
+    return JSON.parse(fs.readFileSync(authPath(dataDir), 'utf8')) as AuthFile;
   } catch {
     return null;
   }
@@ -41,20 +41,20 @@ function hashPassword(password: string, saltHex?: string): string {
 }
 
 /** First-run setup: set the admin password. Refuses if already configured. */
-export function setupPassword(l1Dir: string, password: string): boolean {
-  if (isConfigured(l1Dir)) return false;
+export function setupPassword(dataDir: string, password: string): boolean {
+  if (isConfigured(dataDir)) return false;
   if (typeof password !== 'string' || password.length < 8) return false;
   const auth: AuthFile = {
     passwordHash: hashPassword(password),
     tokenSecret: crypto.randomBytes(32).toString('hex'),
   };
-  fs.mkdirSync(path.dirname(authPath(l1Dir)), { recursive: true });
-  fs.writeFileSync(authPath(l1Dir), JSON.stringify(auth), { mode: 0o600 });
+  fs.mkdirSync(path.dirname(authPath(dataDir)), { recursive: true });
+  fs.writeFileSync(authPath(dataDir), JSON.stringify(auth), { mode: 0o600 });
   return true;
 }
 
-export function verifyPassword(l1Dir: string, password: string): boolean {
-  const auth = readAuth(l1Dir);
+export function verifyPassword(dataDir: string, password: string): boolean {
+  const auth = readAuth(dataDir);
   if (!auth || typeof password !== 'string') return false;
   const [, salt, expected] = auth.passwordHash.split(':');
   const actual = crypto.scryptSync(password, Buffer.from(salt, 'hex'), 64).toString('hex');
@@ -62,16 +62,16 @@ export function verifyPassword(l1Dir: string, password: string): boolean {
 }
 
 /** Issue a signed session token: base64url(payload).base64url(hmac). */
-export function issueToken(l1Dir: string): string | null {
-  const auth = readAuth(l1Dir);
+export function issueToken(dataDir: string): string | null {
+  const auth = readAuth(dataDir);
   if (!auth) return null;
   const payload = Buffer.from(JSON.stringify({ sub: 'admin', exp: Date.now() + TOKEN_TTL_MS })).toString('base64url');
   const sig = crypto.createHmac('sha256', Buffer.from(auth.tokenSecret, 'hex')).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
-export function verifyToken(l1Dir: string, token: string): boolean {
-  const auth = readAuth(l1Dir);
+export function verifyToken(dataDir: string, token: string): boolean {
+  const auth = readAuth(dataDir);
   if (!auth || typeof token !== 'string') return false;
   const [payload, sig] = token.split('.');
   if (!payload || !sig) return false;
@@ -90,15 +90,15 @@ export function verifyToken(l1Dir: string, token: string): boolean {
  *  secret, so every existing session token dies — v1's standing note
  *  ("changing your password will sign you out everywhere") is the
  *  behavior, not just the copy. */
-export function changePassword(l1Dir: string, current: string, next: string): { ok: true } | { ok: false; error: string } {
-  const auth = readAuth(l1Dir);
+export function changePassword(dataDir: string, current: string, next: string): { ok: true } | { ok: false; error: string } {
+  const auth = readAuth(dataDir);
   if (!auth) return { ok: false, error: 'auth is not configured' };
   if (typeof next !== 'string' || next.length < 8) return { ok: false, error: 'the new password needs at least 8 characters' };
-  if (!verifyPassword(l1Dir, current)) return { ok: false, error: 'the current password does not match' };
+  if (!verifyPassword(dataDir, current)) return { ok: false, error: 'the current password does not match' };
   const updated: AuthFile = {
     passwordHash: hashPassword(next),
     tokenSecret: crypto.randomBytes(32).toString('hex'),
   };
-  fs.writeFileSync(authPath(l1Dir), JSON.stringify(updated), { mode: 0o600 });
+  fs.writeFileSync(authPath(dataDir), JSON.stringify(updated), { mode: 0o600 });
   return { ok: true };
 }

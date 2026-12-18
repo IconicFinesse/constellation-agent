@@ -54,7 +54,7 @@ function fixtureRoots() {
   const writableRoot = path.join(l2, 'modules');
   fs.mkdirSync(imageRoot, { recursive: true });
   fs.mkdirSync(writableRoot, { recursive: true });
-  const host = new ModuleHost({ imageRoot, writableRoot, l2Dir: l2, cacheDir: path.join(l2, '.module-cache') });
+  const host = new ModuleHost({ imageRoot, writableRoot, dataDir: l2, cacheDir: path.join(l2, '.module-cache') });
   return { base, imageRoot, l2, writableRoot, host };
 }
 
@@ -123,7 +123,7 @@ test('host: discovery, restricted loading, tool registration, hooks', async () =
   const note = toolByName('echo_note');
   assert.ok(note);
   assert.equal(note.risk, 'safe');
-  assert.equal(await note.execute({ text: 'abc' }, { l2Dir: '' }), 'ABC'); // relative import worked
+  assert.equal(await note.execute({ text: 'abc' }, { dataDir: '' }), 'ABC'); // relative import worked
   assert.equal(toolByName('echo_vault')?.risk, 'gated');
   assert.ok(allTools().some((t) => t.name === 'echo_note'));
 

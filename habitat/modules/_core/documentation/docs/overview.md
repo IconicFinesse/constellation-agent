@@ -21,10 +21,13 @@ underneath them; remove a module and its surfaces go with it.
 
 ## Layers
 
-- **L1** — admin configuration (provider, model). Small, deliberate.
-- **L2** — the agent's world: modules, spaces, sessions, the trail,
-  workspaces. The `modules/` and `spaces/` trees in L2 are
-  git-versioned; every change is a commit (see Time Travel).
+- **L0** — the system layer: the image (backend, window, shipped
+  modules). Read-only, and browsable from the Files page.
+- **L1** — the one writable layer: config, the `.service` corner,
+  the agent's world (modules, spaces, sessions, the trail,
+  workspaces), and the user's `brauk/` home. The `modules/` and
+  `spaces/` trees in L1 are git-versioned; every change is a commit
+  (see Time Travel).
 
 ## Doors
 

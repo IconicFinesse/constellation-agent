@@ -61,7 +61,7 @@ async function fixture(): Promise<{ server: http.Server; token: string; port: nu
   fs.writeFileSync(path.join(l2, 'memory', 'notes.include.md'), '# Notes\n\n- an entry\n');
   fs.mkdirSync(path.join(l2, 'skills', 'demo'), { recursive: true });
   fs.writeFileSync(path.join(l2, 'skills', 'demo', 'SKILL.md'), '---\nname: Demo\ndescription: demo skill\n---\nbody\n');
-  const server = createServer(l1, l2);
+  const server = createServer(l2);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => resolve());

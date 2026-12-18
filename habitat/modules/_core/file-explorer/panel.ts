@@ -1,6 +1,6 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
 
-// Files dashboard panel: what's in the layer root, at a glance.
+// Files dashboard tile: what's in the writable layer (L1), at a glance.
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   return {
@@ -10,7 +10,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       el.addEventListener('click', () => host.navigate('#/m/_core/file-explorer'));
       void (async () => {
         try {
-          const res = await host.api.get('/api/files?path=') as { entries: { name: string; dir: boolean }[] };
+          const res = await host.api.get('/api/files?path=L1') as { entries: { name: string; dir: boolean }[] };
           const dirs = res.entries.filter((e) => e.dir && !e.name.startsWith('.')).map((e) => e.name);
           if (line) line.textContent = dirs.length ? dirs.join(' · ') : 'The layer is empty.';
         } catch {

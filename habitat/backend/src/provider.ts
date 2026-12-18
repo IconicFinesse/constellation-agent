@@ -10,29 +10,29 @@ import * as path from 'path';
 import { ModelCallFacts } from './types';
 import { ChatMessage } from './prefix';
 
-function keyPath(l1Dir: string): string {
-  return path.join(l1Dir, '.service', 'provider.json');
+function keyPath(dataDir: string): string {
+  return path.join(dataDir, '.service', 'provider.json');
 }
 
-export function isProviderConfigured(l1Dir: string): boolean {
+export function isProviderConfigured(dataDir: string): boolean {
   try {
-    const raw = JSON.parse(fs.readFileSync(keyPath(l1Dir), 'utf8')) as { apiKey?: string };
+    const raw = JSON.parse(fs.readFileSync(keyPath(dataDir), 'utf8')) as { apiKey?: string };
     return typeof raw.apiKey === 'string' && raw.apiKey.length > 0;
   } catch { return false; }
 }
 
 /** Store the provider key (admin action, entered by Brauk himself through
  *  the authenticated API). Written 0600 into the service corner. */
-export function storeProviderKey(l1Dir: string, apiKey: string): boolean {
+export function storeProviderKey(dataDir: string, apiKey: string): boolean {
   if (typeof apiKey !== 'string' || apiKey.length < 8) return false;
-  fs.mkdirSync(path.dirname(keyPath(l1Dir)), { recursive: true });
-  fs.writeFileSync(keyPath(l1Dir), JSON.stringify({ apiKey }), { mode: 0o600 });
+  fs.mkdirSync(path.dirname(keyPath(dataDir)), { recursive: true });
+  fs.writeFileSync(keyPath(dataDir), JSON.stringify({ apiKey }), { mode: 0o600 });
   return true;
 }
 
-function readKey(l1Dir: string): string | null {
+function readKey(dataDir: string): string | null {
   try {
-    const raw = JSON.parse(fs.readFileSync(keyPath(l1Dir), 'utf8')) as { apiKey?: string };
+    const raw = JSON.parse(fs.readFileSync(keyPath(dataDir), 'utf8')) as { apiKey?: string };
     return typeof raw.apiKey === 'string' ? raw.apiKey : null;
   } catch { return null; }
 }
@@ -48,10 +48,10 @@ type FetchFn = typeof fetch;
 /** One streaming chat-completions call. Measures the TTFT split inside the
  *  one parser everything funnels through (bundle 1's instrumentation spec). */
 export async function streamChat(
-  opts: { url: string; model: string; messages: ChatMessage[]; l1Dir: string; signal?: AbortSignal; onDelta?: (text: string) => void; tools?: unknown[] },
+  opts: { url: string; model: string; messages: ChatMessage[]; dataDir: string; signal?: AbortSignal; onDelta?: (text: string) => void; tools?: unknown[] },
   fetchFn: FetchFn = fetch,
 ): Promise<CallResult> {
-  const key = readKey(opts.l1Dir);
+  const key = readKey(opts.dataDir);
   if (!key) throw new Error('provider not configured');
   if (opts.signal?.aborted) throw new Error('call aborted'); // already-aborted signals never fire the event again — check upfront (gauntlet G3 catch)
   const host = new URL(opts.url).host;

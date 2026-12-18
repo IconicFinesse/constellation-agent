@@ -13,7 +13,7 @@ import { TrailRecord, TurnEvent } from './types';
 import { runTurn } from './engine';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
 import { readLayout, writeLayout, tileRegistry, STARTER_LAYOUT, setTileRegistrySource } from './dashboard';
-import { listFiles, readFileText, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX } from './files';
+import { listFiles, readFileText, listDirConfined, readTextConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root } from './files';
 import { createZip, readZip } from './zip';
 import { readProfile, writeProfile } from './profile';
 import { MemoryStore, estimateTokens } from './memory';
@@ -27,8 +27,10 @@ import { ModuleHost, setActiveHost, moduleStorageRoot } from './modules';
 
 const GATE = new GateBroker();
 
-const L1_DIR = process.env.L1_DIR || '/l1';
-const L2_DIR = process.env.L2_DIR || '/l2';
+// One writable layer (Filesystem Layout Fix, 2026-12-17): L1 is the
+// only data root — config, the .service corner, and every working
+// tree live under it. L2 was retired; there is no second root.
+const DATA_DIR = process.env.DATA_DIR || '/l1';
 
 function versionMarker(): string {
   for (const rel of ['../VERSION', '../../VERSION']) {
@@ -164,12 +166,12 @@ const MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
 };
 
-export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
-  const cfg = applyProviderOverride(loadConfig(l1Dir), l1Dir);
-  const SPACES = new SpacesStore(l2Dir);
-  const MEMORY = new MemoryStore(l2Dir);
-  const SKILLS = new SkillsStore(l2Dir);
-  const BENCHES = new BenchesStore(l2Dir);
+export function createServer(dataDir = DATA_DIR): http.Server {
+  const cfg = applyProviderOverride(loadConfig(dataDir), dataDir);
+  const SPACES = new SpacesStore(dataDir);
+  const MEMORY = new MemoryStore(dataDir);
+  const SKILLS = new SkillsStore(dataDir);
+  const BENCHES = new BenchesStore(dataDir);
   // The module host (Phase 2B Step 2): discovers modules in the image root
   // and the writable root, compiles + loads server halves, installs module
   // tools and hooks. Scan is background (the server never waits on module
@@ -177,18 +179,18 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
   // without a restart.
   const host = new ModuleHost({
     imageRoot: process.env.CA_MODULES_DIR || '/opt/ca/modules',
-    writableRoot: path.join(l2Dir, 'modules'),
-    l2Dir,
-    cacheDir: path.join(l2Dir, '.module-cache'),
+    writableRoot: path.join(dataDir, 'modules'),
+    dataDir,
+    cacheDir: path.join(dataDir, '.module-cache'),
   });
   setActiveHost(host);
   setTileRegistrySource(() => tileRegistry(host.listModules()));
   void host.scan().catch((e) => console.error('module scan failed:', e));
   let watcher: fs.FSWatcher | null = null;
   try {
-    fs.mkdirSync(path.join(l2Dir, 'modules'), { recursive: true });
+    fs.mkdirSync(path.join(dataDir, 'modules'), { recursive: true });
     let watchTimer: NodeJS.Timeout | null = null;
-    watcher = fs.watch(path.join(l2Dir, 'modules'), { recursive: true }, () => {
+    watcher = fs.watch(path.join(dataDir, 'modules'), { recursive: true }, () => {
       if (watchTimer) clearTimeout(watchTimer);
       watchTimer = setTimeout(() => { void host.scan().catch((e) => console.error('module rescan failed:', e)); }, 400);
       watchTimer.unref?.();
@@ -203,7 +205,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
     };
     try {
       if (url.pathname === '/health') {
-        return json(200, { ok: true, service: 'constellation-agent-2', phase: 5, phaseLabel: '5', step: 8, image: versionMarker(), authConfigured: isConfigured(l1Dir) });
+        return json(200, { ok: true, service: 'constellation-agent-2', phase: 5, phaseLabel: '5', step: 8, image: versionMarker(), authConfigured: isConfigured(dataDir) });
       }
       if (url.pathname === '/' && req.method === 'GET') {
         // The window (Phase 2) is the front door. The Phase 1 harness stays
@@ -215,7 +217,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           return res.end(fs.readFileSync(index));
         }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        return res.end(shellHtml(isConfigured(l1Dir)));
+        return res.end(shellHtml(isConfigured(dataDir)));
       }
       // /harness retired in Phase 2 Step 5: Settings + Approvals + Trail in
       // the window absorbed every harness function. The shell HTML remains
@@ -232,18 +234,18 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
       }
       if (url.pathname === '/api/auth/setup' && req.method === 'POST') {
         const body = JSON.parse(await readBody(req)) as { password?: string };
-        if (!setupPassword(l1Dir, body.password ?? '')) return json(400, { ok: false, error: 'setup refused (already configured, or password under 8 chars)' });
-        const token = issueToken(l1Dir);
+        if (!setupPassword(dataDir, body.password ?? '')) return json(400, { ok: false, error: 'setup refused (already configured, or password under 8 chars)' });
+        const token = issueToken(dataDir);
         return json(200, { ok: true, token }, token ? { 'Set-Cookie': `ca2=${token}; HttpOnly; Path=/; SameSite=Lax` } : {});
       }
       if (url.pathname === '/api/auth/login' && req.method === 'POST') {
         const body = JSON.parse(await readBody(req)) as { password?: string };
-        if (!verifyPassword(l1Dir, body.password ?? '')) return json(401, { ok: false, error: 'invalid credentials' });
-        const token = issueToken(l1Dir);
+        if (!verifyPassword(dataDir, body.password ?? '')) return json(401, { ok: false, error: 'invalid credentials' });
+        const token = issueToken(dataDir);
         return json(200, { ok: true, token }, token ? { 'Set-Cookie': `ca2=${token}; HttpOnly; Path=/; SameSite=Lax` } : {});
       }
       if (url.pathname.startsWith('/api/')) {
-        if (!verifyToken(l1Dir, bearer(req))) return json(401, { ok: false, error: 'unauthenticated' });
+        if (!verifyToken(dataDir, bearer(req))) return json(401, { ok: false, error: 'unauthenticated' });
         if (url.pathname === '/api/me') return json(200, { ok: true, service: 'constellation-agent-2', phase: 5, phaseLabel: '5', step: 8, model: cfg.model });
         if (url.pathname === '/api/modules' && req.method === 'GET') {
           return json(200, { ok: true, modules: host.listModules() });
@@ -261,10 +263,10 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         const moduleDeleteMatch = /^\/api\/admin\/modules\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
         if (moduleDeleteMatch && req.method === 'DELETE') {
           const [, author, name] = moduleDeleteMatch;
-          const dir = path.join(l2Dir, 'modules', author, name);
+          const dir = path.join(dataDir, 'modules', author, name);
           if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return json(404, { ok: false, error: 'module not found in the writable layer' });
           await fs.promises.rm(dir, { recursive: true, force: true });
-          noteChange(l2Dir, `modules/${author}/${name}`, 'module removed via admin');
+          noteChange(dataDir, `modules/${author}/${name}`, 'module removed via admin');
           const modules = await host.scan();
           return json(200, { ok: true, modules });
         }
@@ -286,7 +288,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           // broker's moduleStorage().
           const [, author, name, relRaw] = storageMatch;
           const rel = decodeURIComponent(relRaw ?? '');
-          const root = moduleStorageRoot(l2Dir, author, name);
+          const root = moduleStorageRoot(dataDir, author, name);
           if (!fs.existsSync(root)) {
             // No storage yet: the root listing is legitimately empty,
             // but a named path under a missing root is a plain 404 —
@@ -294,9 +296,9 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
             // shortcut answering file paths).
             return rel === '' ? json(200, { ok: true, path: '', entries: [] }) : json(404, { ok: false, error: 'storage file not found' });
           }
-          const listing = listFiles(root, rel);
+          const listing = listDirConfined(root, rel);
           if (listing) return json(200, { ok: true, ...listing });
-          const file = readFileText(root, rel);
+          const file = readTextConfined(root, rel);
           if (!file) return json(404, { ok: false, error: 'storage file not found' });
           return json(200, { ok: true, file });
         }
@@ -312,7 +314,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           return res.end(fs.readFileSync(compiled));
         }
         if (url.pathname === '/api/admin/provider' && req.method === 'GET') {
-          return json(200, { ok: true, configured: isProviderConfigured(l1Dir), host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl });
+          return json(200, { ok: true, configured: isProviderConfigured(dataDir), host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl });
         }
         // Provider config (Fidelity Step 8): endpoint + model become
         // editable in Settings. The values persist as a service-corner
@@ -335,7 +337,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
             patch.model = body.model.trim();
           }
           if (!Object.keys(patch).length) return json(400, { ok: false, error: 'nothing to change' });
-          saveProviderOverride(l1Dir, patch);
+          saveProviderOverride(dataDir, patch);
           if (patch.providerUrl) { cfg.providerUrl = patch.providerUrl; try { cfg.providerHost = new URL(patch.providerUrl).host; } catch { /* validated above */ } }
           if (patch.model) cfg.model = patch.model;
           return json(200, { ok: true, host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl });
@@ -345,22 +347,22 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         // out, including this one (v1's standing behavior).
         if (url.pathname === '/api/auth/change-password' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { currentPassword?: string; newPassword?: string };
-          const r = changePassword(l1Dir, body.currentPassword ?? '', body.newPassword ?? '');
+          const r = changePassword(dataDir, body.currentPassword ?? '', body.newPassword ?? '');
           return r.ok ? json(200, { ok: true }) : json(400, { ok: false, error: r.error });
         }
         if (url.pathname === '/api/admin/provider-key' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { apiKey?: string };
-          if (!storeProviderKey(l1Dir, body.apiKey ?? '')) return json(400, { ok: false, error: 'key refused' });
+          if (!storeProviderKey(dataDir, body.apiKey ?? '')) return json(400, { ok: false, error: 'key refused' });
           return json(200, { ok: true, configured: true, host: cfg.providerHost });
         }
         if (url.pathname === '/api/trail' && req.method === 'GET') {
           const limit = Math.min(Number(url.searchParams.get('limit') ?? 20) || 20, cfg.trailRingSize);
-          return json(200, { ok: true, records: new TrailStore(l2Dir, cfg.trailRingSize).recent(limit) });
+          return json(200, { ok: true, records: new TrailStore(dataDir, cfg.trailRingSize).recent(limit) });
         }
         if (url.pathname === '/api/test/call' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { prompt?: string };
           const prompt = typeof body.prompt === 'string' && body.prompt.length > 0 ? body.prompt : 'Say hello in one short sentence.';
-          const trail = new TrailStore(l2Dir, cfg.trailRingSize);
+          const trail = new TrailStore(dataDir, cfg.trailRingSize);
           const turnId = `t-${Date.now().toString(36)}-step2`;
           const sessionId = 'step2-test';
           const { systemText, digest } = buildPrefix({ identity: IDENTITY_V1, model: cfg.model, toolManifestDigest: '' });
@@ -372,7 +374,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           trail.append(base);
           try {
             const messages = assembleMessages(systemText, [{ role: 'user', content: prompt } as ChatMessage]);
-            const result = await streamChat({ url: cfg.providerUrl, model: cfg.model, messages, l1Dir });
+            const result = await streamChat({ url: cfg.providerUrl, model: cfg.model, messages, dataDir });
             const finished: TrailRecord = {
               ...base, state: 'finished', endedTs: Date.now(), outcome: 'answered', iterations: 1,
               steps: [{ kind: 'assistant-turn', ts: Date.now(), call: result.facts }],
@@ -408,25 +410,25 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           return json(200, { ok: true, callId, approved: body.approved });
         }
         if (url.pathname === '/api/sessions' && req.method === 'GET') {
-          return json(200, { ok: true, sessions: listSessions(l2Dir) });
+          return json(200, { ok: true, sessions: listSessions(dataDir) });
         }
         const promptMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/prompt$/);
         if (promptMatch && req.method === 'GET') {
-          const snapshot = loadPromptSnapshot(l2Dir, decodeURIComponent(promptMatch[1]));
+          const snapshot = loadPromptSnapshot(dataDir, decodeURIComponent(promptMatch[1]));
           return snapshot
             ? json(200, { ok: true, prompt: snapshot })
             : json(404, { ok: false, error: 'no prompt snapshot for that session yet' });
         }
         if (url.pathname.startsWith('/api/sessions/') && req.method === 'GET') {
           const id = decodeURIComponent(url.pathname.slice('/api/sessions/'.length));
-          return json(200, { ok: true, session: loadSession(l2Dir, id) });
+          return json(200, { ok: true, session: loadSession(dataDir, id) });
         }
         if (url.pathname === '/api/profile' && req.method === 'GET') {
-          return json(200, { ok: true, profile: readProfile(l2Dir) });
+          return json(200, { ok: true, profile: readProfile(dataDir) });
         }
         if (url.pathname === '/api/profile' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { displayName?: string; handle?: string; about?: string; welcomeHidden?: boolean };
-          return json(200, { ok: true, profile: writeProfile(l2Dir, body) });
+          return json(200, { ok: true, profile: writeProfile(dataDir, body) });
         }
         if (url.pathname === '/api/skills' && req.method === 'GET') {
           return json(200, { ok: true, skills: SKILLS.list() });
@@ -458,10 +460,10 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           const text = typeof body.text === 'string' ? body.text.trim() : '';
           if (!text) return json(400, { ok: false, error: 'text is required' });
           if (text.length > 8000) return json(400, { ok: false, error: 'text too long to condense in one call' });
-          if (!isProviderConfigured(l1Dir)) return json(400, { ok: false, error: 'no provider key is stored — condense needs the model' });
+          if (!isProviderConfigured(dataDir)) return json(400, { ok: false, error: 'no provider key is stored — condense needs the model' });
           const system = 'You condense memory entries for a personal AI agent. Rewrite the entry the user gives you as a single line, as short as you can make it WITHOUT losing any fact, name, date, number, or decision. Cut wording, never content. Keep the entry\'s own voice and any bullet-free plain style. Reply with ONLY the condensed line — no preamble, no quotes, no explanation.';
           try {
-            const result = await streamChat({ url: cfg.providerUrl, model: cfg.model, messages: assembleMessages(system, [{ role: 'user', content: text } as ChatMessage]), l1Dir });
+            const result = await streamChat({ url: cfg.providerUrl, model: cfg.model, messages: assembleMessages(system, [{ role: 'user', content: text } as ChatMessage]), dataDir });
             const draft = result.content.trim().split('\n')[0]?.trim() ?? '';
             if (!draft) return json(502, { ok: false, error: 'the model returned an empty draft' });
             return json(200, { ok: true, draft, originalTokens: estimateTokens(text), draftTokens: estimateTokens(draft) });
@@ -497,70 +499,70 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'delete failed' }); }
         }
         if (url.pathname === '/api/files' && req.method === 'GET') {
-          const listing = listFiles(l2Dir, url.searchParams.get('path') ?? '');
+          const listing = listFiles(dataDir, url.searchParams.get('path') ?? '');
           return listing ? json(200, { ok: true, ...listing }) : json(404, { ok: false, error: 'directory not found' });
         }
         if (url.pathname === '/api/files/read' && req.method === 'GET') {
           const rel = url.searchParams.get('path') ?? '';
           if (url.searchParams.get('edit') === '1') {
-            const file = readFileForEdit(l2Dir, rel);
+            const file = readFileForEdit(dataDir, rel);
             if (!file) return json(404, { ok: false, error: 'file not found' });
             if ('binary' in file) return json(200, { ok: true, path: file.path, binary: true });
             return json(200, { ok: true, ...file });
           }
-          const file = readFileText(l2Dir, rel);
+          const file = readFileText(dataDir, rel);
           if (!file) return json(404, { ok: false, error: 'file not found' });
           if ('binary' in file) return json(200, { ok: true, path: file.path, binary: true });
           return json(200, { ok: true, ...file });
         }
         // File-manager writes (Fidelity Step 7, D-F-1): Brauk's hands in
-        // the UI, admin auth like everything here, confined to L2 by
+        // the UI, admin auth like everything here, confined to the layers by
         // files.ts, and versioned when they land in a tracked tree.
         if (url.pathname === '/api/files/write' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { path?: string; content?: string };
           if (!body.path || typeof body.content !== 'string') return json(400, { ok: false, error: 'path and content are required' });
           if (Buffer.byteLength(body.content, 'utf8') > EDIT_MAX) return json(400, { ok: false, error: 'file is over the 1 MB editing limit' });
-          const r = writeFileText(l2Dir, body.path, body.content);
+          const r = writeFileText(dataDir, body.path, body.content);
           if (!r.ok) return json(400, { ok: false, error: r.error });
-          noteChange(l2Dir, body.path, 'files: save');
+          noteChange(dataDir, body.path, 'files: save');
           return json(200, { ok: true });
         }
         if (url.pathname === '/api/files/mkdir' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { path?: string };
           if (!body.path) return json(400, { ok: false, error: 'path is required' });
-          const r = createFolder(l2Dir, body.path);
+          const r = createFolder(dataDir, body.path);
           if (!r.ok) return json(400, { ok: false, error: r.error });
-          noteChange(l2Dir, body.path, 'files: new folder');
+          noteChange(dataDir, body.path, 'files: new folder');
           return json(200, { ok: true });
         }
         if (url.pathname === '/api/files/rename' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { from?: string; to?: string };
           if (!body.from || !body.to) return json(400, { ok: false, error: 'from and to are required' });
-          const r = renamePath(l2Dir, body.from, body.to);
+          const r = renamePath(dataDir, body.from, body.to);
           if (!r.ok) return json(400, { ok: false, error: r.error });
-          noteChange(l2Dir, body.to, 'files: rename');
-          noteChange(l2Dir, body.from, 'files: rename');
+          noteChange(dataDir, body.to, 'files: rename');
+          noteChange(dataDir, body.from, 'files: rename');
           return json(200, { ok: true });
         }
         if (url.pathname === '/api/files/copy' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { from?: string[]; toDir?: string };
           if (!Array.isArray(body.from) || !body.from.length || typeof body.toDir !== 'string') return json(400, { ok: false, error: 'from[] and toDir are required' });
-          const r = copyPaths(l2Dir, body.from, body.toDir);
+          const r = copyPaths(dataDir, body.from, body.toDir);
           if (!r.ok) return json(400, { ok: false, error: r.error });
-          noteChange(l2Dir, body.toDir, 'files: copy');
+          noteChange(dataDir, body.toDir, 'files: copy');
           return json(200, { ok: true });
         }
         if (url.pathname === '/api/files/delete' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { paths?: string[] };
           if (!Array.isArray(body.paths) || !body.paths.length) return json(400, { ok: false, error: 'paths[] is required' });
-          const r = deletePaths(l2Dir, body.paths);
+          const r = deletePaths(dataDir, body.paths);
           if (!r.ok) return json(400, { ok: false, error: r.error });
-          for (const p of body.paths) noteChange(l2Dir, p, 'files: delete');
+          for (const p of body.paths) noteChange(dataDir, p, 'files: delete');
           return json(200, { ok: true });
         }
         if (url.pathname === '/api/files/download' && req.method === 'GET') {
           const rel = url.searchParams.get('path') ?? '';
-          const resolved = resolveDownload(l2Dir, rel);
+          const resolved = resolveDownload(dataDir, rel);
           if (!resolved) return json(404, { ok: false, error: 'not found' });
           const { abs: target, isDir, name } = resolved;
           if (!isDir) {
@@ -568,7 +570,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
             return res.end(fs.readFileSync(target));
           }
           let entries: ReturnType<typeof collectZipEntries>;
-          try { entries = collectZipEntries(l2Dir, rel); } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'zip failed' }); }
+          try { entries = collectZipEntries(dataDir, rel); } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'zip failed' }); }
           if (!entries) return json(404, { ok: false, error: 'not found' });
           res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name.replace(/"/g, '')}.zip"`, 'Cache-Control': 'no-cache' });
           return res.end(createZip(entries));
@@ -576,9 +578,9 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         if (url.pathname === '/api/versioning/log' && req.method === 'GET') {
           const limit = Math.min(Number(url.searchParams.get('limit') ?? 20) || 20, 200);
           if (url.searchParams.get('detailed') === '1') {
-            return json(200, { ok: true, entries: await readVersionLogDetailed(l2Dir, limit) });
+            return json(200, { ok: true, entries: await readVersionLogDetailed(dataDir, limit) });
           }
-          return json(200, { ok: true, entries: await readVersionLog(l2Dir, limit) });
+          return json(200, { ok: true, entries: await readVersionLog(dataDir, limit) });
         }
         // Time Travel operations (Fidelity Step 7, D-F-2): previews are
         // reads; travel and revert are admin actions executed here —
@@ -586,33 +588,33 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         // as a new commit. Both rescan modules afterwards: the world
         // they describe may have changed under the window.
         if (url.pathname === '/api/versioning/preview-travel' && req.method === 'GET') {
-          const preview = await previewTravel(l2Dir, url.searchParams.get('hash') ?? '');
+          const preview = await previewTravel(dataDir, url.searchParams.get('hash') ?? '');
           return preview ? json(200, { ok: true, preview }) : json(404, { ok: false, error: 'commit not found' });
         }
         if (url.pathname === '/api/versioning/preview-revert' && req.method === 'GET') {
-          const preview = await previewRevert(l2Dir, url.searchParams.get('hash') ?? '');
+          const preview = await previewRevert(dataDir, url.searchParams.get('hash') ?? '');
           return preview ? json(200, { ok: true, preview }) : json(404, { ok: false, error: 'commit not found' });
         }
         if (url.pathname === '/api/versioning/travel' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { hash?: string };
-          const r = await travelTo(l2Dir, body.hash ?? '');
+          const r = await travelTo(dataDir, body.hash ?? '');
           if (!r.ok) return json(400, { ok: false, error: r.error });
           await host.scan().catch(() => undefined);
           return json(200, { ok: true, head: r.head, preservedHead: r.preservedHead });
         }
         if (url.pathname === '/api/versioning/revert' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { hash?: string };
-          const r = await revertCommit(l2Dir, body.hash ?? '');
+          const r = await revertCommit(dataDir, body.hash ?? '');
           if (!r.ok) return json(400, { ok: false, error: r.error });
           await host.scan().catch(() => undefined);
           return json(200, { ok: true, head: r.head });
         }
         if (url.pathname === '/api/versioning/file' && req.method === 'GET') {
           const rel = url.searchParams.get('path') ?? '';
-          return json(200, { ok: true, entries: await readFileHistory(l2Dir, rel) });
+          return json(200, { ok: true, entries: await readFileHistory(dataDir, rel) });
         }
         if (url.pathname.startsWith('/api/versioning/commit/') && req.method === 'GET') {
-          const detail = await readCommit(l2Dir, url.pathname.slice('/api/versioning/commit/'.length));
+          const detail = await readCommit(dataDir, url.pathname.slice('/api/versioning/commit/'.length));
           return detail ? json(200, { ok: true, commit: detail }) : json(404, { ok: false, error: 'commit not found' });
         }
         // Spaces (Phase 3 Step 1): folders in the writable layer, CRUD over
@@ -624,19 +626,19 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         if (url.pathname === '/api/dashboard/layout' && req.method === 'GET') {
           try {
             const registry = tileRegistry(host.listModules());
-            return json(200, { ok: true, layout: readLayout(l2Dir), registry: [...registry.entries()].map(([type, d]) => ({ type, title: d.title, icon: d.icon, spans: d.spans })) });
+            return json(200, { ok: true, layout: readLayout(dataDir), registry: [...registry.entries()].map(([type, d]) => ({ type, title: d.title, icon: d.icon, spans: d.spans })) });
           } catch (err) { return json(500, { ok: false, error: err instanceof Error ? err.message : 'layout read failed' }); }
         }
         if (url.pathname === '/api/dashboard/layout/restore-starter' && req.method === 'POST') {
           try {
-            const saved = writeLayout(l2Dir, structuredClone(STARTER_LAYOUT), tileRegistry(host.listModules()));
+            const saved = writeLayout(dataDir, structuredClone(STARTER_LAYOUT), tileRegistry(host.listModules()));
             return json(200, { ok: true, layout: saved });
           } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'restore failed' }); }
         }
         if (url.pathname === '/api/dashboard/layout' && req.method === 'PUT') {
           const body = JSON.parse(await readBody(req)) as { layout?: unknown };
           try {
-            const saved = writeLayout(l2Dir, body.layout as never, tileRegistry(host.listModules()));
+            const saved = writeLayout(dataDir, body.layout as never, tileRegistry(host.listModules()));
             return json(200, { ok: true, layout: saved });
           } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'layout write failed' }); }
         }
@@ -677,7 +679,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           let candidate = id;
           for (let n = 2; SPACES.read(candidate) && n < 100; n++) candidate = `${id}-${n}`;
           id = candidate;
-          const destRoot = path.join(l2Dir, 'spaces', id);
+          const destRoot = path.join(dataDir, 'spaces', id);
           for (const e of entries) {
             const rel = e.name.slice(top.length + 1);
             if (!rel) continue;
@@ -685,7 +687,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
             fs.mkdirSync(path.dirname(dest), { recursive: true });
             fs.writeFileSync(dest, e.data);
           }
-          noteChange(l2Dir, `spaces/${id}`, 'spaces: import');
+          noteChange(dataDir, `spaces/${id}`, 'spaces: import');
           const space = SPACES.read(id);
           return space ? json(200, { ok: true, space }) : json(500, { ok: false, error: 'import wrote files but the space does not read back' });
         }
@@ -780,7 +782,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         }
         // Attachments (Fidelity Pass Step 3): the user's own files, via
         // his UI (admin hands — the consent gate governs the agent's
-        // tools, not the admin's uploads). Stored under L2 `uploads/`;
+        // tools, not the admin's uploads). Stored under L1 `uploads/`;
         // the agent reads them with its own gated tools.
         if (url.pathname === '/api/uploads' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { name?: string; contentBase64?: string };
@@ -790,7 +792,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           const data = Buffer.from(body.contentBase64, 'base64');
           if (data.length === 0) return json(400, { ok: false, error: 'empty file' });
           if (data.length > 5_000_000) return json(400, { ok: false, error: 'file too large (5 MB cap)' });
-          const dir = path.join(l2Dir, 'uploads');
+          const dir = path.join(dataDir, 'uploads');
           fs.mkdirSync(dir, { recursive: true });
           const stored = `${Date.now().toString(36)}-${rawName.replace(/[^\w.\-]+/g, '_')}`;
           fs.writeFileSync(path.join(dir, stored), data);
@@ -799,13 +801,13 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         if (url.pathname === '/api/chat' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { sessionId?: string; message?: string; spaceId?: string; benchId?: string; attachments?: { name?: string; path?: string }[] };
           if (typeof body.message !== 'string' || body.message.length === 0) return json(400, { ok: false, error: 'message required' });
-          // Attachment refs are honored only for real files under L2 uploads/.
+          // Attachment refs are honored only for real files under L1 uploads/.
           const attachments: { name: string; path: string; size: number }[] = [];
           if (Array.isArray(body.attachments)) {
-            const upRoot = path.resolve(l2Dir, 'uploads');
+            const upRoot = path.resolve(dataDir, 'uploads');
             for (const a of body.attachments.slice(0, 8)) {
               if (typeof a?.path !== 'string' || typeof a?.name !== 'string') continue;
-              const full = path.resolve(l2Dir, a.path);
+              const full = path.resolve(dataDir, a.path);
               if (!full.startsWith(upRoot + path.sep) || !fs.existsSync(full)) continue;
               attachments.push({ name: a.name, path: a.path, size: fs.statSync(full).size });
             }
@@ -825,7 +827,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
           const emit = (ev: TurnEvent) => { try { res.write(`data: ${JSON.stringify(ev)}\n\n`); } catch { /* client gone */ } };
           const result = await runTurn(
-            { cfg, l1Dir, l2Dir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(l2Dir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id) },
+            { cfg, dataDir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id) },
             { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);
@@ -848,12 +850,13 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
 }
 
 if (require.main === module) {
-  const cfg = loadConfig(L1_DIR);
-  void ensureRepo(L2_DIR); // writable-layer versioning (Phase 2B Step 1) — background, fail-isolated
-  try { seedAuthoring(L2_DIR, process.env.CA_MODULES_DIR || '/opt/ca/modules'); } catch (e) { console.error('authoring kit seed failed:', e); }
-  try { ensureStarterSpace(L2_DIR); } catch (e) { console.error('starter space seed failed:', e); }
-  const server = createServer(L1_DIR);
+  const cfg = loadConfig(DATA_DIR);
+  void ensureRepo(DATA_DIR); // writable-layer versioning (Phase 2B Step 1) — background, fail-isolated
+  try { seedAuthoring(DATA_DIR, process.env.CA_MODULES_DIR || '/opt/ca/modules'); } catch (e) { console.error('authoring kit seed failed:', e); }
+  try { ensureStarterSpace(DATA_DIR); } catch (e) { console.error('starter space seed failed:', e); }
+  setL0Root(process.env.CA_L0_DIR || '/opt/ca');
+  const server = createServer(DATA_DIR);
   server.listen(cfg.port, '0.0.0.0', () => {
-    console.log(`ca2 backend listening on ${cfg.port} (${versionMarker()}), l1=${L1_DIR} l2=${L2_DIR}`);
+    console.log(`ca2 backend listening on ${cfg.port} (${versionMarker()}), l1=${DATA_DIR} l2=${DATA_DIR}`);
   });
 }

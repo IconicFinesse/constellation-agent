@@ -1,7 +1,7 @@
 // The agent-authoring kit seeder (Phase 2B Step 4). The kit — the
 // development skill family, the module template, and the reference
 // module's source — ships in the image and is seeded into the writable
-// layer at <l2>/authoring/, where the agent's own file tools can read it.
+// layer at <l1>/authoring/, where the agent's own file tools can read it.
 // Seeding is wholesale on a kit-version change and a no-op otherwise; the
 // kit directory is reference material, not a workspace (the skill text
 // says so), so refresh-on-version is the honest rule.
@@ -38,9 +38,9 @@ function copyDir(src: string, dest: string): void {
   }
 }
 
-/** Seed (or refresh) <l2>/authoring/. Returns what it did. */
-export function seedAuthoring(l2Dir: string, imageModulesRoot: string): 'seeded' | 'current' | 'unavailable' {
-  const dest = path.join(l2Dir, 'authoring');
+/** Seed (or refresh) <l1>/authoring/. Returns what it did. */
+export function seedAuthoring(dataDir: string, imageModulesRoot: string): 'seeded' | 'current' | 'unavailable' {
+  const dest = path.join(dataDir, 'authoring');
   const stamp = path.join(dest, '.kit-version');
   try {
     if (fs.readFileSync(stamp, 'utf8').trim() === KIT_VERSION) return 'current';
@@ -51,7 +51,7 @@ export function seedAuthoring(l2Dir: string, imageModulesRoot: string): 'seeded'
   copyDir(kit, dest);
   const ref = referenceSourceDir(imageModulesRoot);
   if (ref) copyDir(ref, path.join(dest, 'reference-module'));
-  seedSkills(l2Dir, kit);
+  seedSkills(dataDir, kit);
   fs.writeFileSync(stamp, KIT_VERSION + '\n');
   return 'seeded';
 }
@@ -61,7 +61,7 @@ export function seedAuthoring(l2Dir: string, imageModulesRoot: string): 'seeded'
  *  they honestly port. Seeding is ADDITIVE — a skill already in the
  *  layer (Brauk's or the agent's own work) is never overwritten; the
  *  kit refreshes its reference copies, not the live catalog. */
-export function seedSkills(l2Dir: string, kitDir: string): string[] {
+export function seedSkills(dataDir: string, kitDir: string): string[] {
   const src = path.join(kitDir, 'skills-seed');
   const seeded: string[] = [];
   if (!fs.existsSync(src)) return seeded;
@@ -69,7 +69,7 @@ export function seedSkills(l2Dir: string, kitDir: string): string[] {
     if (!entry.isDirectory()) continue;
     const skillFile = path.join(src, entry.name, 'SKILL.md');
     if (!fs.existsSync(skillFile)) continue;
-    const destDir = path.join(l2Dir, 'skills', entry.name);
+    const destDir = path.join(dataDir, 'skills', entry.name);
     if (fs.existsSync(path.join(destDir, 'SKILL.md'))) continue;
     fs.mkdirSync(destDir, { recursive: true });
     fs.copyFileSync(skillFile, path.join(destDir, 'SKILL.md'));

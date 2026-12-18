@@ -1,5 +1,5 @@
 // Memory core (Phase 4): the agent's memory as open files in the
-// writable layer — L2 `memory/*.include.md`, in v1's format exactly.
+// writable layer — L1 `memory/*.include.md`, in v1's format exactly.
 // A heading is a section; a bullet or plain line is an entry; entries
 // are addressed by their raw line number, and every write is built
 // from the file's original lines so untouched content survives
@@ -72,8 +72,8 @@ export function assertMemoryFileName(name: string): string {
 export class MemoryStore {
   readonly dir: string;
 
-  constructor(private readonly l2Dir: string) {
-    this.dir = path.join(l2Dir, 'memory');
+  constructor(private readonly dataDir: string) {
+    this.dir = path.join(dataDir, 'memory');
   }
 
   private filePath(name: string): string {
@@ -89,7 +89,7 @@ export class MemoryStore {
   private writeRaw(name: string, content: string, what: string): void {
     mkdirSync(this.dir, { recursive: true });
     writeFileSync(this.filePath(name), content, 'utf8');
-    noteChange(this.l2Dir, path.join('memory', name), what);
+    noteChange(this.dataDir, path.join('memory', name), what);
   }
 
   list(): MemoryFile[] {

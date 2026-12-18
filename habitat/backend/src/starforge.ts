@@ -1,7 +1,7 @@
 // Starforge core (Phase 4 Step 7): benches — one persistent, primed
 // workspace per module project. A bench is a record (title, an
 // optional 1:1 binding to a module, its own engine session) plus a
-// brief (the project's durable memory) under L2 `starforge/`.
+// brief (the project's durable memory) under L1 `starforge/`.
 //
 // 2.0 mapping of the v1 design: the bench's chat is an ordinary
 // engine session (history lives in the session store, not a second
@@ -83,11 +83,11 @@ interface Registry { benches: Bench[] }
 
 export class BenchesStore {
   readonly dir: string;
-  private readonly l2Dir: string;
+  private readonly dataDir: string;
 
-  constructor(l2Dir: string) {
-    this.l2Dir = l2Dir;
-    this.dir = path.join(l2Dir, 'starforge');
+  constructor(dataDir: string) {
+    this.dataDir = dataDir;
+    this.dir = path.join(dataDir, 'starforge');
   }
 
   private registryFile(): string {
@@ -108,7 +108,7 @@ export class BenchesStore {
     const tmp = `${this.registryFile()}.tmp`;
     writeFileSync(tmp, JSON.stringify(reg, null, 2) + '\n');
     renameSync(tmp, this.registryFile());
-    void noteChange(this.l2Dir, 'starforge/benches.json', 'starforge registry');
+    void noteChange(this.dataDir, 'starforge/benches.json', 'starforge registry');
   }
 
   list(): Bench[] {
@@ -138,7 +138,7 @@ export class BenchesStore {
     this.writeRegistry(reg);
     mkdirSync(path.join(this.dir, 'benches', id), { recursive: true });
     writeFileSync(path.join(this.dir, 'benches', id, 'brief.md'), `# ${clean}\n\nWhat this is, decisions locked, next steps, open threads — the bench keeps this current.\n`);
-    void noteChange(this.l2Dir, `starforge/benches/${id}/brief.md`, 'starforge brief');
+    void noteChange(this.dataDir, `starforge/benches/${id}/brief.md`, 'starforge brief');
     return bench;
   }
 
@@ -201,7 +201,7 @@ export class BenchesStore {
     if (next.length === reg.benches.length) return false;
     this.writeRegistry({ benches: next });
     rmSync(path.join(this.dir, 'benches', id), { recursive: true, force: true });
-    void noteChange(this.l2Dir, `starforge/benches/${id}`, 'starforge bench removed');
+    void noteChange(this.dataDir, `starforge/benches/${id}`, 'starforge bench removed');
     return true;
   }
 
@@ -218,7 +218,7 @@ export class BenchesStore {
     const file = path.join(this.dir, 'benches', id, 'brief.md');
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, String(text ?? ''));
-    void noteChange(this.l2Dir, `starforge/benches/${id}/brief.md`, 'starforge brief');
+    void noteChange(this.dataDir, `starforge/benches/${id}/brief.md`, 'starforge brief');
     const reg = this.readRegistry();
     const bench = reg.benches.find((b) => b.id === id);
     if (bench) { bench.lastActiveAt = Date.now(); this.writeRegistry(reg); }
@@ -233,7 +233,7 @@ export class BenchesStore {
     let charter = BUILTIN_CHARTER;
     let charterSource = 'built-in';
     try {
-      const fromModule = readFileSync(path.join(this.l2Dir, 'modules', 'brauk', 'starforge', 'charter.md'), 'utf8').trim();
+      const fromModule = readFileSync(path.join(this.dataDir, 'modules', 'brauk', 'starforge', 'charter.md'), 'utf8').trim();
       if (fromModule) { charter = fromModule; charterSource = 'module charter.md'; }
     } catch { /* the built-in stands */ }
     const parts: string[] = [`[bench: ${bench.title}]`, charter];
@@ -241,7 +241,7 @@ export class BenchesStore {
     if (brief) parts.push(`[brief]\n${brief}`);
     if (bench.moduleId) {
       const [author, name] = bench.moduleId.split('/');
-      const moduleDir = path.join(this.l2Dir, 'modules', author, name);
+      const moduleDir = path.join(this.dataDir, 'modules', author, name);
       const bits: string[] = [`[bound module: ${bench.moduleId}]`];
       for (const file of ['module.yaml', 'AGENTS.md']) {
         try {

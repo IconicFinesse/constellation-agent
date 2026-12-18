@@ -110,7 +110,7 @@ test('memory in the prompt: fresh every turn, trail-noted, prefix digest unmoved
     return { content: 'a reply', facts, toolCalls: [] } as CallResult;
   }) as never;
   const deps: TurnDeps = {
-    cfg: { ...CONFIG_DEFAULTS }, l1Dir: l2, l2Dir: l2, chatFn,
+    cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn,
     memoryFiles: () => store.allContent(),
   };
   const first = await runTurn(deps, { userText: 'one', emit: () => {} });

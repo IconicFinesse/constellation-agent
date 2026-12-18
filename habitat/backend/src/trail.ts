@@ -1,4 +1,4 @@
-// The durable trail store. Lives in L2 under engine-log/ — durable volume
+// The durable trail store. Lives in L1 under engine-log/ — durable volume
 // storage from day one (v1's trail was swept by a tmp janitor; that failure
 // mode is designed out here, not patched around). Content-free records only,
 // strictly validated on write AND on read.
@@ -10,8 +10,8 @@ export class TrailStore {
   private file: string;
   private ringSize: number;
 
-  constructor(l2Dir: string, ringSize: number) {
-    const dir = path.join(l2Dir, 'engine-log');
+  constructor(dataDir: string, ringSize: number) {
+    const dir = path.join(dataDir, 'engine-log');
     fs.mkdirSync(dir, { recursive: true });
     this.file = path.join(dir, 'turns.jsonl');
     this.ringSize = ringSize;

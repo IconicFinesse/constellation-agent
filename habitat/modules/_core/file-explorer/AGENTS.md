@@ -12,15 +12,25 @@ Brauk's explicit call).
   Brauk's own hands in the UI under admin auth — the same trust shape
   as v1's manager. The agent's writes still ride its gated tools; this
   module is not an agent surface.
-- Confinement lives in the backend (paths resolve inside L2 or fail;
-  symlink escapes included, for writes as well as reads). This module
-  renders what the surface returns — file contents via textContent
-  only, never innerHTML.
+- Confinement lives in the backend (paths resolve inside their layer
+  or fail; symlink escapes included, for writes as well as reads).
+  This module renders what the surface returns — file contents via
+  textContent only, never innerHTML.
+- **Two layers (Filesystem Layout Fix, 2026-12-17):** the door speaks
+  display paths — `''` is the virtual root (L0 + L1 entries), `L1/…`
+  the writable layer, `L0/…` the image's /opt/ca tree, READ-ONLY. The
+  manager lands on L1 (the home button's target), Up from a layer top
+  reaches the root, row sublines are full display paths (folders with
+  a trailing slash, v1's form), and in L0 / at the root the create,
+  rename, cut, delete, and paste affordances hide; the editor opens
+  read-only in L0 with a marker. Copying OUT of L0 into L1 is the one
+  cross-layer flow. The Files dashboard tile previews L1 (`panel.ts`
+  fetches `path=L1`).
 - Previews cap at 200 KB with a truncation note; binary files are
   named, never rendered. Downloads ride the broker's `api.download`.
 - **Parity form (visual-parity campaign Batch 10, 2026-12-17):** v1's
   single-pane manager — a toolbar row (up / home / path box showing
-  the `L2/` prefix / refresh / create file / create folder), one
+  the full display path / refresh / create file / create folder), one
   full-width list, and files opening in the modal editor on
   double-click (single click only selects). The 2.0 two-pane
   read-preview layout is retired. The store filters dot-directories

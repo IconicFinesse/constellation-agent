@@ -29,11 +29,12 @@ RUN apt-get update \
 # Non-root service user. The backend runs as this user, never root.
 RUN useradd --create-home --shell /usr/sbin/nologin ca
 
-# Trust zones: /l1 (admin config, root-owned, not writable by ca) and
-# /l2 (agent world, owned by ca). The volumes mount over these at runtime.
-RUN mkdir -p /l1 /l2 /opt/ca \
- && chown ca:ca /l2 \
- && chmod 755 /l1
+# One writable layer (Filesystem Layout Fix, 2026-12-17): /l1 is the
+# only data volume (config, the .service corner, every working tree,
+# and the user's brauk/ home), owned by ca; the volume mounts over it
+# at runtime. L0 is the image itself (/opt/ca), read-only.
+RUN mkdir -p /l1 /opt/ca \
+ && chown ca:ca /l1
 
 COPY --from=build /build/backend/dist /opt/ca/backend/dist
 COPY --from=build /build/window/dist /opt/ca/window/dist
@@ -42,7 +43,7 @@ COPY --from=build /build/backend/module-types/ca-broker.d.ts /opt/ca/broker.d.ts
 COPY --from=build /build/backend/module-types/ca-host.d.ts /opt/ca/host.d.ts
 COPY --from=build /build/authoring /opt/ca/authoring
 COPY modules/ /opt/ca/modules/
-RUN echo "ca2-habitat 0.74.0" > /opt/ca/VERSION \
+RUN echo "ca2-habitat 0.75.1" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 

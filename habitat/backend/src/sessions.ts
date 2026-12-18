@@ -1,4 +1,4 @@
-// Durable sessions in L2. A session is its history file; writes are atomic
+// Durable sessions in L1. A session is its history file; writes are atomic
 // (tmp + rename in the same directory). History is saved BEFORE the model
 // call as well as after the reply — a turn interrupted anywhere resumes
 // from a truthful record, never from a UI's memory of it.
@@ -13,38 +13,38 @@ export interface Session {
   history: ChatMessage[];
 }
 
-function sessionsDir(l2Dir: string): string {
-  const dir = path.join(l2Dir, 'sessions');
+function sessionsDir(dataDir: string): string {
+  const dir = path.join(dataDir, 'sessions');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-function fileFor(l2Dir: string, id: string): string {
+function fileFor(dataDir: string, id: string): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('invalid session id');
-  return path.join(sessionsDir(l2Dir), `${id}.json`);
+  return path.join(sessionsDir(dataDir), `${id}.json`);
 }
 
 export function newSessionId(): string {
   return `s-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
-export function loadSession(l2Dir: string, id: string): Session {
+export function loadSession(dataDir: string, id: string): Session {
   try {
-    return JSON.parse(fs.readFileSync(fileFor(l2Dir, id), 'utf8')) as Session;
+    return JSON.parse(fs.readFileSync(fileFor(dataDir, id), 'utf8')) as Session;
   } catch {
     return { id, createdTs: Date.now(), history: [] };
   }
 }
 
-export function saveSession(l2Dir: string, session: Session): void {
-  const file = fileFor(l2Dir, session.id);
+export function saveSession(dataDir: string, session: Session): void {
+  const file = fileFor(dataDir, session.id);
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(session));
   fs.renameSync(tmp, file);
 }
 
-export function listSessions(l2Dir: string): string[] {
-  return fs.readdirSync(sessionsDir(l2Dir))
+export function listSessions(dataDir: string): string[] {
+  return fs.readdirSync(sessionsDir(dataDir))
     .filter((f) => f.endsWith('.json') && !f.endsWith('.prompt.json'))
     .map((f) => f.slice(0, -5));
 }
@@ -64,21 +64,21 @@ export interface PromptSnapshot {
   sections: PromptSection[];
 }
 
-function promptFileFor(l2Dir: string, id: string): string {
+function promptFileFor(dataDir: string, id: string): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('invalid session id');
-  return path.join(sessionsDir(l2Dir), `${id}.prompt.json`);
+  return path.join(sessionsDir(dataDir), `${id}.prompt.json`);
 }
 
-export function savePromptSnapshot(l2Dir: string, sessionId: string, snapshot: PromptSnapshot): void {
-  const file = promptFileFor(l2Dir, sessionId);
+export function savePromptSnapshot(dataDir: string, sessionId: string, snapshot: PromptSnapshot): void {
+  const file = promptFileFor(dataDir, sessionId);
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(snapshot));
   fs.renameSync(tmp, file);
 }
 
-export function loadPromptSnapshot(l2Dir: string, sessionId: string): PromptSnapshot | null {
+export function loadPromptSnapshot(dataDir: string, sessionId: string): PromptSnapshot | null {
   try {
-    return JSON.parse(fs.readFileSync(promptFileFor(l2Dir, sessionId), 'utf8')) as PromptSnapshot;
+    return JSON.parse(fs.readFileSync(promptFileFor(dataDir, sessionId), 'utf8')) as PromptSnapshot;
   } catch {
     return null;
   }

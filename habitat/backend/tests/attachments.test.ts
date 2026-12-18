@@ -23,7 +23,7 @@ test('a turn with attachments records them and announces them in transient conte
     return { content: 'ok', facts, toolCalls: [] } as CallResult;
   }) as never;
   const result = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, l1Dir: l1, l2Dir: l2, chatFn },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn },
     { userText: 'read this', attachments: [{ name: 'notes.txt', path: 'uploads/abc-notes.txt', size: 42 }], emit: () => {} },
   );
   const session = loadSession(l2, result.sessionId);
