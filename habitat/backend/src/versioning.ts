@@ -118,3 +118,125 @@ export function noteChange(l2Dir: string, relPath: string, what: string): void {
 export function flushVersioning(): Promise<void> {
   return chain;
 }
+
+// ---------------------------------------------------------------------
+// Time Travel operations (Fidelity Step 7, D-F-2): the detailed log
+// (files per commit), operation previews, travel (hard reset with the
+// old head preserved), and revert (a new commit with inverse changes).
+// These are admin actions — Brauk's hands in the UI — executed by the
+// backend, and travel/revert serialize through the same chain as the
+// background commits so nothing races the record.
+// ---------------------------------------------------------------------
+
+export interface VersionFileChange { status: 'A' | 'M' | 'D'; path: string }
+export interface VersionLogEntryDetailed extends VersionLogEntry { files: VersionFileChange[] }
+
+const HASH_RE = /^[0-9a-f]{4,40}$/i;
+
+function parseNameStatus(text: string): VersionFileChange[] {
+  const files: VersionFileChange[] = [];
+  for (const line of text.split('\n')) {
+    const m = /^([AMD])\t(.+)$/.exec(line.trim());
+    if (m) files.push({ status: m[1] as 'A' | 'M' | 'D', path: m[2] });
+  }
+  return files;
+}
+
+/** Recent commits with the files each one changed (one git call). */
+export async function readVersionLogDetailed(l2Dir: string, limit = 100): Promise<VersionLogEntryDetailed[]> {
+  if (!fs.existsSync(path.join(l2Dir, '.git'))) return [];
+  const { code, out } = await git(l2Dir, ['log', `--format=§%H%x1f%ct%x1f%s`, '--name-status', '-n', String(Math.max(1, Math.min(limit, 200)))]);
+  if (code !== 0) return [];
+  const entries: VersionLogEntryDetailed[] = [];
+  for (const block of out.split('§').filter(Boolean)) {
+    const nl = block.indexOf('\n');
+    const head = nl >= 0 ? block.slice(0, nl) : block;
+    const rest = nl >= 0 ? block.slice(nl + 1) : '';
+    const [hash, ts, subject] = head.split('\x1f');
+    if (!hash) continue;
+    entries.push({ hash: hash.slice(0, 8), ts: Number(ts) * 1000, subject: subject || '', files: parseNameStatus(rest) });
+  }
+  return entries;
+}
+
+export interface OperationPreview { files: VersionFileChange[]; diff: string; diffTruncated: boolean }
+
+const DIFF_CAP = 200_000;
+
+/** What travelling from HEAD to `hash` would change. */
+export async function previewTravel(l2Dir: string, hash: string): Promise<OperationPreview | null> {
+  if (!HASH_RE.test(hash)) return null;
+  const names = await git(l2Dir, ['diff', '--name-status', 'HEAD', hash]);
+  if (names.code !== 0) return null;
+  const diff = await git(l2Dir, ['diff', 'HEAD', hash, '--', ...TRACKED_TREES]);
+  const text = diff.out;
+  return { files: parseNameStatus(names.out), diff: text.slice(0, DIFF_CAP), diffTruncated: text.length > DIFF_CAP };
+}
+
+/** What reverting `hash` would undo (the commit's own change, inverted
+ *  in effect — shown as the commit's diff for review). */
+export async function previewRevert(l2Dir: string, hash: string): Promise<OperationPreview | null> {
+  if (!HASH_RE.test(hash)) return null;
+  const show = await git(l2Dir, ['show', '--name-status', '--format=', hash]);
+  if (show.code !== 0) return null;
+  const diff = await git(l2Dir, ['show', '--format=', hash]);
+  const text = diff.out;
+  return { files: parseNameStatus(show.out), diff: text.slice(0, DIFF_CAP), diffTruncated: text.length > DIFF_CAP };
+}
+
+export type TravelResult = { ok: true; head: string; preservedHead: string | null } | { ok: false; error: string };
+
+/** Hard-reset the tracked trees' history point to `hash`. The head
+ *  being left is preserved in `.git/ca2-preserved-head` so forward
+ *  travel stays possible, and the reset is serialized with the
+ *  background commit chain (pending changes flush first). */
+export function travelTo(l2Dir: string, hash: string): Promise<TravelResult> {
+  if (!HASH_RE.test(hash)) return Promise.resolve({ ok: false, error: 'invalid commit hash' });
+  const run = chain.then(async (): Promise<TravelResult> => {
+    await ensureRepoNow(l2Dir);
+    const target = await git(l2Dir, ['rev-parse', '--verify', `${hash}^{commit}`]);
+    if (target.code !== 0) return { ok: false, error: 'commit not found' };
+    const targetHash = target.out.trim();
+    const head = await git(l2Dir, ['rev-parse', 'HEAD']);
+    const headHash = head.out.trim();
+    if (headHash === targetHash) return { ok: true, head: targetHash.slice(0, 8), preservedHead: null };
+    // Stage any pending tracked changes into their own commit first —
+    // a hard reset must never silently eat uncommitted work.
+    await git(l2Dir, ['add', '--', ...TRACKED_TREES]);
+    const status = await git(l2Dir, ['status', '--porcelain', '--', ...TRACKED_TREES]);
+    if (status.out.trim()) {
+      const commit = await git(l2Dir, ['commit', '-q', '-m', 'time travel: preserve pending changes before travel']);
+      if (commit.code !== 0) return { ok: false, error: 'could not preserve pending changes' };
+    }
+    const nowHead = (await git(l2Dir, ['rev-parse', 'HEAD'])).out.trim();
+    fs.writeFileSync(path.join(l2Dir, '.git', 'ca2-preserved-head'), `${nowHead}\n`, 'utf8');
+    const reset = await git(l2Dir, ['reset', '--hard', '-q', targetHash]);
+    if (reset.code !== 0) return { ok: false, error: `travel failed: ${reset.out.trim().slice(0, 200)}` };
+    return { ok: true, head: targetHash.slice(0, 8), preservedHead: nowHead.slice(0, 8) };
+  });
+  chain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+export type RevertResult = { ok: true; head: string } | { ok: false; error: string };
+
+/** Undo a commit as a NEW history point (v1's revert contract).
+ *  Conflicts abort the attempt and surface git's summary. */
+export function revertCommit(l2Dir: string, hash: string): Promise<RevertResult> {
+  if (!HASH_RE.test(hash)) return Promise.resolve({ ok: false, error: 'invalid commit hash' });
+  const run = chain.then(async (): Promise<RevertResult> => {
+    await ensureRepoNow(l2Dir);
+    const target = await git(l2Dir, ['rev-parse', '--verify', `${hash}^{commit}`]);
+    if (target.code !== 0) return { ok: false, error: 'commit not found' };
+    const attempt = await git(l2Dir, ['revert', '--no-edit', target.out.trim()]);
+    if (attempt.code !== 0) {
+      await git(l2Dir, ['revert', '--abort']);
+      const summary = attempt.out.split('\n').filter((l) => /conflict|error|fatal/i.test(l)).slice(0, 3).join(' ');
+      return { ok: false, error: summary || 'revert failed and was aborted cleanly' };
+    }
+    const head = await git(l2Dir, ['rev-parse', 'HEAD']);
+    return { ok: true, head: head.out.trim().slice(0, 8) };
+  });
+  chain = run.then(() => undefined, () => undefined);
+  return run;
+}

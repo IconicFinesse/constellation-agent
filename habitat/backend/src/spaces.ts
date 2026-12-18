@@ -12,7 +12,7 @@ import { noteChange } from './versioning';
 
 export const SPACE_ID_RE = /^[a-z0-9][a-z0-9-_]*$/;
 
-export interface SpaceSummary { id: string; title: string; icon: string; color: string; widgetCount: number }
+export interface SpaceSummary { id: string; title: string; icon: string; color: string; widgetCount: number; updatedAt: number }
 export interface WidgetDescriptor { id: string; kind: 'yaml' | 'code'; meta: Record<string, unknown> }
 export interface SpaceFull {
   id: string; title: string; icon: string; color: string; instructions: string;
@@ -28,12 +28,13 @@ function parseLayout(raw: unknown): Record<string, WidgetLayout> {
     const entry: WidgetLayout = {};
     if (typeof v.position === 'string') entry.position = v.position;
     if (typeof v.size === 'string') entry.size = v.size;
-    if (entry.position || entry.size) out[wid] = entry;
+    if (v.minimized === true) entry.minimized = true;
+    if (entry.position || entry.size || entry.minimized) out[wid] = entry;
   }
   return out;
 }
 
-export interface WidgetLayout { position?: string; size?: string }
+export interface WidgetLayout { position?: string; size?: string; minimized?: boolean }
 
 interface SpaceFields { title: string; icon: string; color: string; instructions: string; widget_order: string[]; layout: Record<string, WidgetLayout> }
 
@@ -55,6 +56,7 @@ function serializeSpace(f: SpaceFields): string {
       lines.push(`  ${wid}:`);
       if (f.layout[wid].position) lines.push(`    position: ${JSON.stringify(f.layout[wid].position)}`);
       if (f.layout[wid].size) lines.push(`    size: ${JSON.stringify(f.layout[wid].size)}`);
+      if (f.layout[wid].minimized) lines.push(`    minimized: true`);
     }
   }
   return lines.join('\n') + '\n';
@@ -128,7 +130,9 @@ export class SpacesStore {
       if (!entry.isDirectory()) continue;
       const fields = this.readFields(entry.name);
       if (!fields) continue;
-      out.push({ id: entry.name, title: fields.title, icon: fields.icon, color: fields.color, widgetCount: this.widgetIds(entry.name).length });
+      let updatedAt = 0;
+      try { updatedAt = Math.round(fs.statSync(path.join(root, entry.name)).mtimeMs); } catch { /* the card shows no date */ }
+      out.push({ id: entry.name, title: fields.title, icon: fields.icon, color: fields.color, widgetCount: this.widgetIds(entry.name).length, updatedAt });
     }
     return out;
   }
@@ -154,7 +158,8 @@ export class SpacesStore {
       const entry: WidgetLayout = {};
       if (typeof value.position === 'string') entry.position = value.position;
       if (typeof value.size === 'string') entry.size = value.size;
-      if (entry.position || entry.size) clean[wid] = entry;
+      if (value.minimized === true) entry.minimized = true;
+      if (entry.position || entry.size || entry.minimized) clean[wid] = entry;
     }
     fields.layout = clean;
     this.writeFields(id, fields);
@@ -185,6 +190,16 @@ export class SpacesStore {
     const fields = this.readFields(id);
     if (!fields) return null;
     fields.instructions = instructions;
+    this.writeFields(id, fields);
+    return this.read(id);
+  }
+
+  /** Icon/color metadata (Fidelity Step 5 — the space header's selector). */
+  setMeta(id: string, meta: { icon?: string; color?: string }): SpaceFull | null {
+    const fields = this.readFields(id);
+    if (!fields) return null;
+    if (typeof meta.icon === 'string' && meta.icon) fields.icon = meta.icon.slice(0, 60);
+    if (typeof meta.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(meta.color)) fields.color = meta.color;
     this.writeFields(id, fields);
     return this.read(id);
   }
@@ -259,9 +274,9 @@ export default defineWidget({
   title: 'Clock',
   mount(el, ctx) {
     const line = document.createElement('div');
-    line.style.cssText = 'font-size:28px;font-weight:600;color:var(--sky)';
+    line.style.cssText = 'font-size:28px;font-weight:600;color:var(--color-ice)';
     const sub = document.createElement('div');
-    sub.style.cssText = 'color:var(--ink-dim);font-size:12px';
+    sub.style.cssText = 'color:var(--color-text-secondary);font-size:12px';
     el.append(line, sub);
     const tick = () => {
       const now = new Date();
@@ -283,7 +298,7 @@ export default defineWidget({
   title: 'Recent turns',
   mount(el, ctx) {
     const line = document.createElement('div');
-    line.style.cssText = 'color:var(--ink-dim);font-size:13px';
+    line.style.cssText = 'color:var(--color-text-secondary);font-size:13px';
     line.textContent = 'Loading the trail…';
     el.append(line);
     let live = true;

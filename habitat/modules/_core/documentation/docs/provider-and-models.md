@@ -1,0 +1,37 @@
+# Provider and Models
+
+Constellation Agent talks to one model provider over an
+OpenAI-compatible chat-completions endpoint. Three values define the
+connection, and all three are managed from **Settings**:
+
+| Setting | Where it lives | Notes |
+| --- | --- | --- |
+| Endpoint URL | L1 config, overridable in Settings | The full chat-completions URL — the transport posts to it verbatim |
+| Model | L1 config, overridable in Settings | Sent as the request's `model` field |
+| API key | The L1 service corner, write-only | Stored on the server, never returned by any API, never shown again |
+
+## How overrides layer
+
+The base values sit in `config.json` in L1, which is the admin's own
+file. Editing the endpoint or model in Settings writes an override
+into the service corner (`.service/provider.json`) instead — the
+service may only write its own corner — and the override wins over
+the base file. The change takes effect on the next turn; no restart.
+
+> The key is different from the other two: it is a secret, so it has
+> its own endpoint and its own storage, and the UI can only replace
+> it, never read it back.
+
+## Testing the connection
+
+The **Test call** button in Settings makes one small, real model
+call and reports time-to-first-token and generation speed. It spends
+a negligible amount of provider credit and proves the endpoint, the
+model, and the key all work together — the same path a chat turn
+takes, minus the conversation.
+
+## See also
+
+- [Runtime and Config](docs/runtime-config.md) for every config key.
+- [The Engine and the Trail](docs/engine-and-trail.md) for what a
+  turn does with the provider once connected.

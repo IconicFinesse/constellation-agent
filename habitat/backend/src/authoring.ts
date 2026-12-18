@@ -8,7 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const KIT_VERSION = '4';
+export const KIT_VERSION = '10';
 
 function kitSourceDir(): string | null {
   const candidates: (string | undefined)[] = [process.env.CA_AUTHORING_DIR, '/opt/ca/authoring'];
@@ -51,6 +51,29 @@ export function seedAuthoring(l2Dir: string, imageModulesRoot: string): 'seeded'
   copyDir(kit, dest);
   const ref = referenceSourceDir(imageModulesRoot);
   if (ref) copyDir(ref, path.join(dest, 'reference-module'));
+  seedSkills(l2Dir, kit);
   fs.writeFileSync(stamp, KIT_VERSION + '\n');
   return 'seeded';
+}
+
+/** Seed the shipped skill library (Fidelity Step 8): the kit carries
+ *  `skills-seed/<id>/SKILL.md` packs ported from v1's library where
+ *  they honestly port. Seeding is ADDITIVE — a skill already in the
+ *  layer (Brauk's or the agent's own work) is never overwritten; the
+ *  kit refreshes its reference copies, not the live catalog. */
+export function seedSkills(l2Dir: string, kitDir: string): string[] {
+  const src = path.join(kitDir, 'skills-seed');
+  const seeded: string[] = [];
+  if (!fs.existsSync(src)) return seeded;
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const skillFile = path.join(src, entry.name, 'SKILL.md');
+    if (!fs.existsSync(skillFile)) continue;
+    const destDir = path.join(l2Dir, 'skills', entry.name);
+    if (fs.existsSync(path.join(destDir, 'SKILL.md'))) continue;
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.copyFileSync(skillFile, path.join(destDir, 'SKILL.md'));
+    seeded.push(entry.name);
+  }
+  return seeded;
 }

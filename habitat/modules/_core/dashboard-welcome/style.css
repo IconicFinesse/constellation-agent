@@ -1,0 +1,68 @@
+/* Dashboard Welcome (Fidelity Step 4): v1's dashboard-welcome.css
+   ported — pill-grid examples with icon chips, the circular chrome
+   dismiss, and the header cluster restore toggle's button. Values are
+   v1's; class names are the module's own. */
+.welcome-panel { position: relative; }
+.welcome-dismiss {
+  position: absolute; top: 1.18rem; right: 1rem; z-index: 4;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2.3rem; height: 2.3rem; min-height: 2.3rem; padding: 0;
+  border-radius: 50%;
+}
+.welcome-dismiss x-icon { font-size: 1.1rem; }
+.welcome-copy { display: grid; gap: 0.15rem; padding-right: 3.4rem; }
+.welcome-eyebrow {
+  margin: 0; font-size: 0.74rem; font-weight: 700;
+  letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+.welcome-title {
+  margin: 0; font-size: clamp(1.2rem, 2vw, 1.55rem);
+  letter-spacing: -0.04em; font-weight: 650;
+}
+.welcome-sub { margin: 0; color: var(--color-text-secondary); font-size: 0.92rem; }
+.welcome-section-title {
+  margin: 0.95rem 0 0.55rem;
+  font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.16em;
+  color: rgba(203, 220, 246, 0.68); font-weight: 600;
+}
+.welcome-examples {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem;
+}
+@media (max-width: 1120px) { .welcome-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .welcome-examples { grid-template-columns: 1fr; } }
+.welcome-example {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: 0.65rem;
+  min-width: 0; width: 100%; min-height: 2.85rem;
+  padding: 0.72rem 0.92rem; box-sizing: border-box;
+  border: 1px solid rgba(148, 167, 201, 0.14); border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04); color: var(--color-text-primary);
+  text-align: left; cursor: pointer;
+}
+.welcome-example-icon {
+  --welcome-example-icon-color: rgba(125, 220, 255, 0.8);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.8rem; height: 1.8rem; min-width: 1.8rem; min-height: 1.8rem;
+  border-radius: 999px; background: rgba(255, 255, 255, 0.05);
+  color: var(--welcome-example-icon-color);
+}
+.welcome-example-icon x-icon { font-size: 1rem; line-height: 1rem; }
+.welcome-example-label {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--color-text-primary); font-size: 0.92rem; font-weight: 600; letter-spacing: -0.025em;
+}
+.welcome-example-arrow {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.65rem; height: 1.65rem; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05); color: var(--color-text-secondary);
+}
+.welcome-example-arrow x-icon { font-size: 0.95rem; }
+/* The header restore toggle (bar_start contribution, toggle.ts). */
+.welcome-toggle {
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  min-height: 2rem; padding: 0.35rem 0.8rem; border-radius: 999px;
+  font-size: 0.85rem; font-weight: 600;
+}
+.welcome-toggle x-icon { font-size: 1.05rem; }
+.welcome-toggle[hidden] { display: none; }

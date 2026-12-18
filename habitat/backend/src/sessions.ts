@@ -45,6 +45,41 @@ export function saveSession(l2Dir: string, session: Session): void {
 
 export function listSessions(l2Dir: string): string[] {
   return fs.readdirSync(sessionsDir(l2Dir))
-    .filter((f) => f.endsWith('.json'))
+    .filter((f) => f.endsWith('.json') && !f.endsWith('.prompt.json'))
     .map((f) => f.slice(0, -5));
+}
+
+/** Prompt inspection (Fidelity Step 12): the assembled prompt of a
+ *  session's most recent turn, captured by the engine at the first
+ *  model call — section by section, with the text itself, so the
+ *  admin can see exactly what the model was shown. One snapshot per
+ *  session (overwritten each turn), stored beside the session. */
+export interface PromptSection { name: string; chars: number; tokens: number; text: string }
+export interface PromptSnapshot {
+  ts: number;
+  turnId: string;
+  model: string;
+  prefixDigest: string;
+  totalTokens: number;
+  sections: PromptSection[];
+}
+
+function promptFileFor(l2Dir: string, id: string): string {
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('invalid session id');
+  return path.join(sessionsDir(l2Dir), `${id}.prompt.json`);
+}
+
+export function savePromptSnapshot(l2Dir: string, sessionId: string, snapshot: PromptSnapshot): void {
+  const file = promptFileFor(l2Dir, sessionId);
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(snapshot));
+  fs.renameSync(tmp, file);
+}
+
+export function loadPromptSnapshot(l2Dir: string, sessionId: string): PromptSnapshot | null {
+  try {
+    return JSON.parse(fs.readFileSync(promptFileFor(l2Dir, sessionId), 'utf8')) as PromptSnapshot;
+  } catch {
+    return null;
+  }
 }

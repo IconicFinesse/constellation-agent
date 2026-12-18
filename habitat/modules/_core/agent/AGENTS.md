@@ -9,20 +9,67 @@ sessions, and trail stay core.
 
 ## Surfaces
 
-- View: session bar (picker + new), thread, composer.
+- View (routed): session bar (picker + new), thread, consent bar,
+  composer, footer (model · history tokens · settings/about/reset).
+- Citizen view (`citizenView: citizen.html`, surface `citizen`): the
+  floating presence — avatar, compact mode (bubble + composer pill),
+  full panel — mounted by the host into a chrome-less root. The shell
+  mounts it at boot (visual-parity batch 5: v1's agent is simply
+  present; the click-to-install launcher is retired, and the root is
+  a fixed, click-through layer above the stage so the stage can
+  never eat the citizen's clicks). State
+  (position, dock, mode, hidden edge, panel height, hint) persists in
+  localStorage `ca2-agent-presence`; the session id is shared with the
+  routed mount via `ca2-agent-session`. The visual-parity pass
+  (2026-12-17) gave the citizen v1's dock form: rest docked
+  bottom-left (presence record v2 — older records reset once to the
+  v1 defaults), the compact bar carries grip + "Ready." status +
+  "Message Constellation" + teal send + actions, the panel head is
+  figure + Constellation + status with expand/close (session picking
+  lives on the routed page only), and the panel composer carries the
+  footer as its bottom row.
 - Store: streams turns over the brokered `api.stream`, paints the live
-  preview, and re-renders from the session record when the turn settles.
-  Settled state wins — the stream is a preview, never the record.
-- Seams opened: none yet. Contributions made: none.
+  preview as chronological segments (text runs + execution cards in
+  event order), and re-renders from the session record when the turn
+  settles. Settled state wins — the stream is a preview, never the
+  record.
 
 ## Contracts
 
 - Tool chips read the backend's typed event fields (`tool`, `status`,
   `approved`). The pre-Step-7 field names (`name`/`ok`/`decision`) are a
   known historical bug — never reintroduce them.
+- Stream events are the typed TurnEvent names: text arrives as
+  `assistant-delta` (a `delta` listener sat dead from Phase 2 until
+  Fidelity Step 3 — the settled re-render masked it), outcomes as
+  `turn-end`. Execution cards pair settled calls with their results by
+  `tool_call_id`; live cards carry status only and fill in at settle.
+- Markdown renders through markdown.ts ONLY: sentinel-escape before
+  `marked`, restore after, unsafe link targets stripped. Never assign
+  model text to innerHTML by another path.
+- Holds render in the consent bar (the action named, from /api/holds'
+  args), never as anonymous chips.
+- Attachments: files upload via POST /api/uploads (the admin's hands),
+  ride the chat payload as refs, and are recorded on the user history
+  entry; the agent reads them with its own gated tools.
+- Sends during a running turn QUEUE (v1 behavior) and fire in order at
+  settle; they never preempt and never vanish.
 - Holds decide through the core endpoint with `{ approved: boolean }`.
+- Citizen positioning is AVATAR-anchored (checkpoint fix, 2026-12-17):
+  the cluster box changes width when the dock flips or the panel opens,
+  so placement goes through the avatar's rect (`moveAvatarTo`), mode
+  toggles re-anchor the avatar to its pre-toggle spot, and `apply()`
+  ends with a keep-on-screen clamp. Edge-hide engages only from
+  compact mode, decided by the POINTER's drop position (within 10px
+  of the left/right/top edge) — the clamp holds the avatar's own rect
+  off the edge on the dock side, so the rect can't carry the intent.
+  Never during a full-mode drag.
 - Context seams ride `localStorage`, read at send time: `ca2-space`
   (the open space's id → `spaceId`) and `ca2-bench` (Starforge's
   active bench → `benchId`). The Starforge page sets/clears
   `ca2-bench`; the core adopts the bench's own session and primes
   the turn server-side.
+- Layout: the frame is document-flow since Fidelity Pass Step 2, so the
+  routed root bounds itself (`height: calc(100dvh - clearance - 40px)`
+  in style.css) and the thread pane scrolls internally. The overlay
+  mount's height comes from the shell's overlay container instead.

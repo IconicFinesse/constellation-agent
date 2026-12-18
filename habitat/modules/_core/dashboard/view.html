@@ -1,4 +1,15 @@
 <section class="dashboard-root">
-  <p class="muted" id="dash-engine">Loading the record…</p>
-  <x-extension seam="dashboard-main"></x-extension>
+  <div class="dashboard-shell">
+    <x-extension seam="dashboard-start"></x-extension>
+    <div class="dashboard-stack">
+      <h2 class="dashboard-section-title">Spaces</h2>
+      <x-extension seam="dashboard-spaces"></x-extension>
+    </div>
+    <div class="dashboard-stack">
+      <h2 class="dashboard-section-title dashboard-panels-title">Panels</h2>
+      <x-extension seam="dashboard-panels"></x-extension>
+    </div>
+    <x-extension seam="dashboard-main"></x-extension>
+    <div class="dashboard-end-overscroll"></div>
+  </div>
 </section>

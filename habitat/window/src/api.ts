@@ -29,7 +29,7 @@ export interface ModuleInfo {
   layers: string[]; status: string; loadError: string | null; warnings: string[];
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
   hooks: string[]; surfaces: string[]; seams: string[];
-  hasView: boolean; hasServer: boolean; hasStore: boolean; storeFile: string | null;
+  hasView: boolean; citizenView: string | null; hasServer: boolean; hasStore: boolean; storeFile: string | null;
   contributions: ModuleContribution[];
 }
 export const getModules = () => api<{ modules: ModuleInfo[] }>('/api/modules');
@@ -44,11 +44,31 @@ export async function moduleFileText(author: string, name: string, rel: string):
   if (!res.ok) throw new Error(`module file ${rel} -> HTTP ${res.status}`);
   return res.text();
 }
+/* Compiled module URLs carry the running build's version as a cache
+ * buster: a deploy changes the URL, so a browser can never execute a
+ * previous build's module graph from its cache (the staleness family
+ * behind the 0.44.1 catch and the parity campaign's dead-dock rounds).
+ * The version is learned from /health at shell render and persisted
+ * so even the first navigation of the next boot is busted. */
+let buildVersion = '';
+try { buildVersion = localStorage.getItem('ca2-build') ?? ''; } catch { /* private mode */ }
+export const setBuildVersion = (v: string): void => {
+  if (!v || v === buildVersion) return;
+  buildVersion = v;
+  try { localStorage.setItem('ca2-build', v); } catch { /* private mode */ }
+};
+/* A per-boot nonce rides alongside the version: every fresh document
+ * gets module URLs no cache has ever seen, so a stale module graph
+ * cannot be served from any cache layer, however it is configured. */
+const bootNonce = Math.random().toString(36).slice(2, 10);
 export const compiledModuleUrl = (author: string, name: string, file: string) =>
-  `/api/modules/${encodeURIComponent(author)}/${encodeURIComponent(name)}/compiled/${encodeURIComponent(file)}`;
+  `/api/modules/${encodeURIComponent(author)}/${encodeURIComponent(name)}/compiled/${encodeURIComponent(file)}?b=${bootNonce}${buildVersion ? `&v=${encodeURIComponent(buildVersion)}` : ''}`;
+
 
 export const getHealth = () => api<Health>('/health');
 export const listSessions = () => api<{ sessions: string[] }>('/api/sessions');
+export const listHolds = () => api<{ holds: unknown[] }>('/api/holds');
+export const getProfile = () => api<{ profile: { displayName?: string; about?: string } }>('/api/profile');
 
 export async function setup(password: string): Promise<void> {
   const r = await api<{ token: string }>('/api/auth/setup', { method: 'POST', body: JSON.stringify({ password }) });

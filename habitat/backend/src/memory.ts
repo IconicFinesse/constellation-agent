@@ -120,6 +120,20 @@ export class MemoryStore {
     return this.list().map((f) => ({ name: f.name, content: this.readRaw(f.name) ?? '' }));
   }
 
+  /** Create a topic file (Fidelity Step 9, v1's Atlas creator):
+   *  a topic slug becomes `<slug>.transient.include.md` with a single
+   *  heading. Refuses when the file already exists. */
+  createFile(topic: string): string {
+    const slug = String(topic || '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+    if (!/^[a-z0-9][a-z0-9-_]*$/.test(slug)) throw new Error('a topic name is letters, numbers, dashes (e.g. garden, work, reading)');
+    const name = `${slug}.transient.include.md`;
+    assertMemoryFileName(name);
+    if (this.readRaw(name) !== null) throw new Error(`topic file already exists: ${name}`);
+    const title = slug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    this.writeRaw(name, `# ${title}\n`, 'memory topic file created');
+    return name;
+  }
+
   addEntry(name: string, text: string, section?: string): MemoryEntry {
     const clean = String(text || '').trim();
     if (!clean) throw new Error('entry text is empty');

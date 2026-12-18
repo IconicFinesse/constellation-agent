@@ -78,3 +78,38 @@ test('benches: starforge/ is a versioned tree', () => {
   assert.equal(isTrackedPath('starforge/benches.json'), true);
   assert.equal(isTrackedPath('starforge/benches/x/brief.md'), true);
 });
+
+test('benches: identity + lifecycle (Fidelity Step 11) — defaults, validation, update, activity', () => {
+  const l2 = tmpL2();
+  const store = new BenchesStore(l2);
+  const plain = store.create('Plain Bench');
+  assert.equal(plain.icon, '🔨');
+  assert.equal(plain.color, '#ffb24d');
+  assert.equal(plain.archived, false);
+  assert.equal(plain.lastActiveAt, plain.createdAt);
+  const styled = store.create('Styled Bench', '🚀', '#59f0a8');
+  assert.equal(styled.icon, '🚀');
+  assert.equal(styled.color, '#59f0a8');
+  const fallback = store.create('Fallback Bench', '', 'not-a-color');
+  assert.equal(fallback.icon, '🔨');
+  assert.equal(fallback.color, '#ffb24d');
+  // Update: rename, recolor, archive — and binding rides the same door.
+  const updated = store.update(plain.id, { title: 'Renamed Bench', color: '#9ad8ff', archived: true });
+  assert.equal(updated.title, 'Renamed Bench');
+  assert.equal(updated.color, '#9ad8ff');
+  assert.equal(updated.archived, true);
+  assert.ok(updated.lastActiveAt >= plain.lastActiveAt);
+  const bound = store.update(plain.id, { moduleId: 'brauk/thing' });
+  assert.equal(bound.moduleId, 'brauk/thing');
+  assert.throws(() => store.update(styled.id, { moduleId: 'brauk/thing' }), /already bound/);
+  assert.throws(() => store.update(plain.id, { title: '  ' }), /needs a title/);
+  // A pre-Step-11 record (no identity fields) reads back with defaults.
+  const regFile = path.join(l2, 'starforge', 'benches.json');
+  const reg = JSON.parse(fs.readFileSync(regFile, 'utf8')) as { benches: Record<string, unknown>[] };
+  delete reg.benches[0].icon; delete reg.benches[0].color; delete reg.benches[0].archived; delete reg.benches[0].lastActiveAt;
+  fs.writeFileSync(regFile, JSON.stringify(reg));
+  const reread = store.get(plain.id);
+  assert.equal(reread?.icon, '🔨');
+  assert.equal(reread?.archived, false);
+  assert.equal(reread?.lastActiveAt, reread?.createdAt);
+});

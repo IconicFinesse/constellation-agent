@@ -59,3 +59,17 @@ layer), add it to the space's layout via the spaces API or by editing
 `space.yaml`, and it lights up on the next canvas render. A compile
 error shows in the cell with the compiler's first line — fix and
 re-render.
+
+## The canvas your widget lives on
+
+The canvas is a camera over a centered logical grid (cells are square,
+4.6rem, 1rem gaps; coordinates are signed and the origin is the
+viewport's center). Your mount element is the card's net content box —
+the card minus its control bar and padding — sized truthfully, with
+its own scrolling (`overflow: auto`, scroll never chains to the
+canvas). Measure `clientWidth/clientHeight` freely; they are real.
+Widgets can be minimized from their control bar (the layout record
+carries `minimized`; a minimized widget renders one row tall with its
+body hidden — your cleanup is NOT called, so keep no assumption that
+minimize unmounts you). Reload from the control bar remounts you:
+cleanup runs, then mount runs again.

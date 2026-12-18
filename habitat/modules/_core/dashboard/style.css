@@ -1,2 +1,26 @@
-.dashboard-root x-extension { display: block; }
+/* Dashboard composition (Fidelity Step 4): v1's dashboard.css ported —
+   the landing is three sections (Welcome → Spaces → Panels) in one
+   centered 56rem column, then the module panels stack below, then a
+   15em overscroll tail so the last section never ends flush under the
+   floating citizen. Section titles are the kit's .dashboard-section-
+   title (v1's shared chrome); the Panels title carries v1's extra top
+   margin from the panels launcher. */
+.dashboard-root {
+  --dashboard-end-overscroll: 15em;
+  min-height: 100%;
+  padding: clamp(20px, 3vw, 34px) 0 clamp(26px, 4vw, 40px);
+  box-sizing: border-box;
+}
+.dashboard-shell {
+  position: relative;
+  display: grid;
+  gap: clamp(1.1rem, 2.8vw, 1.75rem);
+  width: min(100%, 56rem);
+  margin: 0 auto;
+  min-width: 0;
+}
+.dashboard-stack { display: grid; gap: clamp(1rem, 2vw, 1.35rem); min-width: 0; }
+.dashboard-panels-title { margin-top: clamp(1.55rem, 4vw, 2.2rem); }
+.dashboard-root x-extension { display: block; min-width: 0; }
 .dashboard-root .dash-panel { margin-bottom: 14px; }
+.dashboard-end-overscroll { block-size: var(--dashboard-end-overscroll); pointer-events: none; }

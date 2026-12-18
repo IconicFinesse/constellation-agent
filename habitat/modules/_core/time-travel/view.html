@@ -1,6 +1,18 @@
 <section class="tt-root">
-  <div class="tt-layout">
-    <div class="tt-list" data-role="list"></div>
-    <div class="tt-detail" data-role="detail">Select a commit to see what changed.</div>
+  <div class="tt-head">
+    <h1 class="tt-title">Time Travel</h1>
+    <p class="tt-subtitle">Time Travel lets you undo your changes, including settings, spaces, and custom development.</p>
+  </div>
+  <div class="tt-banner" data-role="banner" hidden></div>
+  <div class="tt-panels">
+    <div class="tt-panel">
+      <div class="tt-side-tools">
+        <input class="tt-filter" data-role="filter" type="search" placeholder="Filter by file" aria-label="Filter by file">
+        <button class="tt-btn" data-role="refresh" type="button">Refresh</button>
+      </div>
+      <div class="tt-list" data-role="list"></div>
+      <div class="tt-pager" data-role="pager"></div>
+    </div>
+    <div class="tt-panel tt-detail" data-role="detail">Select a commit to see what changed.</div>
   </div>
 </section>

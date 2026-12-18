@@ -6,9 +6,13 @@
   <div class="thread-scroll" id="agent-scroll">
     <div class="thread" id="agent-thread"></div>
   </div>
+  <div class="agent-holdbar hidden" id="agent-holdbar"></div>
+  <div class="agent-attachrow hidden" id="agent-attachrow"></div>
   <div class="composer">
+    <button id="agent-attach" class="composer-icon-btn" type="button" title="Attach files"><x-icon>attach_file</x-icon></button>
     <textarea id="agent-input" rows="2" placeholder="Message your agent…"></textarea>
-    <button id="agent-send" class="primary" type="button">Send</button>
-    <button id="agent-stop" class="stop hidden" type="button">Stop</button>
+    <button id="agent-send" class="send-btn" type="button" title="Send"><x-icon>send</x-icon></button>
   </div>
+  <input id="agent-file" type="file" multiple hidden>
+  <footer class="agent-footer" id="agent-footer"></footer>
 </section>

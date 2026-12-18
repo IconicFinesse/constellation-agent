@@ -10,7 +10,7 @@ import { TrailStore } from './trail';
 import { TrailRecord, TrailStep, TurnEvent, TurnOutcome } from './types';
 import { buildPrefix, assembleMessages, IDENTITY_V1 } from './prefix';
 import { streamChat, CallResult } from './provider';
-import { loadSession, saveSession, newSessionId } from './sessions';
+import { loadSession, saveSession, newSessionId, savePromptSnapshot } from './sessions';
 import { toolByName, toolsPayload, toolManifestDigest } from './tools';
 import { dispatchTool } from './dispatch';
 import { GateBroker } from './gate';
@@ -28,6 +28,12 @@ export interface TurnDeps {
   /** Phase 3: resolves a space's agent instructions for the transient
    *  context (null when the space carries none). */
   spaceInstructions?: (spaceId: string) => string | null;
+  /** Situated context (Fidelity 5B): the roster of spaces that exist. */
+  spacesRoster?: () => { id: string; title: string; icon: string; widgetCount: number }[];
+  /** Situated context (Fidelity 5B): the open space's widget roster. */
+  spaceWidgets?: (spaceId: string) => { id: string; kind: string; title: string }[];
+  /** Situated context (Fidelity 5B): a bounded sketch of the home files. */
+  homeSketch?: () => { text: string; entries: number } | null;
   /** Phase 4: the canonical memory files (name + content), read fresh
    *  each turn so an admin correction lands in the very next turn. */
   memoryFiles?: () => { name: string; content: string }[];
@@ -50,6 +56,10 @@ export interface TurnRequest {
   /** Phase 4 (Starforge): the bench this turn belongs to, if any.
    *  Its priming rides the transient context the same way. */
   benchId?: string;
+  /** Fidelity Pass Step 3: files attached to this message (validated by
+   *  the server to live under L2 `uploads/`). Recorded on the user
+   *  history entry and announced in the transient context. */
+  attachments?: { name: string; path: string; size: number }[];
 }
 
 export interface TurnResult {
@@ -72,7 +82,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   const startedTs = Date.now();
   const steps: TrailStep[] = [];
 
-  session.history.push({ role: 'user', content: req.userText });
+  session.history.push({ role: 'user', content: req.userText, ...(req.attachments?.length ? { attachments: req.attachments } : {}) });
   saveSession(deps.l2Dir, session); // durable BEFORE the call — an interrupted turn still tells the truth
 
   trail.append({
@@ -93,17 +103,48 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     steps.push(...fired.steps);
   }
 
+  // Situated context (Fidelity 5B, from the course-check): the agent
+  // lives in this app, so every turn carries a map of it — the spaces
+  // that exist, the open space's widgets beside its instructions, and a
+  // bounded sketch of the home files. All transient (after the stable
+  // prefix, never inside it), all trail-noted, all fail-isolated.
+  if (deps.spacesRoster) {
+    const rosterStart = Date.now();
+    try {
+      const roster = deps.spacesRoster();
+      if (roster.length) {
+        const lines = roster.map((s) => `- ${s.id} — "${s.title}" (icon: ${s.icon}, ${s.widgetCount} widget${s.widgetCount === 1 ? '' : 's'})`);
+        hookContext.push(`[spaces]\nThe spaces that exist in this habitat:\n${lines.join('\n')}`);
+        steps.push({ kind: 'hook', ts: Date.now(), module: 'core/spaces', hook: 'spaces-roster', status: 'ok', durationMs: Date.now() - rosterStart, note: `${roster.length} spaces` });
+      }
+    } catch (err) {
+      steps.push({ kind: 'hook', ts: Date.now(), module: 'core/spaces', hook: 'spaces-roster', status: 'error', durationMs: Date.now() - rosterStart, note: err instanceof Error ? err.message : 'roster failed' });
+    }
+  }
+
   // Space instructions (Phase 3, D-3-3): when the turn names a space, its
   // standing instructions join the transient context alongside the hook
   // contributions — after the stable prefix, never inside it — and the
-  // trail notes the injection like any other context shaping.
+  // trail notes the injection like any other context shaping. Fidelity
+  // 5B: the space's widget roster rides in the same block, so "this
+  // space" and "that widget" resolve without a tool call.
   if (req.spaceId && deps.spaceInstructions) {
     const spaceStart = Date.now();
     try {
+      const parts: string[] = [];
       const text = deps.spaceInstructions(req.spaceId);
-      if (text) {
-        hookContext.push(`[space: ${req.spaceId}]\n${text}`);
-        steps.push({ kind: 'hook', ts: Date.now(), module: 'core/spaces', hook: 'space-instructions', status: 'ok', durationMs: Date.now() - spaceStart, note: req.spaceId });
+      if (text) parts.push(text);
+      let widgetCount = 0;
+      if (deps.spaceWidgets) {
+        const widgets = deps.spaceWidgets(req.spaceId);
+        if (widgets.length) {
+          widgetCount = widgets.length;
+          parts.push(`Widgets on this space:\n${widgets.map((w) => `- ${w.id} (${w.kind}) — ${w.title}`).join('\n')}`);
+        }
+      }
+      if (parts.length) {
+        hookContext.push(`[space: ${req.spaceId}]\n${parts.join('\n')}`);
+        steps.push({ kind: 'hook', ts: Date.now(), module: 'core/spaces', hook: 'space-instructions', status: 'ok', durationMs: Date.now() - spaceStart, note: widgetCount ? `${req.spaceId} · ${widgetCount} widgets` : req.spaceId });
       }
     } catch (err) {
       steps.push({ kind: 'hook', ts: Date.now(), module: 'core/spaces', hook: 'space-instructions', status: 'error', durationMs: Date.now() - spaceStart, note: err instanceof Error ? err.message : 'space lookup failed' });
@@ -152,6 +193,22 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     }
   }
 
+  // Home files sketch (Fidelity 5B): a bounded tree of the writable
+  // layer's top levels, so "what's in my files" is answerable from
+  // context. Names only — contents still take a deliberate file_read.
+  if (deps.homeSketch) {
+    const sketchStart = Date.now();
+    try {
+      const sketch = deps.homeSketch();
+      if (sketch && sketch.text) {
+        hookContext.push(`[files]\n${sketch.text}`);
+        steps.push({ kind: 'hook', ts: Date.now(), module: 'core/files', hook: 'home-sketch', status: 'ok', durationMs: Date.now() - sketchStart, note: `${sketch.entries} entries` });
+      }
+    } catch (err) {
+      steps.push({ kind: 'hook', ts: Date.now(), module: 'core/files', hook: 'home-sketch', status: 'error', durationMs: Date.now() - sketchStart, note: err instanceof Error ? err.message : 'sketch failed' });
+    }
+  }
+
   // Bench priming (Phase 4 Step 7): charter + brief + bound-module
   // key files, transient only, trail-noted, fail-isolated — the same
   // discipline as every other injection.
@@ -168,9 +225,19 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     }
   }
 
+  // Attachments (Fidelity Pass Step 3): the files ride the user entry as
+  // metadata; the transient context tells the agent where they live so
+  // it can read them with its own tools. Trail-noted, names only.
+  if (req.attachments?.length) {
+    const lines = req.attachments.map((a) => `- ${a.name} at ${a.path} (${a.size} bytes)`);
+    hookContext.push(`[attachments]\nThe user attached files to this message. Read them with file_read when they matter:\n${lines.join('\n')}`);
+    steps.push({ kind: 'hook', ts: Date.now(), module: 'core/chat', hook: 'attachments', status: 'ok', durationMs: 0, note: req.attachments.map((a) => a.name).join(', ') });
+  }
+
   let outcome: TurnOutcome = 'answered';
   let reply = '';
   let iterations = 0;
+  let turnTokens: number | null = null;
   // Detach semantics (Phase 2 Step 4): once a turn parks at the consent gate,
   // it belongs to the gate, not to the client's connection. If the client
   // vanishes mid-hold, the turn detaches — the client signal stops governing
@@ -186,12 +253,41 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       if (hookContext.length) {
         messages.splice(1, 0, ...hookContext.map((content) => ({ role: 'system' as const, content })));
       }
+      if (iterations === 1) {
+        // Prompt inspection (Fidelity Step 12): snapshot the prompt
+        // exactly as first assembled — prefix, transient sections,
+        // history — so the admin surface can show what the model was
+        // shown. Fail-isolated: inspection never breaks a turn.
+        try {
+          const cap = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n[truncated for inspection at ${max} chars]` : text);
+          const sections = [
+            { name: 'Stable prefix (system)', chars: systemText.length, tokens: estimateTokens(systemText), text: cap(systemText, 60_000) },
+            ...hookContext.map((content) => {
+              const tag = /^\[([^\]]+)\]/.exec(content)?.[1];
+              return { name: tag ?? 'Module context', chars: content.length, tokens: estimateTokens(content), text: cap(content, 60_000) };
+            }),
+            {
+              name: `Conversation history (${session.history.length} messages, incl. this turn's)`,
+              chars: session.history.reduce((n, m) => n + m.content.length, 0),
+              tokens: session.history.reduce((n, m) => n + estimateTokens(m.content), 0),
+              text: cap(session.history.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n'), 120_000),
+            },
+          ];
+          savePromptSnapshot(deps.l2Dir, sessionId, {
+            ts: Date.now(), turnId, model: cfg.model, prefixDigest: digest,
+            totalTokens: sections.reduce((n, s) => n + s.tokens, 0), sections,
+          });
+        } catch { /* inspection is a lens, not a load-bearing wall */ }
+      }
       const result: CallResult = await chatFn({
         url: cfg.providerUrl, model: cfg.model, messages, l1Dir: deps.l1Dir, signal: detached ? undefined : req.signal,
         tools: toolsPayload(),
         onDelta: (text) => req.emit({ type: 'assistant-delta', turnId, ts: Date.now(), text }),
       });
       steps.push({ kind: 'assistant-turn', ts: Date.now(), call: result.facts });
+      if (result.facts.promptTokens !== null || result.facts.completionTokens !== null) {
+        turnTokens = (turnTokens ?? 0) + (result.facts.promptTokens ?? 0) + (result.facts.completionTokens ?? 0);
+      }
 
       if (result.toolCalls.length === 0) {
         reply = result.content;
@@ -241,7 +337,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
 
   const finished: TrailRecord = {
     turnId, sessionId, state: 'finished', startedTs, endedTs: Date.now(),
-    outcome, model: cfg.model, iterations, prefixDigest: digest, steps,
+    outcome, model: cfg.model, iterations, prefixDigest: digest, tokens: turnTokens, steps,
   };
   trail.append(finished);
   req.emit({ type: 'turn-end', turnId, ts: Date.now(), outcome });

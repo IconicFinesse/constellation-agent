@@ -20,10 +20,20 @@ Plain HTML, no wrapper — the fragment IS the surface:
 ```
 
 - Use the **visual kit**: the shell's stylesheet is already loaded. Tokens
-  are CSS variables (`--color-canvas`, `--color-surface-1`,
-  `--color-accent-primary`, `--color-text-secondary`, status colors, …) and
-  shared classes (`.card`, `.muted`, `.primary`, `.badge`, form controls)
-  carry the house style. Don't restate token values; reference the variables.
+  are CSS variables — the canonical family is `--color-*` (`--color-canvas`,
+  `--color-surface-1/2/3`, `--color-surface-glass`, `--color-border-soft/
+  strong`, `--color-text-primary/secondary/tertiary`, `--color-accent-
+  primary/-strong`, `--color-ice`, `--color-hold`, the `--color-status-*`
+  colors, plus `--space-card-*` and `--exec-*`) — and shared classes
+  (`.card`, `.panel-card`, `.panel-line`, `.muted`,
+  `.dashboard-section-title`, `.primary-button`, `.secondary-button`,
+  `.confirm-button`, `.badge`, form controls) carry the house style.
+  Don't restate token values; reference the variables. **Only reference
+  tokens and classes that exist in the kit or your own stylesheet** — the
+  build's kit test fails on a reference that resolves nowhere (a whole
+  family of invented names once rendered half the app transparent). Icons
+  are v1's self-hosted Material Symbols: write `<x-icon>home</x-icon>` with
+  a ligature name, never an emoji glyph.
 - Declare the seams you open in `module.yaml` (`seams:`), and place an
   `<x-extension seam="name">` element where contributions belong.
 
@@ -49,6 +59,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 - The brokered API is your only door:
   - `host.api.get(path)` / `host.api.post(path, body)` — the backend's API,
     authenticated as the admin's session.
+  - `host.api.download(path, filename)` — fetch a path as a file
+    download (the response body lands in the browser as `filename`).
   - `host.api.moduleFile(rel)` — read one of your own module's files.
   - `host.api.moduleStorage(rel?)` — your own server-half **storage**,
     read-only: no argument lists it, a file path reads it (text only;
@@ -59,6 +71,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     tools (agent side) or the core's APIs.
   - `host.api.modules()` — the module index.
   - `host.navigate('#/m/<author>/<name>')` — route the window.
+  - `host.toast(message, kind?)` — a transient notification
+    (`'info' | 'success' | 'error'`); the window's voice for outcomes
+    that have no surface of their own. Navigation is the shell's page
+    menu (your `frame-menu` seam contributions, written as
+    `<x-icon>ligature</x-icon> Label` rows) — there is no sidebar.
 - Relative imports of your own `.ts` files work (the host compiles your
   store's whole graph) — write them **with the `.js` extension**
   (`from './queue.js'`): the browser resolves exactly what you wrote.
@@ -83,6 +100,21 @@ means 0). Fragments may themselves contain `<x-extension>` slots.
 Contribution etiquette: a contribution is a guest in someone else's
 surface. Keep it small, self-contained, and removable — if your module is
 deleted, the seam should close cleanly without you.
+
+**A fragment that needs behavior** carries `data-panel-store="<file>.ts"`
+on its root element: the host compiles that file as the fragment's own
+store entry and mounts it against the fragment root with your module's
+brokered API (the approvals panel and this kit's reference module both
+work this way). A fragment without the attribute is static HTML.
+
+**Standing seams** (the ones the shipped shell and dashboard open):
+`frame-menu` — your row in the shell's page menu (an anchor with an
+`<x-icon>` ligature and a label); `bar_start` — the shell header's
+control cluster, for small route furniture like a create button or a
+restore toggle (keep it tiny; it rides every screen); the dashboard's
+`dashboard-start` (the head of the landing), `dashboard-spaces`,
+`dashboard-panels`, and `dashboard-main` (panels stacked below the
+landing's three sections).
 
 ## Styles
 

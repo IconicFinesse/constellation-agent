@@ -1,58 +1,19 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
+import { renderMarkdown } from './markdown.js';
 
-// Documentation (Phase 3 Step 7): the module's own docs tree, read
-// through the module-file door and rendered by a small safe markdown
-// renderer (escape first, then inline markup — document text can
-// never become live markup).
+// Documentation (Phase 3 Step 7; Fidelity Step 8): the module's own
+// docs tree, read through the module-file door and rendered with the
+// shared marked-backed renderer (the sentinel discipline — document
+// text can never become live markup). Step 8 restored full markdown
+// (links, tables, blockquotes, h4–h6) and the index's description
+// lines; cross-document links open in the reader instead of leaving
+// the page.
 
-interface DocEntry { path: string; title: string; group: string }
-
-function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function inline(s: string): string {
-  return esc(s)
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*([^*]+)\*/g, '<em>$1</em>');
-}
-
-export function renderMarkdown(md: string): string {
-  const out: string[] = [];
-  let inCode = false;
-  let codeBuf: string[] = [];
-  let listOpen = false;
-  const closeList = () => { if (listOpen) { out.push('</ul>'); listOpen = false; } };
-  for (const line of md.split('\n')) {
-    if (line.startsWith('```')) {
-      if (inCode) { out.push(`<pre class="docs-code">${esc(codeBuf.join('\n'))}</pre>`); codeBuf = []; inCode = false; }
-      else { closeList(); inCode = true; }
-      continue;
-    }
-    if (inCode) { codeBuf.push(line); continue; }
-    const h = /^(#{1,3})\s+(.*)$/.exec(line);
-    if (h) { closeList(); out.push(`<h${h[1].length} class="docs-h">${inline(h[2])}</h${h[1].length}>`); continue; }
-    if (/^\s*-\s+/.test(line)) {
-      if (!listOpen) { out.push('<ul class="docs-list">'); listOpen = true; }
-      out.push(`<li>${inline(line.replace(/^\s*-\s+/, ''))}</li>`);
-      continue;
-    }
-    if (/^\s*\d+\.\s+/.test(line)) {
-      if (!listOpen) { out.push('<ul class="docs-list">'); listOpen = true; }
-      out.push(`<li>${inline(line.replace(/^\s*\d+\.\s+/, ''))}</li>`);
-      continue;
-    }
-    closeList();
-    if (line.trim()) out.push(`<p>${inline(line)}</p>`);
-  }
-  closeList();
-  if (inCode) out.push(`<pre class="docs-code">${esc(codeBuf.join('\n'))}</pre>`);
-  return out.join('\n');
-}
+interface DocEntry { path: string; title: string; group: string; description?: string }
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let root: HTMLElement | null = null;
+  let index: DocEntry[] = [];
   const $ = <T extends Element = HTMLElement>(sel: string): T | null => root?.querySelector(sel) as T | null;
 
   async function openDoc(entry: DocEntry): Promise<void> {
@@ -61,7 +22,24 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     body.innerHTML = '<p class="docs-note">Loading…</p>';
     try {
       const text = await host.api.moduleFile(entry.path);
-      body.innerHTML = renderMarkdown(text);
+      const rendered = renderMarkdown(text);
+      rendered.classList.add('docs-rendered');
+      // Cross-document links stay in the reader.
+      for (const a of rendered.querySelectorAll('a')) {
+        const href = a.getAttribute('href') ?? '';
+        const m = /(docs\/[a-z0-9-]+\.md)$/i.exec(href);
+        if (m) {
+          const target = index.find((d) => d.path === m[1]);
+          if (target) {
+            a.removeAttribute('href');
+            a.classList.add('docs-xlink');
+            a.addEventListener('click', () => void openDoc(target));
+          } else {
+            a.removeAttribute('href');
+          }
+        }
+      }
+      body.replaceChildren(rendered);
     } catch {
       body.innerHTML = '<p class="docs-note">This document could not be read.</p>';
     }
@@ -74,7 +52,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         const tree = $<HTMLElement>('[data-role="tree"]');
         if (!tree) return;
         try {
-          const index = JSON.parse(await host.api.moduleFile('docs/index.json')) as DocEntry[];
+          index = JSON.parse(await host.api.moduleFile('docs/index.json')) as DocEntry[];
           const groups = new Map<string, DocEntry[]>();
           for (const d of index) {
             const list = groups.get(d.group) ?? [];
@@ -90,7 +68,16 @@ export function createStore(host: ModuleHostApi): ModuleStore {
               const b = document.createElement('button');
               b.type = 'button';
               b.className = 'docs-link';
-              b.textContent = d.title;
+              const title = document.createElement('span');
+              title.className = 'docs-link-title';
+              title.textContent = d.title;
+              b.appendChild(title);
+              if (d.description) {
+                const desc = document.createElement('span');
+                desc.className = 'docs-link-desc';
+                desc.textContent = d.description;
+                b.appendChild(desc);
+              }
               b.addEventListener('click', () => { void openDoc(d); });
               tree.appendChild(b);
             }

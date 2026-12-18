@@ -1,20 +1,29 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
 
-// Settings (Phase 3 Step 7): the settings home — Profile (the L2
-// profile record), Provider (status, key entry, test call — moved
-// from admin, same core endpoints), Engine (read-only facts). The
-// key is write-only here as everywhere: typed into the field, posted
-// to the core, never read back.
+// Settings (Phase 3 Step 7; Fidelity Step 8): v1's user page restored
+// in the module frame — the sticky identity card beside the forms,
+// the Password card (change rotates every session out), the Provider
+// card with endpoint + model editable at last, and v1's form
+// behavior: dirty-gated saves, reload, toned status lines. The key
+// stays write-only: typed, posted, never read back.
 
-interface Profile { displayName: string; about: string }
-interface ProviderInfo { configured: boolean; host: string; model: string }
+interface Profile { displayName: string; handle: string; about: string }
+interface ProviderInfo { configured: boolean; host: string; model: string; providerUrl: string }
 interface Health { image: string; phase: number; phaseLabel?: string; step: number }
 
+type El = HTMLElement;
+
 export function createStore(host: ModuleHostApi): ModuleStore {
-  let root: HTMLElement | null = null;
+  let root: El | null = null;
   const $ = <T extends Element = HTMLElement>(sel: string): T | null => root?.querySelector(sel) as T | null;
 
-  function field(label: string, input: HTMLElement): HTMLElement {
+  function h(tag: string, cls: string, text?: string): El {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function field(label: string, input: El): El {
     const wrap = document.createElement('label');
     wrap.className = 'settings-field';
     wrap.append(document.createTextNode(label), input);
@@ -35,39 +44,126 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     b.addEventListener('click', onClick);
     return b;
   }
-  function rows(el: HTMLElement, pairs: [string, string][]): void {
+  function statusLine(): { el: El; say: (text: string, tone?: 'success' | 'error') => void } {
+    const el = h('p', 'settings-out');
+    return {
+      el,
+      say: (text, tone) => {
+        el.textContent = text;
+        el.className = `settings-out${tone ? ` is-${tone}` : ''}`;
+      },
+    };
+  }
+  function rows(el: El, pairs: [string, string][]): void {
     el.replaceChildren();
     for (const [k, v] of pairs) {
-      const row = document.createElement('div');
-      row.className = 'settings-row';
-      const ks = document.createElement('span'); ks.className = 'k'; ks.textContent = k;
-      const vs = document.createElement('span'); vs.textContent = v;
-      row.append(ks, vs);
+      const row = h('div', 'settings-row');
+      row.append(h('span', 'k', k), h('span', '', v));
       el.appendChild(row);
     }
+  }
+
+  // The identity card: v1's sticky summary — badge, big name, handle,
+  // summary, and the group chips (a single-user habitat has no
+  // groups; v1's own dashed "None" empty state says so).
+  function renderIdentity(profile: Profile): void {
+    const el = $<HTMLElement>('[data-role="identity"]');
+    if (!el) return;
+    el.replaceChildren();
+    el.appendChild(h('span', 'settings-badge', 'Account'));
+    el.appendChild(h('div', 'settings-big-name', profile.displayName || 'Unnamed'));
+    el.appendChild(h('div', 'settings-handle', profile.handle ? `@${profile.handle}` : '@—'));
+    el.appendChild(h('p', 'settings-summary', profile.about || 'Nothing written yet — the About field in the profile form lands here.'));
+    for (const label of ['Groups', 'Managed Groups']) {
+      el.appendChild(h('div', 'settings-chip-label', label));
+      const chips = h('div', 'settings-chips');
+      chips.appendChild(h('span', 'settings-chip is-none', 'None'));
+      el.appendChild(chips);
+    }
+    const note = h('p', 'settings-note', 'This habitat has one account — yours. Groups belong to multi-user systems; the card keeps v1’s shape so the day that changes, the surface already knows how to show it.');
+    el.appendChild(note);
   }
 
   async function renderProfile(): Promise<void> {
     const el = $<HTMLElement>('[data-role="profile"]');
     if (!el) return;
     const { profile } = await host.api.get('/api/profile') as { profile: Profile };
+    renderIdentity(profile);
     el.replaceChildren();
     const name = textInput(profile.displayName);
     name.placeholder = 'Your display name';
+    const handle = textInput(profile.handle);
+    handle.placeholder = 'handle';
     const about = textInput(profile.about);
     about.placeholder = 'A line or two about you';
-    const out = document.createElement('p');
-    out.className = 'settings-out';
-    el.append(
-      field('Display name', name),
-      field('About', about),
-      button('Save profile', () => {
-        void host.api.post('/api/profile', { displayName: name.value, about: about.value })
-          .then(() => { out.textContent = 'Profile saved.'; })
-          .catch(() => { out.textContent = 'Save failed.'; });
-      }),
-      out,
-    );
+    const status = statusLine();
+    const save = button('Save profile', () => {
+      void host.api.post('/api/profile', { displayName: name.value, handle: handle.value, about: about.value })
+        .then((r) => {
+          const saved = (r as { profile: Profile }).profile;
+          name.value = saved.displayName; handle.value = saved.handle; about.value = saved.about;
+          renderIdentity(saved);
+          status.say('Profile saved.', 'success');
+          dirty();
+        })
+        .catch(() => status.say('Save failed.', 'error'));
+    });
+    save.disabled = true;
+    const dirty = () => {
+      save.disabled = !(name.value !== profile.displayName || handle.value !== profile.handle || about.value !== profile.about);
+    };
+    for (const i of [name, handle, about]) i.addEventListener('input', dirty);
+    const reload = button('Reload', () => { void renderProfile(); });
+    const btns = h('div', 'settings-btns');
+    btns.append(reload, save);
+    el.append(field('Display name', name), field('Handle', handle), field('About', about), btns, status.el);
+  }
+
+  function renderPassword(): void {
+    const el = $<HTMLElement>('[data-role="password"]');
+    if (!el) return;
+    el.replaceChildren();
+    const current = textInput('', 'password');
+    current.placeholder = 'Current password';
+    current.autocomplete = 'current-password';
+    const next = textInput('', 'password');
+    next.placeholder = 'New password (8+ characters)';
+    next.autocomplete = 'new-password';
+    const confirm = textInput('', 'password');
+    confirm.placeholder = 'Confirm new password';
+    confirm.autocomplete = 'new-password';
+    const mismatch = h('p', 'settings-mismatch', 'New password and confirmation must match.');
+    mismatch.hidden = true;
+    const status = statusLine();
+    const change = button('Change Password', () => {
+      change.disabled = true;
+      void host.api.post('/api/auth/change-password', { currentPassword: current.value, newPassword: next.value })
+        .then(() => {
+          status.say('Password changed. Signing you out everywhere — sign in with the new password.', 'success');
+          setTimeout(() => location.reload(), 1400);
+        })
+        .catch((err) => {
+          status.say(err instanceof Error ? err.message : 'Change failed.', 'error');
+          change.disabled = false;
+        });
+    });
+    change.disabled = true;
+    const validate = () => {
+      const bad = confirm.value.length > 0 && next.value !== confirm.value;
+      mismatch.hidden = !bad;
+      change.disabled = !(current.value && next.value.length >= 8 && next.value === confirm.value);
+    };
+    for (const i of [current, next, confirm]) i.addEventListener('input', validate);
+    const clear = button('Clear', () => {
+      current.value = ''; next.value = ''; confirm.value = '';
+      mismatch.hidden = true;
+      change.disabled = true;
+      status.say('');
+    });
+    const note = h('p', 'settings-note', 'Changing your password will sign you out everywhere, including this browser.');
+    const btns = h('div', 'settings-btns');
+    btns.append(clear, change);
+    el.append(field('Current password', current), field('New password', next), field('Confirm new password', confirm), mismatch, note, btns, status.el);
   }
 
   async function renderProvider(): Promise<void> {
@@ -77,39 +173,47 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     el.replaceChildren();
     const facts = document.createElement('div');
     rows(facts, [
-      ['Model', info.model],
       ['Provider host', info.host],
       ['Key', info.configured ? 'stored' : 'not set'],
     ]);
+    const url = textInput(info.providerUrl);
+    url.placeholder = 'https://provider.example/v1/chat/completions';
+    url.spellcheck = false;
+    const model = textInput(info.model);
+    model.placeholder = 'Model name';
+    model.spellcheck = false;
+    const status = statusLine();
+    const saveConfig = button('Save provider settings', () => {
+      void host.api.post('/api/admin/provider-config', { providerUrl: url.value, model: model.value })
+        .then(() => { status.say('Provider settings saved — they apply from the next turn.', 'success'); void renderProvider(); })
+        .catch((err) => status.say(err instanceof Error ? err.message : 'Save failed.', 'error'));
+    });
+    saveConfig.disabled = true;
+    const dirty = () => { saveConfig.disabled = !(url.value !== info.providerUrl || model.value !== info.model); };
+    url.addEventListener('input', dirty);
+    model.addEventListener('input', dirty);
     const key = textInput('', 'password');
     key.placeholder = 'New provider key';
     key.autocomplete = 'off';
-    const out = document.createElement('p');
-    out.className = 'settings-out';
-    el.append(
-      facts,
-      field('Replace provider key', key),
-      button('Save key', () => {
-        if (!key.value) { out.textContent = 'Enter a key first.'; return; }
-        void host.api.post('/api/admin/provider-key', { apiKey: key.value })
-          .then(() => { key.value = ''; out.textContent = 'Key saved.'; void renderProvider(); })
-          .catch(() => { out.textContent = 'Key save failed.'; });
-      }),
-      button('Test call', () => {
-        out.textContent = 'Calling…';
-        void host.api.post('/api/test/call', { prompt: 'Reply with the single word: ready' })
-          .then((r) => {
-            const res = r as { content: string; facts: { httpStatus: number; ttftMs: number | null; generationMs: number | null } };
-            out.textContent = `HTTP ${res.facts.httpStatus} · TTFT ${res.facts.ttftMs ?? '—'}ms · gen ${res.facts.generationMs ?? '—'}ms · “${res.content.slice(0, 60)}”`;
-          })
-          .catch((e) => { out.textContent = `Test call failed — ${e instanceof Error ? e.message : 'unknown'}`; });
-      }),
-      out,
-    );
-    const note = document.createElement('p');
-    note.className = 'settings-note';
-    note.textContent = 'The key is write-only: it goes to the core’s service corner and is never shown again.';
-    el.appendChild(note);
+    const saveKey = button('Save key', () => {
+      if (!key.value) { status.say('Enter a key first.', 'error'); return; }
+      void host.api.post('/api/admin/provider-key', { apiKey: key.value })
+        .then(() => { key.value = ''; status.say('Key saved.', 'success'); void renderProvider(); })
+        .catch(() => status.say('Key save failed.', 'error'));
+    });
+    const test = button('Test call', () => {
+      status.say('Calling…');
+      void host.api.post('/api/test/call', { prompt: 'Reply with the single word: ready' })
+        .then((r) => {
+          const res = r as { content: string; facts: { httpStatus: number; ttftMs: number | null; generationMs: number | null } };
+          status.say(`HTTP ${res.facts.httpStatus} · TTFT ${res.facts.ttftMs ?? '—'}ms · gen ${res.facts.generationMs ?? '—'}ms · “${res.content.slice(0, 60)}”`, res.facts.httpStatus === 200 ? 'success' : 'error');
+        })
+        .catch((e) => status.say(`Test call failed — ${e instanceof Error ? e.message : 'unknown'}`, 'error'));
+    });
+    const note = h('p', 'settings-note', 'The key is write-only: it goes to the core’s service corner and is never shown again. Endpoint and model edits layer over the base config as a service-corner override.');
+    const btns = h('div', 'settings-btns');
+    btns.append(saveConfig, saveKey, test);
+    el.append(facts, field('Endpoint URL', url), field('Model', model), field('Replace provider key', key), btns, note, status.el);
   }
 
   async function renderEngine(): Promise<void> {
@@ -126,6 +230,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     mount(el: HTMLElement): void {
       root = el;
       void renderProfile();
+      renderPassword();
       void renderProvider();
       void renderEngine();
     },

@@ -4,22 +4,23 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { loadConfig } from './config';
-import { isConfigured, setupPassword, verifyPassword, issueToken, verifyToken } from './auth';
+import { loadConfig, applyProviderOverride, saveProviderOverride } from './config';
+import { isConfigured, setupPassword, verifyPassword, issueToken, verifyToken, changePassword } from './auth';
 import { isProviderConfigured, storeProviderKey, streamChat } from './provider';
 import { TrailStore } from './trail';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ChatMessage } from './prefix';
 import { TrailRecord, TurnEvent } from './types';
 import { runTurn } from './engine';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
-import { listFiles, readFileText } from './files';
+import { listFiles, readFileText, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX } from './files';
+import { createZip, readZip } from './zip';
 import { readProfile, writeProfile } from './profile';
-import { MemoryStore } from './memory';
+import { MemoryStore, estimateTokens } from './memory';
 import { SkillsStore } from './skills';
 import { BenchesStore } from './starforge';
-import { listSessions, loadSession } from './sessions';
+import { listSessions, loadSession, loadPromptSnapshot } from './sessions';
 import { GateBroker } from './gate';
-import { ensureRepo, readVersionLog, readFileHistory, readCommit } from './versioning';
+import { ensureRepo, readVersionLog, readFileHistory, readCommit, noteChange, readVersionLogDetailed, previewTravel, previewRevert, travelTo, revertCommit } from './versioning';
 import { seedAuthoring } from './authoring';
 import { ModuleHost, setActiveHost, moduleStorageRoot } from './modules';
 
@@ -139,6 +140,15 @@ function readBody(req: http.IncomingMessage): Promise<string> {
   });
 }
 
+function readRawBody(req: http.IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 function bearer(req: http.IncomingMessage): string {
   const h = req.headers.authorization || '';
   if (h.startsWith('Bearer ')) return h.slice(7);
@@ -154,7 +164,7 @@ const MIME: Record<string, string> = {
 };
 
 export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
-  const cfg = loadConfig(l1Dir);
+  const cfg = applyProviderOverride(loadConfig(l1Dir), l1Dir);
   const SPACES = new SpacesStore(l2Dir);
   const MEMORY = new MemoryStore(l2Dir);
   const SKILLS = new SkillsStore(l2Dir);
@@ -240,13 +250,29 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           const modules = await host.scan();
           return json(200, { ok: true, modules });
         }
+        // Fidelity Step 6: remove a writable-layer module (v1 admin's
+        // Remove action). Admin hands only — the segments are single
+        // path components by the charset, the directory must exist in
+        // the writable layer, and the removal is itself a versioned
+        // change in the layer record. Image-layer modules are not
+        // removable from here (they ship in the image).
+        const moduleDeleteMatch = /^\/api\/admin\/modules\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+        if (moduleDeleteMatch && req.method === 'DELETE') {
+          const [, author, name] = moduleDeleteMatch;
+          const dir = path.join(l2Dir, 'modules', author, name);
+          if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return json(404, { ok: false, error: 'module not found in the writable layer' });
+          await fs.promises.rm(dir, { recursive: true, force: true });
+          noteChange(l2Dir, `modules/${author}/${name}`, 'module removed via admin');
+          const modules = await host.scan();
+          return json(200, { ok: true, modules });
+        }
         const moduleFileMatch = /^\/api\/modules\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/file\/(.+)$/.exec(url.pathname);
         if (moduleFileMatch && req.method === 'GET') {
           const [, author, name, rel] = moduleFileMatch;
           const resolved = host.resolveFile(author, name, decodeURIComponent(rel));
           if (!resolved) return json(404, { ok: false, error: 'module file not found' });
           const ext = path.extname(resolved.file);
-          res.writeHead(200, { 'Content-Type': MIME[ext] ?? 'text/plain; charset=utf-8' });
+          res.writeHead(200, { 'Content-Type': MIME[ext] ?? 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache' });
           return res.end(fs.readFileSync(resolved.file));
         }
         const storageMatch = /^\/api\/modules\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/storage(?:\/(.*))?$/.exec(url.pathname);
@@ -277,11 +303,48 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           const [, author, name, file] = compiledMatch;
           const compiled = await host.compiledStoreFile(author, name, decodeURIComponent(file)).catch(() => null);
           if (!compiled) return json(404, { ok: false, error: 'compiled module file not found' });
-          res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+          // no-cache, like the static route: a deploy must never leave a
+          // browser running the previous build's module code (the 0.44.1
+          // verification caught exactly that staleness).
+          res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
           return res.end(fs.readFileSync(compiled));
         }
         if (url.pathname === '/api/admin/provider' && req.method === 'GET') {
-          return json(200, { ok: true, configured: isProviderConfigured(l1Dir), host: cfg.providerHost, model: cfg.model });
+          return json(200, { ok: true, configured: isProviderConfigured(l1Dir), host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl });
+        }
+        // Provider config (Fidelity Step 8): endpoint + model become
+        // editable in Settings. The values persist as a service-corner
+        // override (L1's config.json stays Brauk's) and take effect on
+        // the live config immediately — the chat handler reads this
+        // same cfg object every turn.
+        if (url.pathname === '/api/admin/provider-config' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { providerUrl?: string; model?: string };
+          const patch: { providerUrl?: string; model?: string } = {};
+          if (body.providerUrl !== undefined) {
+            if (typeof body.providerUrl !== 'string' || body.providerUrl.length > 500) return json(400, { ok: false, error: 'providerUrl must be a string under 500 chars' });
+            try {
+              const u = new URL(body.providerUrl);
+              if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('scheme');
+            } catch { return json(400, { ok: false, error: 'providerUrl must be a valid http(s) URL' }); }
+            patch.providerUrl = body.providerUrl;
+          }
+          if (body.model !== undefined) {
+            if (typeof body.model !== 'string' || !body.model.trim() || body.model.length > 200) return json(400, { ok: false, error: 'model must be a non-empty string under 200 chars' });
+            patch.model = body.model.trim();
+          }
+          if (!Object.keys(patch).length) return json(400, { ok: false, error: 'nothing to change' });
+          saveProviderOverride(l1Dir, patch);
+          if (patch.providerUrl) { cfg.providerUrl = patch.providerUrl; try { cfg.providerHost = new URL(patch.providerUrl).host; } catch { /* validated above */ } }
+          if (patch.model) cfg.model = patch.model;
+          return json(200, { ok: true, host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl });
+        }
+        // Password change (Fidelity Step 8): verifies the current
+        // password, rotates the token secret — every session signs
+        // out, including this one (v1's standing behavior).
+        if (url.pathname === '/api/auth/change-password' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { currentPassword?: string; newPassword?: string };
+          const r = changePassword(l1Dir, body.currentPassword ?? '', body.newPassword ?? '');
+          return r.ok ? json(200, { ok: true }) : json(400, { ok: false, error: r.error });
         }
         if (url.pathname === '/api/admin/provider-key' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { apiKey?: string };
@@ -289,7 +352,7 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           return json(200, { ok: true, configured: true, host: cfg.providerHost });
         }
         if (url.pathname === '/api/trail' && req.method === 'GET') {
-          const limit = Math.min(Number(url.searchParams.get('limit') ?? 20) || 20, 200);
+          const limit = Math.min(Number(url.searchParams.get('limit') ?? 20) || 20, cfg.trailRingSize);
           return json(200, { ok: true, records: new TrailStore(l2Dir, cfg.trailRingSize).recent(limit) });
         }
         if (url.pathname === '/api/test/call' && req.method === 'POST') {
@@ -345,6 +408,13 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         if (url.pathname === '/api/sessions' && req.method === 'GET') {
           return json(200, { ok: true, sessions: listSessions(l2Dir) });
         }
+        const promptMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/prompt$/);
+        if (promptMatch && req.method === 'GET') {
+          const snapshot = loadPromptSnapshot(l2Dir, decodeURIComponent(promptMatch[1]));
+          return snapshot
+            ? json(200, { ok: true, prompt: snapshot })
+            : json(404, { ok: false, error: 'no prompt snapshot for that session yet' });
+        }
         if (url.pathname.startsWith('/api/sessions/') && req.method === 'GET') {
           const id = decodeURIComponent(url.pathname.slice('/api/sessions/'.length));
           return json(200, { ok: true, session: loadSession(l2Dir, id) });
@@ -353,8 +423,8 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           return json(200, { ok: true, profile: readProfile(l2Dir) });
         }
         if (url.pathname === '/api/profile' && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { displayName?: string; about?: string };
-          return json(200, { ok: true, profile: writeProfile(l2Dir, { displayName: body.displayName ?? '', about: body.about ?? '' }) });
+          const body = JSON.parse(await readBody(req)) as { displayName?: string; handle?: string; about?: string; welcomeHidden?: boolean };
+          return json(200, { ok: true, profile: writeProfile(l2Dir, body) });
         }
         if (url.pathname === '/api/skills' && req.method === 'GET') {
           return json(200, { ok: true, skills: SKILLS.list() });
@@ -366,6 +436,36 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
         }
         if (url.pathname === '/api/memory' && req.method === 'GET') {
           return json(200, { ok: true, files: MEMORY.list() });
+        }
+        // Topic-file creation (Fidelity Step 9): the Atlas's creator
+        // form. A slug becomes <slug>.transient.include.md.
+        if (url.pathname === '/api/memory/files' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { name?: string };
+          try {
+            const name = MEMORY.createFile(body.name ?? '');
+            return json(200, { ok: true, name });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'create failed' }); }
+        }
+        // Condense (Fidelity Step 9, D-F-3): ONE one-shot model call
+        // that drafts a shorter version of a memory entry. The key
+        // never leaves the core; NOTHING is written here — the Atlas
+        // shows the draft beside the original and the write, if any,
+        // rides the ordinary entry endpoints on Brauk's pick.
+        if (url.pathname === '/api/memory/condense' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { text?: string };
+          const text = typeof body.text === 'string' ? body.text.trim() : '';
+          if (!text) return json(400, { ok: false, error: 'text is required' });
+          if (text.length > 8000) return json(400, { ok: false, error: 'text too long to condense in one call' });
+          if (!isProviderConfigured(l1Dir)) return json(400, { ok: false, error: 'no provider key is stored — condense needs the model' });
+          const system = 'You condense memory entries for a personal AI agent. Rewrite the entry the user gives you as a single line, as short as you can make it WITHOUT losing any fact, name, date, number, or decision. Cut wording, never content. Keep the entry\'s own voice and any bullet-free plain style. Reply with ONLY the condensed line — no preamble, no quotes, no explanation.';
+          try {
+            const result = await streamChat({ url: cfg.providerUrl, model: cfg.model, messages: assembleMessages(system, [{ role: 'user', content: text } as ChatMessage]), l1Dir });
+            const draft = result.content.trim().split('\n')[0]?.trim() ?? '';
+            if (!draft) return json(502, { ok: false, error: 'the model returned an empty draft' });
+            return json(200, { ok: true, draft, originalTokens: estimateTokens(text), draftTokens: estimateTokens(draft) });
+          } catch (err) {
+            return json(502, { ok: false, error: err instanceof Error ? err.message : 'condense call failed' });
+          }
         }
         const memoryFileMatch = url.pathname.match(/^\/api\/memory\/([^/]+)$/);
         if (memoryFileMatch && req.method === 'GET') {
@@ -399,14 +499,111 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           return listing ? json(200, { ok: true, ...listing }) : json(404, { ok: false, error: 'directory not found' });
         }
         if (url.pathname === '/api/files/read' && req.method === 'GET') {
-          const file = readFileText(l2Dir, url.searchParams.get('path') ?? '');
+          const rel = url.searchParams.get('path') ?? '';
+          if (url.searchParams.get('edit') === '1') {
+            const file = readFileForEdit(l2Dir, rel);
+            if (!file) return json(404, { ok: false, error: 'file not found' });
+            if ('binary' in file) return json(200, { ok: true, path: file.path, binary: true });
+            return json(200, { ok: true, ...file });
+          }
+          const file = readFileText(l2Dir, rel);
           if (!file) return json(404, { ok: false, error: 'file not found' });
           if ('binary' in file) return json(200, { ok: true, path: file.path, binary: true });
           return json(200, { ok: true, ...file });
         }
+        // File-manager writes (Fidelity Step 7, D-F-1): Brauk's hands in
+        // the UI, admin auth like everything here, confined to L2 by
+        // files.ts, and versioned when they land in a tracked tree.
+        if (url.pathname === '/api/files/write' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { path?: string; content?: string };
+          if (!body.path || typeof body.content !== 'string') return json(400, { ok: false, error: 'path and content are required' });
+          if (Buffer.byteLength(body.content, 'utf8') > EDIT_MAX) return json(400, { ok: false, error: 'file is over the 1 MB editing limit' });
+          const r = writeFileText(l2Dir, body.path, body.content);
+          if (!r.ok) return json(400, { ok: false, error: r.error });
+          noteChange(l2Dir, body.path, 'files: save');
+          return json(200, { ok: true });
+        }
+        if (url.pathname === '/api/files/mkdir' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { path?: string };
+          if (!body.path) return json(400, { ok: false, error: 'path is required' });
+          const r = createFolder(l2Dir, body.path);
+          if (!r.ok) return json(400, { ok: false, error: r.error });
+          noteChange(l2Dir, body.path, 'files: new folder');
+          return json(200, { ok: true });
+        }
+        if (url.pathname === '/api/files/rename' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { from?: string; to?: string };
+          if (!body.from || !body.to) return json(400, { ok: false, error: 'from and to are required' });
+          const r = renamePath(l2Dir, body.from, body.to);
+          if (!r.ok) return json(400, { ok: false, error: r.error });
+          noteChange(l2Dir, body.to, 'files: rename');
+          noteChange(l2Dir, body.from, 'files: rename');
+          return json(200, { ok: true });
+        }
+        if (url.pathname === '/api/files/copy' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { from?: string[]; toDir?: string };
+          if (!Array.isArray(body.from) || !body.from.length || typeof body.toDir !== 'string') return json(400, { ok: false, error: 'from[] and toDir are required' });
+          const r = copyPaths(l2Dir, body.from, body.toDir);
+          if (!r.ok) return json(400, { ok: false, error: r.error });
+          noteChange(l2Dir, body.toDir, 'files: copy');
+          return json(200, { ok: true });
+        }
+        if (url.pathname === '/api/files/delete' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { paths?: string[] };
+          if (!Array.isArray(body.paths) || !body.paths.length) return json(400, { ok: false, error: 'paths[] is required' });
+          const r = deletePaths(l2Dir, body.paths);
+          if (!r.ok) return json(400, { ok: false, error: r.error });
+          for (const p of body.paths) noteChange(l2Dir, p, 'files: delete');
+          return json(200, { ok: true });
+        }
+        if (url.pathname === '/api/files/download' && req.method === 'GET') {
+          const rel = url.searchParams.get('path') ?? '';
+          const resolved = resolveDownload(l2Dir, rel);
+          if (!resolved) return json(404, { ok: false, error: 'not found' });
+          const { abs: target, isDir, name } = resolved;
+          if (!isDir) {
+            res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${name.replace(/"/g, '')}"`, 'Cache-Control': 'no-cache' });
+            return res.end(fs.readFileSync(target));
+          }
+          let entries: ReturnType<typeof collectZipEntries>;
+          try { entries = collectZipEntries(l2Dir, rel); } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'zip failed' }); }
+          if (!entries) return json(404, { ok: false, error: 'not found' });
+          res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name.replace(/"/g, '')}.zip"`, 'Cache-Control': 'no-cache' });
+          return res.end(createZip(entries));
+        }
         if (url.pathname === '/api/versioning/log' && req.method === 'GET') {
           const limit = Math.min(Number(url.searchParams.get('limit') ?? 20) || 20, 200);
+          if (url.searchParams.get('detailed') === '1') {
+            return json(200, { ok: true, entries: await readVersionLogDetailed(l2Dir, limit) });
+          }
           return json(200, { ok: true, entries: await readVersionLog(l2Dir, limit) });
+        }
+        // Time Travel operations (Fidelity Step 7, D-F-2): previews are
+        // reads; travel and revert are admin actions executed here —
+        // travel hard-resets with the old head preserved, revert lands
+        // as a new commit. Both rescan modules afterwards: the world
+        // they describe may have changed under the window.
+        if (url.pathname === '/api/versioning/preview-travel' && req.method === 'GET') {
+          const preview = await previewTravel(l2Dir, url.searchParams.get('hash') ?? '');
+          return preview ? json(200, { ok: true, preview }) : json(404, { ok: false, error: 'commit not found' });
+        }
+        if (url.pathname === '/api/versioning/preview-revert' && req.method === 'GET') {
+          const preview = await previewRevert(l2Dir, url.searchParams.get('hash') ?? '');
+          return preview ? json(200, { ok: true, preview }) : json(404, { ok: false, error: 'commit not found' });
+        }
+        if (url.pathname === '/api/versioning/travel' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { hash?: string };
+          const r = await travelTo(l2Dir, body.hash ?? '');
+          if (!r.ok) return json(400, { ok: false, error: r.error });
+          await host.scan().catch(() => undefined);
+          return json(200, { ok: true, head: r.head, preservedHead: r.preservedHead });
+        }
+        if (url.pathname === '/api/versioning/revert' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { hash?: string };
+          const r = await revertCommit(l2Dir, body.hash ?? '');
+          if (!r.ok) return json(400, { ok: false, error: r.error });
+          await host.scan().catch(() => undefined);
+          return json(200, { ok: true, head: r.head });
         }
         if (url.pathname === '/api/versioning/file' && req.method === 'GET') {
           const rel = url.searchParams.get('path') ?? '';
@@ -427,6 +624,46 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           try { return json(200, { ok: true, space: SPACES.create(body.id, body.title ?? body.id, { icon: body.icon, color: body.color, instructions: body.instructions }) }); }
           catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'create failed' }); }
         }
+        // Space import (Fidelity Step 7 — the Share pair to the ZIP
+        // export): the raw ZIP body lands as a new space. Entry names
+        // are confined per-entry (no `..`, no absolutes), the archive
+        // must hold exactly one top folder containing space.yaml, and
+        // an id collision suffixes rather than overwriting.
+        if (url.pathname === '/api/spaces/import' && req.method === 'POST') {
+          const raw = await readRawBody(req);
+          const buf = (req.headers['content-type'] ?? '').includes('json')
+            ? Buffer.from((JSON.parse(raw.toString('utf8')) as { zipBase64?: string }).zipBase64 ?? '', 'base64')
+            : raw;
+          if (buf.length > 25_000_000) return json(400, { ok: false, error: 'archive is over the 25 MB import limit' });
+          let entries: ReturnType<typeof readZip>;
+          try { entries = readZip(buf); } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'not a zip archive' }); }
+          const tops = new Set(entries.map((e) => e.name.split('/')[0]));
+          if (tops.size !== 1) return json(400, { ok: false, error: 'the archive must contain exactly one space folder' });
+          const top = [...tops][0];
+          if (!entries.some((e) => e.name === `${top}/space.yaml`)) return json(400, { ok: false, error: 'no space.yaml in the archive — not a space export' });
+          let total = 0;
+          for (const e of entries) {
+            total += e.data.length;
+            if (total > 50_000_000) return json(400, { ok: false, error: 'the archive expands past 50 MB' });
+            if (e.name.split('/').some((s) => s === '..' || s === '')) return json(400, { ok: false, error: `unsafe entry name: ${e.name}` });
+          }
+          let id = top.toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+/, '');
+          if (!SPACE_ID_RE.test(id)) return json(400, { ok: false, error: 'the folder name cannot become a space id' });
+          let candidate = id;
+          for (let n = 2; SPACES.read(candidate) && n < 100; n++) candidate = `${id}-${n}`;
+          id = candidate;
+          const destRoot = path.join(l2Dir, 'spaces', id);
+          for (const e of entries) {
+            const rel = e.name.slice(top.length + 1);
+            if (!rel) continue;
+            const dest = path.join(destRoot, rel);
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            fs.writeFileSync(dest, e.data);
+          }
+          noteChange(l2Dir, `spaces/${id}`, 'spaces: import');
+          const space = SPACES.read(id);
+          return space ? json(200, { ok: true, space }) : json(500, { ok: false, error: 'import wrote files but the space does not read back' });
+        }
         const spaceMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)$/);
         if (spaceMatch && req.method === 'GET') {
           const space = SPACES.read(spaceMatch[1]);
@@ -436,10 +673,11 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           return SPACES.remove(spaceMatch[1]) ? json(200, { ok: true }) : json(404, { ok: false, error: 'space not found' });
         }
         if (spaceMatch && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { title?: string; instructions?: string };
+          const body = JSON.parse(await readBody(req)) as { title?: string; instructions?: string; icon?: string; color?: string };
           let space = null;
           if (typeof body.title === 'string') space = SPACES.rename(spaceMatch[1], body.title);
           if (typeof body.instructions === 'string') space = SPACES.setInstructions(spaceMatch[1], body.instructions) ?? space;
+          if (typeof body.icon === 'string' || typeof body.color === 'string') space = SPACES.setMeta(spaceMatch[1], body) ?? space;
           return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
         }
         const widgetMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)\/widgets\/([a-z0-9][a-z0-9-_]*)$/);
@@ -481,20 +719,22 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           return json(200, { ok: true, benches: BENCHES.list() });
         }
         if (url.pathname === '/api/benches' && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { title?: string };
+          const body = JSON.parse(await readBody(req)) as { title?: string; icon?: unknown; color?: unknown };
           try {
-            return json(200, { ok: true, bench: BENCHES.create(body.title ?? '') });
+            return json(200, { ok: true, bench: BENCHES.create(body.title ?? '', body.icon, body.color) });
           } catch (err) {
             return json(400, { ok: false, error: err instanceof Error ? err.message : 'bench create failed' });
           }
         }
         const benchMatch = url.pathname.match(/^\/api\/benches\/([^/]+)$/);
         if (benchMatch && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { moduleId?: string | null };
+          // One update door: binding (the original field) plus the
+          // Step 11 identity/lifecycle fields.
+          const body = JSON.parse(await readBody(req)) as { moduleId?: string | null; title?: unknown; icon?: unknown; color?: unknown; archived?: unknown };
           try {
-            return json(200, { ok: true, bench: BENCHES.bind(benchMatch[1], body.moduleId ?? null) });
+            return json(200, { ok: true, bench: BENCHES.update(benchMatch[1], body) });
           } catch (err) {
-            return json(400, { ok: false, error: err instanceof Error ? err.message : 'bind failed' });
+            return json(400, { ok: false, error: err instanceof Error ? err.message : 'bench update failed' });
           }
         }
         if (benchMatch && req.method === 'DELETE') {
@@ -513,9 +753,38 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
             return json(400, { ok: false, error: err instanceof Error ? err.message : 'brief write failed' });
           }
         }
+        // Attachments (Fidelity Pass Step 3): the user's own files, via
+        // his UI (admin hands — the consent gate governs the agent's
+        // tools, not the admin's uploads). Stored under L2 `uploads/`;
+        // the agent reads them with its own gated tools.
+        if (url.pathname === '/api/uploads' && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { name?: string; contentBase64?: string };
+          const rawName = typeof body.name === 'string' ? path.basename(body.name) : '';
+          if (!rawName || rawName.startsWith('.')) return json(400, { ok: false, error: 'a file name is required' });
+          if (typeof body.contentBase64 !== 'string' || !body.contentBase64) return json(400, { ok: false, error: 'contentBase64 required' });
+          const data = Buffer.from(body.contentBase64, 'base64');
+          if (data.length === 0) return json(400, { ok: false, error: 'empty file' });
+          if (data.length > 5_000_000) return json(400, { ok: false, error: 'file too large (5 MB cap)' });
+          const dir = path.join(l2Dir, 'uploads');
+          fs.mkdirSync(dir, { recursive: true });
+          const stored = `${Date.now().toString(36)}-${rawName.replace(/[^\w.\-]+/g, '_')}`;
+          fs.writeFileSync(path.join(dir, stored), data);
+          return json(200, { ok: true, attachment: { name: rawName, path: `uploads/${stored}`, size: data.length } });
+        }
         if (url.pathname === '/api/chat' && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { sessionId?: string; message?: string; spaceId?: string; benchId?: string };
+          const body = JSON.parse(await readBody(req)) as { sessionId?: string; message?: string; spaceId?: string; benchId?: string; attachments?: { name?: string; path?: string }[] };
           if (typeof body.message !== 'string' || body.message.length === 0) return json(400, { ok: false, error: 'message required' });
+          // Attachment refs are honored only for real files under L2 uploads/.
+          const attachments: { name: string; path: string; size: number }[] = [];
+          if (Array.isArray(body.attachments)) {
+            const upRoot = path.resolve(l2Dir, 'uploads');
+            for (const a of body.attachments.slice(0, 8)) {
+              if (typeof a?.path !== 'string' || typeof a?.name !== 'string') continue;
+              const full = path.resolve(l2Dir, a.path);
+              if (!full.startsWith(upRoot + path.sep) || !fs.existsSync(full)) continue;
+              attachments.push({ name: a.name, path: a.path, size: fs.statSync(full).size });
+            }
+          }
           // A bench's chat is the bench's own engine session: adopt
           // the recorded session when the client doesn't name one,
           // and record the session the turn actually ran in.
@@ -531,8 +800,8 @@ export function createServer(l1Dir = L1_DIR, l2Dir = L2_DIR): http.Server {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
           const emit = (ev: TurnEvent) => { try { res.write(`data: ${JSON.stringify(ev)}\n\n`); } catch { /* client gone */ } };
           const result = await runTurn(
-            { cfg, l1Dir, l2Dir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id) },
-            { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId },
+            { cfg, l1Dir, l2Dir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(l2Dir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id) },
+            { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);
           try { res.write(`data: ${JSON.stringify({ type: 'result', ...result })}\n\n`); } catch { /* client gone */ }

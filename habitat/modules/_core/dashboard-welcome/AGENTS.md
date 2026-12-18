@@ -4,8 +4,22 @@ The real port of v1's `dashboard_welcome` (Phase 3 Step 5, replacing
 the 2B scaffold card): the panel at the head of the dashboard offering
 one-click installs of the bundled demo spaces — Daily News, Crypto
 Dashboard, Retro Arcade — with v1's titles, descriptions, icon colors,
-and layouts. The dismiss preference is window-local
-(`localStorage: ca2-welcome-hidden`), as v1's was a dashboard pref.
+and layouts.
+
+- **Dismiss is config-backed (Fidelity Step 4).** The hidden preference
+  lives in the core profile record (`welcomeHidden` in `profile.json`,
+  via `GET/POST /api/profile`) — v1 kept it server-side in
+  `~/config/dashboard.yaml`, and the localStorage version is retired.
+  The restore control is this module's `bar_start` contribution
+  (`toggle.ts`): it appears in the shell header's cluster only while
+  the panel is hidden. Panel and toggle stay in sync through the
+  record plus the `ca2-welcome-changed` window event.
+- The panel's form is v1's: pill-grid examples (icon chip in the
+  example's color, title only — descriptions ride the tooltip), the
+  "Demo Spaces" section title, and the circular chrome dismiss. The
+  example `icon` field rides `examples/index.json` alongside
+  `iconColor` (it was dropped in the Phase 3 index generation and
+  restored in Step 4).
 
 - `examples/` is v1's payload copied verbatim (each example's
   `space.yaml` + widget YAMLs), plus a generated `index.json` the

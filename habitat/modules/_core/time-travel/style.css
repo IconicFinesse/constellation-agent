@@ -1,18 +1,76 @@
-/* Time Travel — all selectors prefixed .tt- (house rule). */
-.tt-root { display: flex; flex-direction: column; gap: 10px; }
-.tt-layout { display: grid; grid-template-columns: minmax(240px, 1fr) 2fr; gap: 12px; align-items: start; }
-@media (max-width: 720px) { .tt-layout { grid-template-columns: 1fr; } }
-.tt-list { display: flex; flex-direction: column; gap: 2px; max-height: 600px; overflow: auto; }
-.tt-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); padding: 7px 10px; cursor: pointer; text-align: left; }
-.tt-row:hover { border-color: var(--sky); }
-.tt-row-subject { font-size: 13px; }
-.tt-row-meta { color: var(--ink-dim); font-size: 11px; }
-.tt-detail { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-height: 120px; }
-.tt-subject { margin: 0 0 8px; font-size: 14px; }
-.tt-file { display: block; background: transparent; border: none; color: var(--sky); cursor: pointer; font-size: 12px; padding: 2px 0; text-align: left; }
+/* Time Travel (Fidelity Step 7) — all selectors prefixed .tt- (house
+   rule). v1's composition: the giant title, glass panels, the
+   node-and-line timeline, action-colored file pills, the modal diff
+   with four line classes. */
+.tt-root { display: flex; flex-direction: column; gap: 14px; }
+.tt-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.tt-title { margin: 0; font-size: clamp(2rem, 5vw, 4.2rem); letter-spacing: -0.07em; line-height: 1; }
+.tt-subtitle { margin: 0; color: var(--color-text-secondary); max-width: 26rem; text-align: right; }
+@media (max-width: 720px) { .tt-subtitle { text-align: left; } }
+.tt-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border: 1px solid rgba(121, 237, 216, 0.28); background: rgba(121, 237, 216, 0.08); border-radius: 14px; padding: 10px 14px; }
+.tt-banner x-icon { color: #79edd8; }
+.tt-panels { display: grid; grid-template-columns: minmax(280px, 1fr) 2fr; gap: 14px; align-items: start; }
+@media (max-width: 860px) { .tt-panels { grid-template-columns: 1fr; } }
+.tt-panel { border: 1px solid var(--color-border-soft); border-radius: 1.45rem; background: linear-gradient(145deg, rgba(255, 255, 255, 0.055), transparent 42%), rgba(8, 17, 31, 0.72); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.04); padding: 14px; }
+.tt-side-tools { display: flex; gap: 8px; margin-bottom: 10px; }
+.tt-filter { flex: 1; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 10px; padding: 7px 11px; font: inherit; min-width: 0; }
+.tt-date { color: var(--color-text-secondary); font-size: 0.82rem; }
+.tt-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 9px; padding: 6px 12px; cursor: pointer; font: inherit; }
+.tt-btn:hover:not(:disabled) { border-color: var(--color-border-strong); }
+.tt-btn:disabled { opacity: .45; cursor: not-allowed; }
+.tt-btn.primary { background: var(--color-accent-primary-soft); border-color: var(--color-border-strong); }
+.tt-btn x-icon { font-size: 18px; }
+.tt-list { display: flex; flex-direction: column; max-height: 640px; overflow: auto; }
+/* Rows are flex:none: as <button> flex items in this column they
+   otherwise shrink below their content height when the list is long,
+   clipping each row to its first line (subject + file pills vanish
+   while staying in the accessibility tree) — Parity Batch 12. */
+.tt-row { position: relative; display: flex; flex: none; gap: 12px; background: transparent; border: none; border-radius: 10px; color: var(--color-text-primary); padding: 8px 8px 14px; cursor: pointer; text-align: left; font: inherit; }
+.tt-row:hover { background: rgba(255, 255, 255, 0.03); }
+.tt-row.selected { background: var(--color-accent-primary-soft); }
+.tt-node { position: relative; flex: none; width: 0.74rem; height: 0.74rem; border-radius: 50%; background: #8ec7ff; box-shadow: 0 0 0 0.28rem rgba(142, 199, 255, 0.15); margin-top: 5px; }
+.tt-node.current { background: #79edd8; box-shadow: 0 0 0 0.28rem rgba(121, 237, 216, 0.16); }
+.tt-node::after { content: ''; position: absolute; left: 50%; top: calc(100% + 0.28rem); transform: translateX(-50%); width: 2px; height: 44px; background: linear-gradient(180deg, rgba(142, 199, 255, 0.35), transparent); }
+.tt-row:last-child .tt-node::after { display: none; }
+.tt-row-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.tt-row-time { display: flex; gap: 8px; align-items: center; }
+.tt-rel { font-size: 0.98rem; font-weight: 750; color: #8ec7ff; }
+.tt-rel.current { color: #79edd8; }
+.tt-current-pill { font-size: 0.66rem; text-transform: uppercase; letter-spacing: .06em; border: 1px solid rgba(121, 237, 216, 0.28); color: #79edd8; border-radius: 999px; padding: 1px 8px; }
+.tt-row-subject { font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-pills { display: flex; flex-wrap: wrap; gap: 4px; max-height: 3.4rem; overflow: hidden; }
+.tt-pill { height: 1.08rem; display: inline-flex; align-items: center; border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 0 7px; font-size: 10.5px; color: var(--color-text-secondary); white-space: nowrap; }
+.tt-pill.st-A { border-color: #78e3a0; color: #78e3a0; }
+.tt-pill.st-M { border-color: #8ec7ff; color: #8ec7ff; }
+.tt-pill.st-D { border-color: #ff9aa8; color: #ff9aa8; }
+.tt-pill.more { border-style: dashed; }
+.tt-pager { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 10px; }
+.tt-page-label { color: var(--color-text-secondary); font-size: 12.5px; }
+.tt-detail { min-height: 200px; }
+.tt-detail-subject { margin: 0 0 6px; font-size: 1.15rem; word-break: break-word; }
+.tt-detail-meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--color-text-secondary); font-size: 13px; }
+.tt-hash { font-family: ui-monospace, monospace; color: var(--color-text-primary); }
+.tt-count { border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 1px 9px; font-size: 11.5px; }
+.tt-count.st-A { border-color: #78e3a0; color: #78e3a0; }
+.tt-count.st-M { border-color: #8ec7ff; color: #8ec7ff; }
+.tt-count.st-D { border-color: #ff9aa8; color: #ff9aa8; }
+.tt-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.tt-detail-files { margin-top: 16px; display: flex; flex-direction: column; gap: 2px; }
+.tt-detail-files h3 { margin: 0 0 6px; font-size: 0.95rem; }
+.tt-file { display: flex; gap: 8px; align-items: center; background: transparent; border: none; color: var(--color-ice); cursor: pointer; font-size: 12.5px; padding: 3px 0; text-align: left; font: inherit; }
 .tt-file:hover { text-decoration: underline; }
-.tt-diff { margin: 10px 0 0; font-size: 12px; line-height: 1.5; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
-.tt-add { color: #7ee2a8; }
-.tt-del { color: #ff9a9a; }
-.tt-ctx { color: var(--ink-dim); }
-.tt-note { color: var(--ink-dim); font-size: 13px; }
+.tt-diff { margin: 10px 0 0; font-size: 12px; line-height: 1.55; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.tt-add { color: #bfffd3; background: rgba(120, 227, 160, 0.12); }
+.tt-del { color: #ffd2d9; background: rgba(255, 154, 168, 0.10); }
+.tt-hunk { color: #ffe2a3; background: rgba(255, 214, 128, 0.09); }
+.tt-meta { color: #8ec7ff; }
+.tt-ctx { color: var(--color-text-secondary); }
+.tt-note { color: var(--color-text-secondary); font-size: 13px; }
+.tt-err { color: var(--color-status-danger); }
+.tt-modal-back { position: fixed; inset: 0; z-index: 60; background: rgba(4, 8, 16, 0.55); backdrop-filter: blur(8px); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px 16px; overflow: auto; }
+.tt-modal-back[hidden] { display: none; }
+.tt-modal-card { width: 920px; max-width: 100%; background: #0c1626; border: 1px solid var(--color-border-strong); border-radius: 1.2rem; padding: 18px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); }
+.tt-modal-card h3 { margin: 0 0 10px; }
+.tt-preview-files { margin: 8px 0; padding-left: 4px; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.tt-modal-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.tt-tech { font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--color-text-secondary); }

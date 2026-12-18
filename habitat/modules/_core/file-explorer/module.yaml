@@ -1,6 +1,6 @@
 title: Files
-icon: 🗀
-description: Browse the writable layer — modules, spaces, authoring kit, and the engine's records. Read-only by design; writes ride the agent's gated tools.
+icon: "folder_open"
+description: The full file manager over the writable layer — browse, create, edit, rename, copy, move, delete, and download (folders as ZIP).
 view: view.html
 store: store.ts
 surfaces:

@@ -19,6 +19,11 @@ export interface SkillEntry {
   id: string;
   name: string;
   description: string;
+  /** Where the skill sits in a turn (Fidelity Step 8): 2.0 has exactly
+   *  one placement — the catalog rides the transient context and the
+   *  body is read on demand. Stated on the entry so the contract is
+   *  visible in the data, the way v1's front matter stated it. */
+  placement: 'transient';
   /** Set when the skill could not be read as a skill; it is listed
    *  (so the failure is visible) but never catalogued to the agent. */
   error?: string;
@@ -51,12 +56,12 @@ export class SkillsStore {
       try {
         const fm = parseSkillFrontMatter(readFileSync(file, 'utf8'));
         if (!fm.description) {
-          entries.push({ id, name: fm.name ?? id, description: '', error: 'front matter has no description — the catalog cannot describe this skill' });
+          entries.push({ id, name: fm.name ?? id, description: '', placement: 'transient', error: 'front matter has no description — the catalog cannot describe this skill' });
         } else {
-          entries.push({ id, name: fm.name ?? id, description: fm.description });
+          entries.push({ id, name: fm.name ?? id, description: fm.description, placement: 'transient' });
         }
       } catch (err) {
-        entries.push({ id, name: id, description: '', error: err instanceof Error ? err.message : 'unreadable' });
+        entries.push({ id, name: id, description: '', placement: 'transient', error: err instanceof Error ? err.message : 'unreadable' });
       }
     }
     return entries;

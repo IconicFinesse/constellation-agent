@@ -1,17 +1,23 @@
 # _core/documentation — module notes
 
-The documentation module (Phase 3 Step 7). v1's module carried 20
-documents about the v1 system; porting them verbatim would document
-a system that no longer runs, so 2.0's set is written fresh for this
-system — seven documents (overview, module contract, authoring,
-spaces and widgets, skills, engine and trail, safety model) — and
-the *machinery*
-is the port: a docs tree inside the module, an index, a reader.
+The documentation module (Phase 3 Step 7; Fidelity Step 8 grew the
+library and the renderer). v1's module carried 20 documents about
+the v1 system; porting them verbatim would document a system that
+no longer runs, so 2.0's set is written fresh for this system — and
+the *machinery* is the port: a docs tree inside the module, an
+index, a reader.
 
 - Docs live in `docs/` with `docs/index.json` as the table of
-  contents (path, title, group). Add a document = add the file and
-  one index line.
-- Rendering is escape-first markdown (headings, lists, code, inline
-  code/bold/em) — document text can never become live markup.
+  contents (path, title, group, description). Add a document = add
+  the file and one index line. The library stands at 13 documents in
+  four groups (Start here / Building / How it works / Reference).
+- Rendering is the shared marked-backed renderer with the sentinel
+  discipline (`markdown.ts`, copied from the agent module): escape
+  before the parser, restore after — document text can never become
+  live markup, but full markdown renders (links, tables,
+  blockquotes, h4–h6). Links to sibling docs (`docs/<name>.md`)
+  open in the reader; other links keep the renderer's safety rules.
 - Keeping these docs TRUE is part of changing the system: when a
-  contract changes, its document changes in the same commit.
+  contract changes, its document changes in the same commit. (Step 8
+  caught its own example: the test-call route is `/api/test/call`,
+  not a provider-namespaced path — verified against the router.)

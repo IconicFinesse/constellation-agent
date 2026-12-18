@@ -34,44 +34,163 @@
   --exec-bg: #0c1626;
   --exec-pane: #09131f;
   --tile: #17263c;
+  /* Fidelity Pass Step 1: v1's alias + backdrop tokens (colors.css, verbatim)
+     and the two names Brauk's modules made canonical in practice. */
+  --color-background: var(--color-canvas);
+  --color-surface: var(--color-surface-1);
+  --color-surface-subtle: var(--color-surface-2);
+  --color-border: var(--color-border-soft);
+  --color-text: var(--color-text-primary);
+  --color-text-muted: var(--color-text-secondary);
+  --color-primary: var(--color-accent-primary-strong);
+  --color-success: var(--color-status-success);
+  --color-warning: var(--color-status-warning);
+  --color-danger: var(--color-status-danger);
+  --color-overlay: var(--color-layer-overlay);
+  --color-layer-overlay: rgba(2, 7, 17, 0.68);
+  --color-backdrop-glow-primary: rgba(148, 188, 255, 0.18);
+  --color-backdrop-glow-secondary: rgba(121, 237, 216, 0.14);
+  --color-backdrop-glow-depth: rgba(59, 95, 172, 0.26);
+  --color-backdrop-star-strong: rgba(255, 255, 255, 0.76);
+  --color-backdrop-star-soft: rgba(255, 255, 255, 0.26);
+  --color-backdrop-star-accent: rgba(148, 188, 255, 0.48);
+  --color-backdrop-star-halo: rgba(255, 255, 255, 0.12);
+  --color-backdrop-star-halo-accent: rgba(148, 188, 255, 0.16);
+  --color-ice: #9ad8ff;
+  --color-hold: #ffc56f;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; color: var(--color-text-primary); font: 15px/1.5 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+html, body { margin: 0; padding: 0; color: var(--color-text-primary); font: 15px/1.5 "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+html { scrollbar-width: thin; scrollbar-color: rgba(168, 186, 219, 0.28) transparent; }
+* { scrollbar-width: thin; scrollbar-color: rgba(168, 186, 219, 0.28) transparent; }
 body {
   background: linear-gradient(180deg, var(--color-canvas-elevated) 0%, var(--color-canvas) 52%, var(--color-canvas-deep) 100%);
   min-height: 100vh;
 }
-/* Nebula glow (static, package §1.2 layer 1) */
-body::before {
-  content: ""; position: fixed; inset: -6%; z-index: 0; pointer-events: none; opacity: 0.64;
-  transform: rotate(-6deg) scale(1.08);
-  background:
-    radial-gradient(ellipse 46% 38% at 22% 18%, rgba(118, 241, 186, 0.13), transparent 70%),
-    radial-gradient(ellipse 55% 45% at 78% 12%, rgba(148, 188, 255, 0.16), transparent 70%),
-    radial-gradient(ellipse 40% 34% at 64% 82%, rgba(121, 237, 216, 0.11), transparent 70%),
-    radial-gradient(ellipse 70% 55% at 50% 55%, rgba(59, 95, 172, 0.22), transparent 75%);
+/* Backdrop (Fidelity Pass Step 1): v1's layered starfield, ported from
+   _core/visual/canvas/space-canvas.css — five star layers (deep/far/mid/
+   near/close) with per-layer scale, opacity and drift, plus the glow layer,
+   on fixed viewport layers behind the app. The DOM lives in index.html
+   (.space-backdrop). Shooting-star trails are Step 2 frame work. */
+.space-backdrop {
+  --space-backdrop-scale: 1;
+  --space-backdrop-speed-multiplier: 2;
+  --space-backdrop-scene-top: calc(-360px * var(--space-backdrop-scale));
+  --space-backdrop-scene-left: calc(-320px * var(--space-backdrop-scale));
+  --space-backdrop-scene-width: max(calc(2400px * var(--space-backdrop-scale)), calc(100vw + (1120px * var(--space-backdrop-scale))));
+  --space-backdrop-scene-height: max(calc(2000px * var(--space-backdrop-scale)), calc(100vh + (1040px * var(--space-backdrop-scale))));
+  position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0;
 }
-/* Starfield (static — §6 Q1 default; five v1 layers as dot tiles) */
-body::after {
-  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+.space-backdrop-layer {
+  --space-layer-drift-x: 0px; --space-layer-drift-y: 0px; --space-layer-duration: 1s;
+  --space-layer-repeat: 0px; --space-layer-render-scale: 1; --space-layer-rotate: 0deg; --space-layer-scale: 1;
+  position: absolute; top: var(--space-backdrop-scene-top); left: var(--space-backdrop-scene-left);
+  width: var(--space-backdrop-scene-width); height: var(--space-backdrop-scene-height);
+  pointer-events: none; background-position: 0 0; background-repeat: repeat;
+  transform: translate3d(0, 0, 0) rotate(var(--space-layer-rotate)) scale(calc(var(--space-layer-scale) * var(--space-layer-render-scale)));
+  transform-origin: center;
+}
+.space-backdrop-stars {
+  --space-layer-render-scale: var(--space-backdrop-scale);
+  background-size: var(--space-layer-repeat) var(--space-layer-repeat);
+  backface-visibility: hidden; will-change: transform;
+  animation: space-backdrop-drift calc(var(--space-layer-duration) / var(--space-backdrop-speed-multiplier)) linear infinite;
+}
+.space-backdrop-glow {
+  --space-layer-rotate: -6deg; --space-layer-scale: 1.08; opacity: 0.64; background-repeat: no-repeat; animation: none;
+  background:
+    radial-gradient(calc(520px * var(--space-backdrop-scale)) calc(280px * var(--space-backdrop-scale)) at calc(1300px * var(--space-backdrop-scale)) calc(770px * var(--space-backdrop-scale)), rgba(118, 241, 186, 0.13) 0%, transparent 76%),
+    radial-gradient(calc(760px * var(--space-backdrop-scale)) calc(560px * var(--space-backdrop-scale)) at calc(500px * var(--space-backdrop-scale)) calc(540px * var(--space-backdrop-scale)), rgba(148, 188, 255, 0.16) 0%, transparent 74%),
+    radial-gradient(calc(640px * var(--space-backdrop-scale)) calc(500px * var(--space-backdrop-scale)) at calc(2100px * var(--space-backdrop-scale)) calc(500px * var(--space-backdrop-scale)), rgba(121, 237, 216, 0.11) 0%, transparent 74%),
+    radial-gradient(calc(1280px * var(--space-backdrop-scale)) calc(780px * var(--space-backdrop-scale)) at calc(1300px * var(--space-backdrop-scale)) calc(1320px * var(--space-backdrop-scale)), rgba(59, 95, 172, 0.22) 0%, transparent 76%);
+}
+.space-backdrop-stars-deep { --space-layer-drift-x: 216.3px; --space-layer-drift-y: 216.3px; --space-layer-duration: 260s; --space-layer-repeat: 208px; --space-layer-scale: 1.04; opacity: 0.36;
   background-image:
-    radial-gradient(1.18px 1.18px at 22px 34px, rgba(255,255,255,0.76) 50%, transparent 51%),
-    radial-gradient(0.9px 0.9px at 130px 90px, rgba(148,188,255,0.48) 50%, transparent 51%),
-    radial-gradient(0.7px 0.7px at 240px 160px, rgba(255,255,255,0.26) 50%, transparent 51%),
-    radial-gradient(0.55px 0.55px at 70px 190px, rgba(255,255,255,0.26) 50%, transparent 51%),
-    radial-gradient(1px 1px at 300px 60px, rgba(255,255,255,0.76) 50%, transparent 51%),
-    radial-gradient(0.44px 0.44px at 180px 240px, rgba(148,188,255,0.48) 50%, transparent 51%);
-  background-size: 340px 280px, 340px 280px, 340px 280px, 340px 280px, 340px 280px, 340px 280px;
+    radial-gradient(circle at 24px 30px, var(--color-backdrop-star-soft) 0 0.55px, transparent 1.18px),
+    radial-gradient(circle at 96px 72px, var(--color-backdrop-star-soft) 0 0.46px, transparent 1.1px),
+    radial-gradient(circle at 158px 126px, var(--color-backdrop-star-soft) 0 0.52px, transparent 1.16px),
+    radial-gradient(circle at 52px 166px, var(--color-backdrop-star-soft) 0 0.5px, transparent 1.12px),
+    radial-gradient(circle at 187px 44px, var(--color-backdrop-star-soft) 0 0.48px, transparent 1.08px),
+    radial-gradient(circle at 128px 188px, var(--color-backdrop-star-soft) 0 0.44px, transparent 1.04px),
+    radial-gradient(circle at 204px 168px, var(--color-backdrop-star-soft) 0 0.5px, transparent 1.12px); }
+.space-backdrop-stars-far { --space-layer-drift-x: 244.1px; --space-layer-drift-y: 244.1px; --space-layer-duration: 170s; --space-layer-repeat: 226px; --space-layer-scale: 1.08; opacity: 0.56;
+  background-image:
+    radial-gradient(circle at 28px 22px, var(--color-backdrop-star-soft) 0 0.68px, transparent 1.3px),
+    radial-gradient(circle at 92px 84px, var(--color-backdrop-star-strong) 0 0.82px, transparent 1.5px),
+    radial-gradient(circle at 146px 44px, var(--color-backdrop-star-soft) 0 0.64px, transparent 1.24px),
+    radial-gradient(circle at 188px 134px, var(--color-backdrop-star-soft) 0 0.58px, transparent 1.18px),
+    radial-gradient(circle at 64px 168px, var(--color-backdrop-star-accent) 0 0.76px, transparent 1.4px),
+    radial-gradient(circle at 206px 198px, var(--color-backdrop-star-soft) 0 0.62px, transparent 1.22px),
+    radial-gradient(circle at 118px 206px, var(--color-backdrop-star-soft) 0 0.66px, transparent 1.28px),
+    radial-gradient(circle at 222px 84px, var(--color-backdrop-star-strong) 0 0.72px, transparent 1.36px); }
+.space-backdrop-stars-mid { --space-layer-drift-x: 264.2px; --space-layer-drift-y: 264.2px; --space-layer-duration: 118s; --space-layer-repeat: 238px; --space-layer-scale: 1.11; opacity: 0.62;
+  background-image:
+    radial-gradient(circle at 26px 24px, var(--color-backdrop-star-soft) 0 0.74px, transparent 1.34px),
+    radial-gradient(circle at 74px 102px, var(--color-backdrop-star-strong) 0 0.9px, transparent 1.58px),
+    radial-gradient(circle at 126px 48px, var(--color-backdrop-star-soft) 0 0.68px, transparent 1.28px),
+    radial-gradient(circle at 182px 138px, var(--color-backdrop-star-accent) 0 0.84px, transparent 1.48px),
+    radial-gradient(circle at 56px 184px, var(--color-backdrop-star-soft) 0 0.7px, transparent 1.3px),
+    radial-gradient(circle at 154px 198px, var(--color-backdrop-star-strong) 0 0.78px, transparent 1.42px),
+    radial-gradient(circle at 214px 76px, var(--color-backdrop-star-soft) 0 0.72px, transparent 1.34px),
+    radial-gradient(circle at 228px 210px, var(--color-backdrop-star-soft) 0 0.66px, transparent 1.26px); }
+.space-backdrop-stars-near { --space-layer-drift-x: 298.7px; --space-layer-drift-y: 298.7px; --space-layer-duration: 82s; --space-layer-repeat: 262px; --space-layer-scale: 1.14; opacity: 0.76;
+  background-image:
+    radial-gradient(circle at 36px 28px, var(--color-backdrop-star-halo) 0 2.2px, transparent 5.5px),
+    radial-gradient(circle at 36px 28px, var(--color-backdrop-star-strong) 0 0.96px, transparent 1.72px),
+    radial-gradient(circle at 136px 88px, var(--color-backdrop-star-halo-accent) 0 2.5px, transparent 6px),
+    radial-gradient(circle at 136px 88px, var(--color-backdrop-star-accent) 0 1.04px, transparent 1.82px),
+    radial-gradient(circle at 84px 182px, var(--color-backdrop-star-halo) 0 2.3px, transparent 5.6px),
+    radial-gradient(circle at 84px 182px, var(--color-backdrop-star-strong) 0 0.92px, transparent 1.68px),
+    radial-gradient(circle at 196px 148px, var(--color-backdrop-star-strong) 0 0.84px, transparent 1.5px); }
+.space-backdrop-stars-close { --space-layer-drift-x: 358.7px; --space-layer-drift-y: 358.7px; --space-layer-duration: 62s; --space-layer-repeat: 304px; --space-layer-scale: 1.18; opacity: 0.86;
+  background-image:
+    radial-gradient(circle at 52px 44px, var(--color-backdrop-star-halo) 0 3px, transparent 7.3px),
+    radial-gradient(circle at 52px 44px, var(--color-backdrop-star-strong) 0 1.08px, transparent 1.88px),
+    radial-gradient(circle at 186px 164px, var(--color-backdrop-star-halo-accent) 0 3.2px, transparent 7.8px),
+    radial-gradient(circle at 186px 164px, var(--color-backdrop-star-accent) 0 1.18px, transparent 2px),
+    radial-gradient(circle at 226px 78px, var(--color-backdrop-star-halo) 0 2.8px, transparent 7px),
+    radial-gradient(circle at 226px 78px, var(--color-backdrop-star-strong) 0 1.04px, transparent 1.82px),
+    radial-gradient(circle at 122px 228px, var(--color-backdrop-star-halo) 0 2.7px, transparent 6.8px),
+    radial-gradient(circle at 122px 228px, var(--color-backdrop-star-strong) 0 0.98px, transparent 1.74px); }
+@keyframes space-backdrop-drift {
+  from { transform: translate3d(0, 0, 0) rotate(var(--space-layer-rotate)) scale(calc(var(--space-layer-scale) * var(--space-layer-render-scale))); }
+  to { transform: translate3d(calc(var(--space-layer-drift-x) * var(--space-layer-render-scale)), calc(var(--space-layer-drift-y) * var(--space-layer-render-scale)), 0) rotate(var(--space-layer-rotate)) scale(calc(var(--space-layer-scale) * var(--space-layer-render-scale))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .space-backdrop-stars { animation: none; }
+  .space-backdrop-trail, .space-backdrop-trail.is-active { animation: none; opacity: 0; }
+}
+/* Shooting-star trails (Fidelity Pass Step 2; space-canvas.css values).
+   main.ts spawns .space-backdrop-trail elements into the trails layer. */
+.space-backdrop-trails { position: absolute; top: var(--space-backdrop-scene-top); left: var(--space-backdrop-scene-left); width: var(--space-backdrop-scene-width); height: var(--space-backdrop-scene-height); pointer-events: none; overflow: hidden; }
+.space-backdrop-trail {
+  --space-trail-angle: 24deg; --space-trail-distance-x: 36vmax; --space-trail-distance-y: 14vmax;
+  --space-trail-duration: 1200ms; --space-trail-length: 10rem;
+  position: absolute; top: 20%; left: 20%;
+  width: calc(var(--space-trail-length) * var(--space-backdrop-scale)); height: calc(2px * var(--space-backdrop-scale));
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.03) 28%, rgba(148, 188, 255, 0.18) 56%, rgba(255, 255, 255, 0.96) 100%);
+  transform-origin: right center; opacity: 0; will-change: transform, opacity;
+}
+.space-backdrop-trail.is-active { animation: space-backdrop-trail-flight var(--space-trail-duration) linear forwards; }
+@keyframes space-backdrop-trail-flight {
+  0%, 11% { opacity: 0; transform: translate3d(0, 0, 0) rotate(var(--space-trail-angle)) scaleX(0.16); }
+  18% { opacity: 0; transform: translate3d(0, 0, 0) rotate(var(--space-trail-angle)) scaleX(0.24); }
+  42% { opacity: 0.95; transform: translate3d(calc(var(--space-trail-distance-x) * 0.58), calc(var(--space-trail-distance-y) * 0.58), 0) rotate(var(--space-trail-angle)) scaleX(1); }
+  100% { opacity: 0; transform: translate3d(var(--space-trail-distance-x), var(--space-trail-distance-y), 0) rotate(var(--space-trail-angle)) scaleX(0.38); }
 }
 #app { position: relative; z-index: 1; }
 ::selection { background: var(--color-accent-primary-soft); }
-:focus-visible { outline: 2px solid var(--space-card-focus-ring); outline-offset: 2px; border-radius: 6px; }
+:focus-visible { outline: 2px solid rgba(148, 188, 255, 0.42); outline-offset: 2px; border-radius: 6px; }
+/* v1's shadowless-glass rule: depth comes from blur, borders and gradients,
+   never painted shadows (visual/index.css, Fidelity Pass Step 2). */
+body :where(*, *::before, *::after) { box-shadow: none !important; text-shadow: none !important; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: rgba(168, 186, 219, 0.28); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(168, 186, 219, 0.42); border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-button { background: rgba(18, 29, 51, 0.68); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 0.55rem 1.15rem; min-height: 2.4rem; cursor: pointer; font-size: 14px; line-height: 1.1; transition: background 120ms ease, border-color 120ms ease, color 120ms ease; }
+button { background: rgba(18, 29, 51, 0.68); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 0.72rem 1.15rem; min-height: 2.7rem; cursor: pointer; font-size: 14px; line-height: 1.1; transition: background 120ms ease, border-color 120ms ease, color 120ms ease; }
 button:hover { background: rgba(24, 37, 64, 0.78); border-color: var(--color-border-strong); }
 button.primary { background: linear-gradient(135deg, #7ddcff, #94bcff); color: var(--color-accent-ink); border-color: transparent; font-weight: 650; }
 button.primary:hover { background: linear-gradient(135deg, #8fe6ff, #a8c9ff); border-color: transparent; }
@@ -82,34 +201,55 @@ a { color: var(--color-accent-primary); }
 
 /* sign-in — the handshake (popover spec §1.4) */
 .signin { position: relative; max-width: 400px; margin: 12vh auto; border: 1px solid var(--color-border-soft); border-radius: 18px; padding: 28px;
-  background: radial-gradient(circle at top left, rgba(138, 206, 255, 0.18), transparent 34%), linear-gradient(180deg, rgba(7, 16, 29, 0.98), rgba(10, 20, 36, 0.95));
-  box-shadow: 0 18px 50px rgba(1, 5, 14, 0.42), inset 0 1px 0 rgba(203, 233, 255, 0.1); }
+  background: radial-gradient(circle at top left, rgba(138, 206, 255, 0.18), transparent 34%), linear-gradient(180deg, rgba(7, 16, 29, 0.98), rgba(10, 20, 36, 0.95)); }
 .signin h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
 .signin p { color: var(--color-text-secondary); margin: 0 0 18px; }
 .signin form { display: flex; flex-direction: column; gap: 10px; }
 .signin .err { color: var(--color-status-danger); min-height: 1.2em; }
 
-/* shell — glass chrome (§1.4) */
-.shell { display: flex; flex-direction: column; height: 100vh; }
-.topbar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--color-surface-glass); backdrop-filter: blur(18px) saturate(1.08); -webkit-backdrop-filter: blur(18px) saturate(1.08); border-bottom: 1px solid rgba(168, 186, 219, 0.14); }
-.topbar .title { font-weight: 650; letter-spacing: .02em; }
-.topbar .spacer { flex: 1; }
-.topbar .who { color: var(--color-text-tertiary); font-size: 13px; }
-.view-btn.active { background: var(--color-accent-primary-soft); border-color: var(--color-border-strong); color: var(--color-accent-primary); }
+/* shell — the floating frame (Fidelity Pass Step 2; v1 onscreen_menu +
+   router). The header is a fixed, centered glass pill the content scrolls
+   beneath; the document scrolls; the stage is a centered 84rem column. */
+:root { --router-shell-start-clearance: calc(env(safe-area-inset-top) + clamp(34px, 4.2vw, 43px)); }
 .badge { background: var(--color-status-warning); color: var(--color-accent-ink); border-radius: 999px; padding: 0 7px; margin-left: 7px; font-size: 12px; font-weight: 700; }
-.body { display: flex; flex: 1; min-height: 0; }
-.sidebar { width: 264px; border-right: 1px solid rgba(168, 186, 219, 0.14); background: var(--color-surface-glass); backdrop-filter: blur(18px) saturate(1.08); -webkit-backdrop-filter: blur(18px) saturate(1.08); padding: 14px; overflow-y: auto; }
-.sidebar h2, .panel-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .15em; color: var(--color-text-secondary); display: flex; align-items: center; gap: 12px; }
-.sidebar h2::after, .panel-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(121, 194, 255, 0.42), transparent); }
-.panel-title { max-width: 760px; margin: 0 auto 12px; font-size: 13px; }
-.new-session { width: 100%; margin-bottom: 14px; }
-.session-item { display: block; width: 100%; text-align: left; background: var(--color-surface-1); border: 1px solid var(--space-card-border); border-radius: 16px; padding: 9px 12px; margin-bottom: 6px; color: var(--color-text-primary); min-height: 0; transition: background 140ms ease, border-color 140ms ease; }
-.session-item:hover { background: var(--color-surface-2); border-color: var(--space-card-border-strong); }
-.session-item.active { background: var(--color-accent-primary-soft); border-color: var(--color-border-strong); }
-.session-item .sid { font-size: 12px; color: var(--color-text-tertiary); }
+.panel-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .15em; color: var(--color-text-secondary); display: flex; align-items: center; gap: 12px; max-width: 760px; margin: 0 auto 12px; }
+.panel-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(121, 194, 255, 0.42), transparent); }
+
+.onscreen-menu { position: fixed; inset: 0 0 auto 0; z-index: 300; pointer-events: none; display: flex; justify-content: center; }
+.menu-bar { pointer-events: auto; position: relative; width: min(100%, 56rem); height: calc(env(safe-area-inset-top) + 42px); padding: env(safe-area-inset-top) 10px 0; display: flex; align-items: center; gap: 4px; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; background: linear-gradient(180deg, rgba(9, 19, 32, 0.34), rgba(12, 23, 39, 0.26) 58%, rgba(14, 26, 43, 0.22)); backdrop-filter: blur(10px) saturate(1.02); -webkit-backdrop-filter: blur(10px) saturate(1.02); }
+.menu-bar::before { content: ""; position: absolute; left: 24px; right: 24px; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(126, 203, 255, 0.82), rgba(181, 236, 255, 0.94), rgba(126, 203, 255, 0.82), transparent); }
+/* A space is open: the pill's left side belongs to the space header
+   cluster (v1) — the dashboard's bar_start fragments stand down. */
+.menu-bar.space-open .bar-start x-extension > *:not(.spaces-header-cluster) { display: none; }
+@media (max-width: 860px) { .menu-bar { width: min(100%, 48rem); } }
+.menu-wordmark { font-weight: 650; letter-spacing: .02em; font-size: 14px; padding: 0 8px; white-space: nowrap; }
+.menu-spacer { flex: 1; }
+.menu-btn { position: relative; background: transparent; border: none; min-height: 36px; min-width: 36px; padding: 6px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--color-text-primary); cursor: pointer; }
+.menu-btn:hover { background: #142238; }
+.menu-btn x-icon { font-size: 22px; }
+.menu-badge { position: absolute; top: 1px; right: 1px; background: var(--color-status-warning); color: var(--color-accent-ink); border-radius: 999px; padding: 0 6px; font-size: 11px; font-weight: 700; line-height: 1.5; }
+.onscreen-menu-panel { position: absolute; top: calc(100% + 8px); right: 8px; min-width: 220px; border-radius: 18px; border: 1px solid var(--color-border-soft); background: radial-gradient(circle at top left, rgba(138, 206, 255, 0.14), transparent 42%), linear-gradient(180deg, rgba(6, 15, 28, 0.98), rgba(10, 21, 36, 0.95)); padding: 8px; opacity: 0; transform: scale(0.96); transform-origin: top right; pointer-events: none; transition: opacity 160ms ease, transform 160ms ease; }
+.onscreen-menu-panel.open { opacity: 1; transform: scale(1); pointer-events: auto; }
+.onscreen-menu-panel .frame-link { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; border-radius: 12px; color: var(--color-text-primary); text-decoration: none; font-size: 0.92rem; font-weight: 600; }
+.onscreen-menu-panel .frame-link:hover { background: rgba(24, 37, 64, 0.6); }
+.onscreen-menu-panel .frame-link x-icon { font-size: 20px; color: var(--color-accent-primary); }
+.onscreen-menu-panel x-extension { display: flex; flex-direction: column; }
+.menu-panel-sep { height: 1px; background: var(--color-border-soft); margin: 6px 4px; }
+.menu-identity { padding: 4px 12px 2px; color: var(--color-text-tertiary); font-size: 12px; }
+
+.citizen-root { position: fixed; inset: 0; z-index: 400; pointer-events: none; }
+.router-stage { position: relative; z-index: 1; overflow-x: clip; }
+.router-stage-inner { width: min(100%, 84rem); margin: 0 auto; padding: var(--router-shell-start-clearance) 18px 48px; }
+.stage-bleed { width: 100vw; margin-left: calc(50% - 50vw); }
+
+/* Toasts (v1 visual/chrome/toast): the window's transient voice. */
+.space-toast-stack { position: fixed; right: 1rem; bottom: 1rem; z-index: 1400; width: min(24rem, calc(100vw - 2rem)); display: flex; flex-direction: column; gap: 8px; }
+.space-toast { border-radius: 1rem; background: var(--color-surface-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--color-border-soft); padding: 12px 14px; font-size: 14px; color: var(--color-text-primary); animation: toast-in 140ms ease; }
+.space-toast.success { border-color: rgba(124, 228, 176, 0.45); }
+.space-toast.error { border-color: rgba(255, 141, 152, 0.45); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* thread (§1.6 — the human gets a card; the agent speaks in the open) */
-.maincol { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .thread-scroll { flex: 1; overflow-y: auto; padding: 18px; }
 .thread { max-width: 52rem; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .msg { white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
@@ -135,7 +275,6 @@ a { color: var(--color-accent-primary); }
 .error-box { border: 1px solid rgba(255, 141, 152, 0.4); color: var(--color-status-danger); background: rgba(255, 141, 152, 0.06); border-radius: 12px; padding: 10px 14px; }
 
 /* holds + approvals (§3.6 — warning family: paused, awaiting you) */
-.holds-panel { flex: 1; overflow-y: auto; padding: 18px; }
 .hold-card { max-width: 760px; margin: 0 auto 10px; background: var(--space-card-bg-strong); border: 1px solid var(--color-status-warning); border-radius: 16px; padding: 16px 18px; }
 .hold-name { font-weight: 650; margin-bottom: 4px; }
 .hold-meta { color: var(--color-text-secondary); font-size: 13px; word-break: break-all; }
@@ -160,8 +299,6 @@ a { color: var(--color-accent-primary); }
 .key-form input { flex: 1; min-width: 220px; }
 
 @media (max-width: 700px) {
-  .body { flex-direction: column; }
-  .sidebar { width: 100%; border-right: none; border-bottom: 1px solid rgba(168, 186, 219, 0.14); max-height: 32vh; }
   .msg.user { max-width: 96%; }
   .msg.assistant { max-width: 100%; }
 }
@@ -174,26 +311,21 @@ a { color: var(--color-accent-primary); }
    than restating values. A module's own style.css loads globally after
    this file — prefix your selectors with your module's root class.
    ========================================================================== */
-.modules-layout { display: flex; gap: 16px; align-items: flex-start; }
-.module-nav { min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
-.module-nav h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--color-text-tertiary); }
-.module-link { text-align: left; background: none; border: 1px solid transparent; color: var(--color-text-primary); padding: 6px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
-.module-link:hover:not(:disabled) { background: var(--color-accent-primary-soft); }
-.module-link:disabled { opacity: .45; cursor: default; }
-.module-sub { font-size: 11px; color: var(--color-text-tertiary); padding: 0 10px 6px; }
-.module-stage { flex: 1; min-width: 0; }
+.module-stage { min-width: 0; }
 .module-stage x-extension { display: block; }
-.frame-menu { display: inline-flex; gap: 4px; margin-left: 14px; }
-.frame-menu x-extension { display: inline-flex; gap: 4px; }
-.frame-link { color: var(--color-text-secondary); text-decoration: none; padding: 5px 10px; border-radius: 999px; border: 1px solid transparent; font-size: 13px; }
-.frame-link:hover { color: var(--color-text-primary); background: var(--color-accent-primary-soft); border-color: var(--color-border-soft); }
+
+/* The citizen mount (Fidelity Pass Step 3): a bare full-viewport root for
+   a module that is a floating citizen, not a window (v1's onscreen agent).
+   The host provides no chrome at all; the module renders its own body and
+   opts its interactive parts into pointer events. */
+.citizen-root { position: fixed; inset: 0; z-index: 2147482000; pointer-events: none; }
 
 /* The overlay mount (Phase 2B Step 8): a module's second citizenship.
    Floating and draggable on desktop; a full-screen sheet on phone widths
    (Brauk's settled call, 2026-12-16). */
-.overlay-launcher { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--color-border-strong); background: var(--color-surface-glass); color: var(--color-accent-primary); font-size: 22px; cursor: pointer; backdrop-filter: blur(8px); box-shadow: 0 8px 28px rgba(0,0,0,.45); }
-.overlay-launcher:hover { background: var(--color-accent-primary-soft); }
-.module-overlay { position: fixed; right: 18px; bottom: 82px; z-index: 59; width: min(430px, 94vw); height: min(620px, 82vh); display: flex; flex-direction: column; background: var(--color-surface-glass); border: 1px solid var(--color-border-strong); border-radius: 14px; backdrop-filter: blur(10px); box-shadow: 0 18px 50px rgba(0,0,0,.55); overflow: hidden; }
+.overlay-launcher { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: 68px; height: 68px; padding: 0; background: transparent; border: none; cursor: pointer; }
+.overlay-launcher img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.module-overlay { position: fixed; right: 18px; bottom: 96px; z-index: 59; width: min(430px, 94vw); height: min(620px, 82vh); display: flex; flex-direction: column; background: var(--color-surface-glass); border: 1px solid var(--color-border-strong); border-radius: 14px; backdrop-filter: blur(10px); overflow: hidden; }
 .module-overlay-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--color-border-soft); color: var(--color-text-secondary); font-size: 12px; letter-spacing: .05em; cursor: grab; user-select: none; touch-action: none; }
 .module-overlay-head:active { cursor: grabbing; }
 .module-overlay-close { background: none; border: none; color: var(--color-text-secondary); cursor: pointer; font: inherit; padding: 2px 6px; }
@@ -202,3 +334,93 @@ a { color: var(--color-accent-primary); }
   .module-overlay { inset: 0; width: auto; height: auto; border-radius: 0; }
   .module-overlay-head { cursor: default; }
 }
+
+/* ==========================================================================
+   THE KIT, COMPLETED (Fidelity Pass Step 1) — v1's shared component layer.
+   Before this step the kit comment above promised classes (.card, .muted)
+   that were never defined, and module CSS referenced a token family
+   (--panel, --ink, --line, --sky) that existed nowhere; the divergence
+   report counted the damage. The classes below are the shared layer every
+   module composes on: define here, never restate per-module. The
+   kit.test.ts suite test fails the build if any shipped module references
+   a token or shared class that exists nowhere.
+   ========================================================================== */
+
+/* Icons: v1's self-hosted Material Symbols (framework/css/google-icons.css,
+   verbatim). Use <x-icon>ligature_name</x-icon> or .material-symbols-outlined. */
+@font-face {
+  font-family: 'Material Symbols Outlined';
+  font-style: normal;
+  font-weight: 400;
+  src: url(/static/google-icons.ttf) format('truetype');
+}
+.material-symbols-outlined,
+x-icon {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  vertical-align: middle;
+  font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* Glass panel — the dashboard/panel surface (v1 panels: rgba(12,18,30,0.56),
+   blur 18px, soft border, radius 18px; shadowless per the visual rules). */
+.card,
+.panel-card {
+  background: rgba(12, 18, 30, 0.56);
+  border: 1px solid var(--color-border-soft);
+  border-radius: 18px;
+  backdrop-filter: blur(18px) saturate(1.08);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+  padding: 18px;
+}
+.panel-card { display: flex; flex-direction: column; gap: 10px; }
+.panel-line { margin: 0; color: var(--color-text-secondary); font-size: 14px; line-height: 1.55; }
+.muted { color: var(--color-text-secondary); }
+
+/* Centered section heading with gradient hairlines (v1 dashboard). */
+/* v1's shared section title (dashboard.css owns it in v1 precisely so
+   launchers don't recreate it; the kit owns it here): centered uppercase
+   text flanked by short hairlines brightening toward the title. The
+   Fidelity Step 4 port replaced the Step 1 approximation with v1's
+   exact grid form. */
+.dashboard-section-title {
+  display: grid;
+  grid-template-columns: clamp(2.8rem, 10vw, 7rem) auto clamp(2.8rem, 10vw, 7rem);
+  justify-content: center; align-items: center;
+  gap: clamp(0.72rem, 1.8vw, 1.1rem);
+  width: 100%; margin: 0.35rem 0 0;
+  font-size: clamp(1.3rem, 2vw, 1.65rem); line-height: 1.05;
+  letter-spacing: 0.18em; text-transform: uppercase; text-align: center; font-weight: 600;
+  color: var(--color-text-primary);
+}
+.dashboard-section-title::before,
+.dashboard-section-title::after {
+  content: ""; display: block; width: 100%; height: 1px; transform: translateY(0.04em);
+}
+.dashboard-section-title::before {
+  background: linear-gradient(90deg, transparent 0%, rgba(68, 130, 210, 0.04) 26%, rgba(83, 158, 245, 0.16) 58%, rgba(121, 194, 255, 0.42) 100%);
+  box-shadow: 0 0 6px rgba(92, 170, 255, 0.1);
+}
+.dashboard-section-title::after {
+  background: linear-gradient(90deg, rgba(121, 194, 255, 0.42) 0%, rgba(83, 158, 245, 0.16) 42%, rgba(68, 130, 210, 0.04) 74%, transparent 100%);
+  box-shadow: 0 0 6px rgba(92, 170, 255, 0.1);
+}
+
+/* v1 button class names (visual/actions/buttons.css family), mapped onto
+   the window's button treatments so modules may use either form. */
+.primary-button { background: linear-gradient(135deg, #7ddcff, #94bcff); color: var(--color-accent-ink); border-color: transparent; font-weight: 650; }
+.primary-button:hover { background: linear-gradient(135deg, #8fe6ff, #a8c9ff); border-color: transparent; }
+.secondary-button { background: rgba(18, 29, 51, 0.68); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); }
+.confirm-button { background: rgba(255, 141, 152, 0.10); border-color: rgba(255, 141, 152, 0.18); color: var(--color-status-danger); }
+.confirm-button:hover { background: rgba(255, 141, 152, 0.16); border-color: rgba(255, 141, 152, 0.28); }

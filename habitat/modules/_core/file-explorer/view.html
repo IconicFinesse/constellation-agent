@@ -1,7 +1,15 @@
 <section class="files-root">
-  <nav class="files-crumbs" data-role="crumbs"></nav>
-  <div class="files-layout">
-    <div class="files-list" data-role="list"></div>
-    <pre class="files-preview" data-role="preview">Select a file to read it.</pre>
+  <div class="files-toolbar">
+    <button class="files-tool" type="button" data-role="up" title="Go to parent folder"><x-icon>arrow_upward</x-icon></button>
+    <button class="files-tool" type="button" data-role="home" title="Go to home folder"><x-icon>home</x-icon></button>
+    <label class="files-pathwrap"><x-icon>folder_open</x-icon><span class="files-pathprefix">L2/</span><input type="text" data-role="path" spellcheck="false" aria-label="Current folder path"></label>
+    <button class="files-tool" type="button" data-role="refresh" title="Refresh current folder"><x-icon>refresh</x-icon></button>
+    <button class="files-tool" type="button" data-role="new-file" title="Create file"><x-icon>note_add</x-icon></button>
+    <button class="files-tool" type="button" data-role="new-folder" title="Create folder"><x-icon>create_new_folder</x-icon></button>
   </div>
+  <div class="files-bar" data-role="clipbar" hidden></div>
+  <div class="files-bar" data-role="selbar" hidden></div>
+  <div class="files-notice" data-role="notice" hidden></div>
+  <div class="files-list" data-role="list" tabindex="0"></div>
+  <div class="files-dialog-back" data-role="dialog" hidden></div>
 </section>

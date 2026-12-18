@@ -84,3 +84,21 @@ export function verifyToken(l1Dir: string, token: string): boolean {
     return false;
   }
 }
+
+/** Change the admin password (Fidelity Step 8): the current password
+ *  must verify; the new one replaces the hash AND rotates the token
+ *  secret, so every existing session token dies — v1's standing note
+ *  ("changing your password will sign you out everywhere") is the
+ *  behavior, not just the copy. */
+export function changePassword(l1Dir: string, current: string, next: string): { ok: true } | { ok: false; error: string } {
+  const auth = readAuth(l1Dir);
+  if (!auth) return { ok: false, error: 'auth is not configured' };
+  if (typeof next !== 'string' || next.length < 8) return { ok: false, error: 'the new password needs at least 8 characters' };
+  if (!verifyPassword(l1Dir, current)) return { ok: false, error: 'the current password does not match' };
+  const updated: AuthFile = {
+    passwordHash: hashPassword(next),
+    tokenSecret: crypto.randomBytes(32).toString('hex'),
+  };
+  fs.writeFileSync(authPath(l1Dir), JSON.stringify(updated), { mode: 0o600 });
+  return { ok: true };
+}

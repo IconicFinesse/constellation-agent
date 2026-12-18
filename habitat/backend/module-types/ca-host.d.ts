@@ -28,6 +28,9 @@ export interface BrokeredApi {
   get<T = unknown>(path: string): Promise<T>;
   post<T = unknown>(path: string, body?: unknown): Promise<T>;
   del<T = unknown>(path: string): Promise<T>;
+  /** Fetch a path as a file download (Fidelity Step 7): the response
+   *  body lands in the browser as `filename`, auth included. */
+  download(path: string, filename: string): Promise<void>;
   moduleFile(rel: string): Promise<string>;
   /** The module's own server-half storage, READ-ONLY (Phase 4):
    *  no argument (or a directory path) lists it; a file path reads
@@ -52,10 +55,19 @@ export interface ModuleStorageRead {
   file: { path: string; content?: string; size?: number; truncated?: boolean; binary?: boolean };
 }
 
+/** The vendored markdown parser (window import map: 'marked'). Module
+ *  stores may import it for rendering; escape before parsing — see the
+ *  agent module's markdown.ts for the sentinel discipline. */
+declare module 'marked' {
+  export const marked: { parse(src: string): string };
+}
+
 export interface ModuleHostApi {
   moduleId: string;
   api: BrokeredApi;
   navigate(route: string): void;
+  /** Show a transient toast (the window's notification voice). */
+  toast(message: string, kind?: 'info' | 'success' | 'error'): void;
 }
 
 export interface ModuleStore {

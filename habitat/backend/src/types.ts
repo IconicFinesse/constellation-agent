@@ -67,6 +67,11 @@ export interface TrailRecord {
   model: string;
   iterations: number;
   prefixDigest: string | null;
+  /** Total wire tokens for the turn (prompt + completion, summed over
+   *  iterations) as reported by the provider; null when the provider
+   *  reported no usage. Absent on records written before Parity
+   *  Batch 13 — readers treat absence as null. */
+  tokens?: number | null;
   steps: TrailStep[];
 }
 
@@ -88,6 +93,7 @@ export function validateTrailRecord(r: unknown): string | null {
   if (typeof rec.model !== 'string') return 'model missing';
   if (typeof rec.iterations !== 'number' || rec.iterations < 0) return 'iterations invalid';
   if (rec.prefixDigest !== null && typeof rec.prefixDigest !== 'string') return 'prefixDigest invalid';
+  if (rec.tokens !== undefined && rec.tokens !== null && (typeof rec.tokens !== 'number' || rec.tokens < 0)) return 'tokens invalid';
   if (!Array.isArray(rec.steps)) return 'steps missing';
   return null;
 }

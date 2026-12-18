@@ -1,14 +1,24 @@
 # _core/skills — module notes
 
-The skills page (Phase 4 Step 4). It renders the core's skills index
-(`GET /api/skills` — front matter only) and reads one skill's full
-text (`GET /api/skills/:id`) into a text-only `<pre>`: skill content
-is agent-facing prose and never becomes live markup here.
+The skills page (Phase 4 Step 4; Fidelity Step 8: parsed rendering
++ placement in the data + the seeded library).
 
 - The catalog the page shows is the same catalog the engine injects
-  into each turn's transient context (names + descriptions). A skill
-  listed with ⚠ has a front-matter problem; it is shown (never
-  silently dropped) but NOT catalogued to the agent.
+  into each turn's transient context (names + descriptions) —
+  catalog-first, body on demand, the stable prefix never touched.
+  Every index entry carries `placement: 'transient'` in the data
+  itself; the page shows it as a chip, the way v1's front matter
+  stated placement as part of a skill's contract.
+- The body reader parses the front matter into a header and renders
+  the markdown body through the shared sentinel renderer
+  (`markdown.ts`): structure renders, raw HTML still never becomes
+  live markup. (This replaced the Phase 4 raw `<pre>`; the safety
+  property is unchanged, the mechanism is the framework's.)
+- A skill listed with ⚠ has a front-matter problem; it is shown
+  (never silently dropped) but NOT catalogued to the agent.
 - This module is a viewer. Skills are authored by the agent in chat
   with the admin's approval (Phase 4 Step 5's flow) and land as
   files under L2 `skills/` — versioned like everything else there.
+  The shipped library seeds from the authoring kit's `skills-seed/`
+  on kit refresh, additively — existing skills are never overwritten
+  (Step 8: development, memory, pdf-report).

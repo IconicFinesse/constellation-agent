@@ -1,14 +1,28 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
+import { renderMarkdown } from './markdown.js';
 
-// The agent module's store — the chat surface, ported from the Phase 2
-// shell (Phase 2B Step 6). The discipline is unchanged: the stream is a
-// preview painted into a scratch bubble; when the turn ends, the thread
-// re-renders from the session record (settled state wins). Tool chips
-// read the backend's TYPED event fields (tool / status / approved) — the
-// contract pinned by the Step 7 fix; never the old name/ok/decision.
+// The agent module's store — the chat surface AND the floating citizen
+// (Fidelity Pass Step 3, restoring v1's onscreen_agent). One store, two
+// mounts: the routed view (the full chat page) and the citizen mount (the
+// avatar + compact/full floating presence, in citizen.html). The
+// discipline is unchanged since Phase 2B: the stream is a preview; the
+// session record is the truth; settled state wins. Tool events read the
+// backend's TYPED fields (tool / status / approved) — never the old
+// name/ok/decision names.
 
-interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string }
-interface ChatMsg { role: string; content: string; tool_calls?: { function: { name: string } }[] }
+interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string; outcome?: string }
+interface AttachmentRef { name: string; path: string; size: number }
+interface ChatMsg {
+  role: string; content: string;
+  tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+  attachments?: AttachmentRef[];
+}
+interface Hold { callId: string; name: string; args: Record<string, unknown>; reason?: string }
+
+const HELMET_URL = '/static/helmet.webp';
+const SESSION_KEY = 'ca2-agent-session';
+const PRESENCE_KEY = 'ca2-agent-presence';
 
 function el(tag: string, cls: string, text?: string): HTMLElement {
   const e = document.createElement(tag);
@@ -17,7 +31,12 @@ function el(tag: string, cls: string, text?: string): HTMLElement {
   return e;
 }
 
-/** Parse an SSE buffer into complete events; returns the remainder. */
+function icon(name: string): HTMLElement {
+  const i = document.createElement('x-icon');
+  i.textContent = name;
+  return i;
+}
+
 function parseSse(buffer: string, emit: (evt: ChatEvent) => void): string {
   let rest = buffer;
   for (;;) {
@@ -31,55 +50,312 @@ function parseSse(buffer: string, emit: (evt: ChatEvent) => void): string {
   }
 }
 
-export function createStore(host: ModuleHostApi): ModuleStore {
-  let root: HTMLElement | null = null;
-  let thread: HTMLElement | null = null;
-  let scroll: HTMLElement | null = null;
-  let input: HTMLTextAreaElement | null = null;
-  let sendBtn: HTMLButtonElement | null = null;
-  let stopBtn: HTMLButtonElement | null = null;
-  let select: HTMLSelectElement | null = null;
-  let currentId: string | null = null;
-  let sending = false;
-  let abortCtl: AbortController | null = null;
+function argSummary(args: Record<string, unknown> | string): string {
+  try {
+    const a = typeof args === 'string' ? (JSON.parse(args) as Record<string, unknown>) : args;
+    for (const k of ['path', 'file', 'query', 'name', 'url', 'command']) {
+      if (typeof a[k] === 'string' && a[k]) return String(a[k]);
+    }
+    const first = Object.values(a).find((v) => typeof v === 'string');
+    return first ? String(first) : '';
+  } catch { return ''; }
+}
 
-  function showEmpty(): void {
-    if (!thread) return;
-    thread.innerHTML = '';
-    thread.appendChild(el('div', 'empty', 'A blank page, a working engine. Say the first thing.'));
+function parseArgs(text: string): Record<string, unknown> {
+  try { const v = JSON.parse(text) as unknown; return typeof v === 'object' && v ? (v as Record<string, unknown>) : {}; } catch { return {}; }
+}
+
+/* ---------------- the execution card (v1 agent-thread) ---------------- */
+
+function executionCard(name: string, argsText: string, resultText: string | null, status: 'running' | 'ok' | 'error' | 'held'): HTMLElement {
+  const card = el('div', `execution-card is-${status}`);
+  const head = el('button', 'execution-head') as HTMLButtonElement;
+  head.type = 'button';
+  const disc = el('span', 'execution-status');
+  disc.appendChild(icon(status === 'ok' ? 'check' : status === 'error' ? 'close' : status === 'held' ? 'pause' : 'progress_activity'));
+  const summary = argSummary(argsText);
+  const title = el('span', 'execution-title', summary ? `${name} — ${summary}` : name);
+  const chev = icon('expand_more');
+  chev.classList.add('execution-chev');
+  head.append(disc, title, chev);
+  const panes = el('div', 'execution-panes hidden');
+  const argsPane = el('div', 'execution-pane');
+  argsPane.appendChild(el('div', 'execution-pane-label', 'Arguments'));
+  const argsPre = el('pre', 'execution-pane-scroll');
+  try { argsPre.textContent = JSON.stringify(JSON.parse(argsText), null, 2); } catch { argsPre.textContent = argsText || '(none)'; }
+  argsPane.appendChild(argsPre);
+  panes.appendChild(argsPane);
+  if (resultText !== null) {
+    const outPane = el('div', 'execution-pane');
+    outPane.appendChild(el('div', 'execution-pane-label', status === 'error' ? 'Error' : 'Output'));
+    const outPre = el('pre', `execution-pane-scroll ${status === 'error' ? 'is-error' : ''}`);
+    outPre.textContent = resultText;
+    outPane.appendChild(outPre);
+    panes.appendChild(outPane);
+  }
+  head.addEventListener('click', () => {
+    panes.classList.toggle('hidden');
+    card.classList.toggle('is-open');
+  });
+  card.append(head, panes);
+  return card;
+}
+
+function setCardStatus(card: HTMLElement, status: 'ok' | 'error' | 'held', durationMs?: number): void {
+  card.classList.remove('is-running', 'is-ok', 'is-error', 'is-held');
+  card.classList.add(`is-${status}`);
+  const disc = card.querySelector('.execution-status');
+  if (disc) { disc.innerHTML = ''; disc.appendChild(icon(status === 'ok' ? 'check' : status === 'error' ? 'close' : 'pause')); }
+  if (durationMs !== undefined) {
+    const title = card.querySelector('.execution-title');
+    if (title && !title.querySelector('.execution-duration')) {
+      const d = el('span', 'execution-duration', ` · ${(durationMs / 1000).toFixed(1)}s`);
+      title.appendChild(d);
+    }
+  }
+}
+
+/* ---------------- message rows ---------------- */
+
+function avatarAccessory(role: string, grouped: boolean): HTMLElement {
+  const acc = el('div', 'message-accessory');
+  if (grouped) { acc.appendChild(el('div', 'message-avatar-spacer')); return acc; }
+  if (role === 'assistant') {
+    const wrap = el('div', 'message-avatar message-avatar-agent');
+    const img = document.createElement('img');
+    img.src = HELMET_URL;
+    img.alt = '';
+    wrap.appendChild(img);
+    acc.appendChild(wrap);
+  } else {
+    const wrap = el('div', 'message-avatar message-avatar-user');
+    wrap.appendChild(icon('person'));
+    acc.appendChild(wrap);
+  }
+  return acc;
+}
+
+function attachmentCards(atts: AttachmentRef[]): HTMLElement {
+  const row = el('div', 'message-attachments');
+  for (const a of atts) {
+    const card = el('div', 'message-attachment');
+    card.appendChild(icon('attach_file'));
+    const meta = el('div', 'message-attachment-meta');
+    meta.appendChild(el('div', 'message-attachment-name', a.name));
+    meta.appendChild(el('div', 'message-attachment-size', a.size >= 1024 ? `${(a.size / 1024).toFixed(1)} KB` : `${a.size} B`));
+    card.appendChild(meta);
+    row.appendChild(card);
+  }
+  return row;
+}
+
+/* ============================ the surface ============================ */
+
+interface SurfaceEls {
+  root: HTMLElement;
+  thread: HTMLElement;
+  scroll: HTMLElement;
+  input: HTMLTextAreaElement;
+  sendBtn: HTMLButtonElement;
+  select: HTMLSelectElement | null;
+  holdbar: HTMLElement;
+  attachrow: HTMLElement;
+  fileInput: HTMLInputElement;
+  footer: HTMLElement | null;
+}
+
+class ChatSurface {
+  private currentId: string | null = null;
+  private sending = false;
+  private abortCtl: AbortController | null = null;
+  private queue: { text: string; files: File[] }[] = [];
+  private pendingFiles: File[] = [];
+  private lastAssistantText = '';
+  onSettled: (() => void) | null = null;
+
+  constructor(private host: ModuleHostApi, private els: SurfaceEls) {
+    try { this.currentId = localStorage.getItem(SESSION_KEY); } catch { /* private mode */ }
   }
 
-  async function renderHistory(id: string): Promise<void> {
-    if (!thread || !scroll) return;
+  get sessionId(): string | null { return this.currentId; }
+  get busy(): boolean { return this.sending; }
+  get latestReply(): string { return this.lastAssistantText; }
+
+  private setSession(id: string | null): void {
+    this.currentId = id;
+    try {
+      if (id) localStorage.setItem(SESSION_KEY, id);
+      else localStorage.removeItem(SESSION_KEY);
+    } catch { /* private mode */ }
+  }
+
+  async init(): Promise<void> {
+    const { input, sendBtn, select, fileInput } = this.els;
+    sendBtn.addEventListener('click', () => {
+      if (this.sending) { this.abortCtl?.abort(); return; }
+      void this.sendFromComposer();
+    });
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); void this.sendFromComposer(); }
+    });
+    this.els.root.querySelector('#agent-new')?.addEventListener('click', () => {
+      if (this.sending) return;
+      this.setSession(null);
+      if (select) select.value = '';
+      this.showEmpty();
+      void this.renderFooter();
+      input.focus();
+    });
+    select?.addEventListener('change', () => {
+      if (this.sending || !select) return;
+      this.setSession(select.value || null);
+      if (this.currentId) void this.renderHistory(this.currentId);
+      else this.showEmpty();
+    });
+    this.els.root.querySelector('#agent-attach')?.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files) this.addFiles([...fileInput.files]);
+      fileInput.value = '';
+    });
+    const dropZone = this.els.scroll;
+    dropZone.addEventListener('dragover', (ev) => { ev.preventDefault(); this.els.root.classList.add('is-drag-active'); });
+    dropZone.addEventListener('dragleave', () => this.els.root.classList.remove('is-drag-active'));
+    dropZone.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      this.els.root.classList.remove('is-drag-active');
+      if (ev.dataTransfer?.files) this.addFiles([...ev.dataTransfer.files]);
+    });
+    await this.refreshSessions();
+    if (this.currentId) await this.renderHistory(this.currentId);
+    else this.showEmpty();
+    await this.renderFooter();
+  }
+
+  private showEmpty(): void {
+    this.els.thread.innerHTML = '';
+    this.els.thread.appendChild(el('div', 'empty', 'Send a message to start the onscreen agent thread.'));
+  }
+
+  /* ---------- attachments ---------- */
+
+  private addFiles(files: File[]): void {
+    this.pendingFiles.push(...files);
+    this.renderAttachRow();
+  }
+
+  private renderAttachRow(): void {
+    const row = this.els.attachrow;
+    row.innerHTML = '';
+    row.classList.toggle('hidden', this.pendingFiles.length === 0);
+    this.pendingFiles.forEach((f, i) => {
+      const chip = el('span', 'attach-chip');
+      chip.appendChild(icon('attach_file'));
+      chip.appendChild(el('span', '', f.name));
+      const x = el('button', 'attach-chip-x', '✕') as HTMLButtonElement;
+      x.type = 'button';
+      x.addEventListener('click', () => { this.pendingFiles.splice(i, 1); this.renderAttachRow(); });
+      chip.appendChild(x);
+      row.appendChild(chip);
+    });
+  }
+
+  private async uploadPending(): Promise<AttachmentRef[]> {
+    const refs: AttachmentRef[] = [];
+    for (const f of this.pendingFiles) {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(new Error('read failed'));
+        r.readAsDataURL(f);
+      });
+      const { attachment } = await this.host.api.post<{ attachment: AttachmentRef }>('/api/uploads', {
+        name: f.name, contentBase64: dataUrl.split(',')[1] ?? '',
+      });
+      refs.push(attachment);
+    }
+    this.pendingFiles = [];
+    this.renderAttachRow();
+    return refs;
+  }
+
+  /* ---------- history rendering ---------- */
+
+  async renderHistory(id: string): Promise<void> {
+    const { thread, scroll } = this.els;
     thread.innerHTML = '';
     let history: ChatMsg[] = [];
     try {
-      const { session } = await host.api.get<{ session: { history: ChatMsg[] } }>(`/api/sessions/${encodeURIComponent(id)}`);
+      const { session } = await this.host.api.get<{ session: { history: ChatMsg[] } }>(`/api/sessions/${encodeURIComponent(id)}`);
       history = session.history;
     } catch {
       thread.appendChild(el('div', 'empty', 'Could not load that session record.'));
       return;
     }
-    if (!history.length) thread.appendChild(el('div', 'empty', 'This session has no messages yet.'));
-    for (const msg of history) {
-      if (msg.role === 'tool') {
-        thread.appendChild(el('div', 'msg tool', `tool result — ${msg.content.slice(0, 280)}`));
-        continue;
+    if (!history.length) { this.showEmpty(); return; }
+    let prevRole = '';
+    let i = 0;
+    this.lastAssistantText = '';
+    while (i < history.length) {
+      const msg = history[i];
+      if (msg.role === 'tool') { i++; continue; } // consumed by pairing below
+      if (msg.role !== 'user' && msg.role !== 'assistant') { i++; continue; }
+      const row = el('div', `message-row ${msg.role}`);
+      row.appendChild(avatarAccessory(msg.role, prevRole === msg.role));
+      const stack = el('div', 'message-stack');
+      if (msg.role === 'user') {
+        const bubble = el('div', 'message-bubble');
+        bubble.appendChild(document.createTextNode(msg.content));
+        stack.appendChild(bubble);
+        if (msg.attachments?.length) stack.appendChild(attachmentCards(msg.attachments));
+      } else {
+        if (msg.content) {
+          stack.appendChild(renderMarkdown(msg.content));
+          this.lastAssistantText = msg.content;
+        }
+        if (msg.tool_calls?.length) {
+          const results = new Map<string, ChatMsg>();
+          let j = i + 1;
+          while (j < history.length && history[j].role === 'tool') {
+            if (history[j].tool_call_id) results.set(history[j].tool_call_id!, history[j]);
+            j++;
+          }
+          const group = el('div', 'tool-run-group');
+          for (const call of msg.tool_calls) {
+            const res = results.get(call.id);
+            group.appendChild(executionCard(
+              call.function.name, call.function.arguments,
+              res ? res.content : null,
+              res ? 'ok' : 'held', // no result on record: the call never settled
+            ));
+          }
+          stack.appendChild(group);
+          i = j - 1;
+        }
+        const actions = el('div', 'assistant-message-actions');
+        const copy = el('button', 'assistant-message-action') as HTMLButtonElement;
+        copy.type = 'button';
+        copy.title = 'Copy message';
+        copy.appendChild(icon('content_copy'));
+        copy.addEventListener('click', () => {
+          void navigator.clipboard?.writeText(msg.content).then(() => this.host.toast('Copied', 'success')).catch(() => {});
+        });
+        actions.appendChild(copy);
+        stack.appendChild(actions);
       }
-      if (msg.role !== 'user' && msg.role !== 'assistant') continue;
-      const box = el('div', `msg ${msg.role}`);
-      box.appendChild(el('div', 'role', msg.role));
-      box.appendChild(document.createTextNode(msg.content));
-      if (msg.tool_calls?.length) box.appendChild(el('div', 'role', `→ ${msg.tool_calls.map((t) => t.function.name).join(', ')}`));
-      thread.appendChild(box);
+      row.appendChild(stack);
+      thread.appendChild(row);
+      prevRole = msg.role;
+      i++;
     }
     scroll.scrollTop = scroll.scrollHeight;
+    void this.renderFooter(history);
   }
 
-  async function refreshSessions(selectId?: string): Promise<void> {
+  private async refreshSessions(selectId?: string): Promise<void> {
+    const select = this.els.select;
     if (!select) return;
     let sessions: string[] = [];
-    try { sessions = (await host.api.get<{ sessions: string[] }>('/api/sessions')).sessions; } catch { /* leave as-is */ }
+    try { sessions = (await this.host.api.get<{ sessions: string[] }>('/api/sessions')).sessions; } catch { /* leave as-is */ }
     select.innerHTML = '';
     const fresh = document.createElement('option');
     fresh.value = '';
@@ -91,157 +367,522 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       o.textContent = id;
       select.appendChild(o);
     }
-    select.value = selectId ?? currentId ?? '';
+    select.value = selectId ?? this.currentId ?? '';
   }
 
-  async function doSend(): Promise<void> {
-    if (!input || !thread || !scroll || !sendBtn || !stopBtn) return;
-    const text = input.value.trim();
-    if (!text || sending) return;
-    sending = true;
-    input.value = '';
-    sendBtn.classList.add('hidden');
-    stopBtn.classList.remove('hidden');
+  private footerGen = 0;
 
+  private async renderFooter(history?: ChatMsg[]): Promise<void> {
+    const footer = this.els.footer;
+    if (!footer) return;
+    // Serialize by generation: init and renderHistory both call this,
+    // and interleaved runs around the provider fetch used to append
+    // two footer rows (the parity campaign's double-row nit, 2026-12-17).
+    const gen = ++this.footerGen;
+    let model = '';
+    try { model = (await this.host.api.get<{ model: string }>('/api/admin/provider')).model; } catch { /* footer is furniture */ }
+    if (gen !== this.footerGen) return; // superseded while fetching
+    footer.innerHTML = '';
+    let tokens = 0;
+    if (history) for (const m of history) tokens += Math.ceil((m.content?.length ?? 0) / 4);
+    const info = el('span', 'agent-footer-info', [model, tokens ? `≈${tokens.toLocaleString()} tokens of history` : ''].filter(Boolean).join(' · '));
+    footer.appendChild(info);
+    footer.appendChild(el('span', 'agent-footer-spacer'));
+    const mk = (iconName: string, title: string, fn: () => void): HTMLButtonElement => {
+      const b = el('button', 'agent-footer-btn') as HTMLButtonElement;
+      b.type = 'button';
+      b.title = title;
+      b.appendChild(icon(iconName));
+      b.addEventListener('click', fn);
+      return b;
+    };
+    footer.appendChild(mk('tune', 'Settings', () => this.host.navigate('#/m/_core/settings')));
+    footer.appendChild(mk('info', 'About the agent', () => this.host.navigate('#/m/_core/agent-page')));
+    footer.appendChild(mk('restart_alt', 'New session', () => {
+      if (this.sending) return;
+      this.setSession(null);
+      if (this.els.select) this.els.select.value = '';
+      this.showEmpty();
+      void this.renderFooter();
+    }));
+  }
+
+  /* ---------- the holds bar (v1's consent presentation) ---------- */
+
+  private async showHoldBar(callId: string, tool: string): Promise<void> {
+    const bar = this.els.holdbar;
+    let hold: Hold | undefined;
+    try {
+      const { holds } = await this.host.api.get<{ holds: Hold[] }>('/api/holds');
+      hold = holds.find((h) => h.callId === callId);
+    } catch { /* fall back to the event's own facts */ }
+    const args = hold?.args ?? {};
+    const target = argSummary(args) || tool;
+    const verbs: Record<string, string> = { file_delete: 'Delete', file_write: 'Write', file_read: 'Read', run_code: 'Run', web_read: 'Fetch' };
+    const verb = verbs[tool] ?? 'Allow';
+    bar.innerHTML = '';
+    bar.classList.remove('hidden');
+    const text = el('div', 'holdbar-text');
+    text.appendChild(document.createTextNode(`${verb} `));
+    const strong = el('strong', '', target);
+    text.appendChild(strong);
+    text.appendChild(document.createTextNode('? Nothing has been changed yet.'));
+    const actions = el('div', 'holdbar-actions');
+    const cancel = el('button', 'holdbar-btn', 'Cancel') as HTMLButtonElement;
+    const confirm = el('button', 'holdbar-btn confirm', verb) as HTMLButtonElement;
+    const decide = async (approved: boolean) => {
+      cancel.disabled = true; confirm.disabled = true;
+      try { await this.host.api.post(`/api/holds/${encodeURIComponent(callId)}/decide`, { approved }); } catch { /* the trail will say */ }
+      bar.classList.add('hidden');
+    };
+    cancel.addEventListener('click', () => void decide(false));
+    confirm.addEventListener('click', () => void decide(true));
+    actions.append(cancel, confirm);
+    bar.append(text, actions);
+    this.els.scroll.scrollTop = this.els.scroll.scrollHeight;
+  }
+
+  private hideHoldBar(): void {
+    this.els.holdbar.classList.add('hidden');
+    this.els.holdbar.innerHTML = '';
+  }
+
+  /* ---------- sending ---------- */
+
+  async sendFromComposer(): Promise<void> {
+    const text = this.els.input.value.trim();
+    const files = [...this.pendingFiles];
+    if (!text && !files.length) return;
+    this.els.input.value = '';
+    this.pendingFiles = [];
+    this.renderAttachRow();
+    await this.send(text || '(see attachments)', files);
+  }
+
+  /** Send with explicit text/files — the citizen's compact pill and the
+   *  queue ride this too. While a turn runs, sends QUEUE (v1 behavior). */
+  async send(text: string, files: File[] = []): Promise<void> {
+    if (this.sending) {
+      this.queue.push({ text, files });
+      const row = el('div', 'message-row user');
+      row.appendChild(avatarAccessory('user', false));
+      const stack = el('div', 'message-stack');
+      const bubble = el('div', 'message-bubble is-queued');
+      bubble.appendChild(document.createTextNode(text));
+      stack.appendChild(bubble);
+      stack.appendChild(el('div', 'message-queued-state', 'queued'));
+      row.appendChild(stack);
+      this.els.thread.appendChild(row);
+      this.els.scroll.scrollTop = this.els.scroll.scrollHeight;
+      return;
+    }
+    this.sending = true;
+    this.setSendState(true);
+    const { thread, scroll } = this.els;
     thread.querySelector('.empty')?.remove();
-    const userBox = el('div', 'msg user');
-    userBox.appendChild(el('div', 'role', 'user'));
-    userBox.appendChild(document.createTextNode(text));
-    thread.appendChild(userBox);
-    const live = el('div', 'msg assistant live');
-    const chips = el('div', 'chips');
-    const liveText = el('div', 'live-text');
-    live.append(chips, liveText);
+
+    let attachments: AttachmentRef[] = [];
+    if (files.length) {
+      this.pendingFiles = files;
+      try { attachments = await this.uploadPending(); }
+      catch { this.host.toast('Attachment upload failed — sending without it', 'error'); }
+    }
+
+    const userRow = el('div', 'message-row user');
+    userRow.appendChild(avatarAccessory('user', false));
+    const userStack = el('div', 'message-stack');
+    const userBubble = el('div', 'message-bubble');
+    userBubble.appendChild(document.createTextNode(text));
+    userStack.appendChild(userBubble);
+    if (attachments.length) userStack.appendChild(attachmentCards(attachments));
+    userRow.appendChild(userStack);
+    thread.appendChild(userRow);
+
+    // The live area: segments in event order — text runs and execution
+    // cards interleave chronologically, the way the turn actually went.
+    const live = el('div', 'live-area');
     thread.appendChild(live);
+    const progress = el('div', 'turn-progress-row');
+    const spin = el('span', 'turn-progress-spin');
+    spin.appendChild(icon('progress_activity'));
+    const progressLabel = el('span', '', 'Thinking…');
+    progress.append(spin, progressLabel);
+    live.appendChild(progress);
     scroll.scrollTop = scroll.scrollHeight;
 
-    let deltaBuf = '';
+    let textSeg: HTMLElement | null = null;
+    let textBuf = '';
     let rafPending = false;
-    const flush = () => {
-      rafPending = false;
-      liveText.textContent = deltaBuf;
-      if (scroll) scroll.scrollTop = scroll.scrollHeight;
-    };
-    const chipByCall = new Map<string, HTMLElement>();
-    const holdChipByCall = new Map<string, HTMLElement>();
-    let turnSessionId: string | null = currentId;
+    const cardByCall = new Map<string, HTMLElement>();
+    let turnSessionId: string | null = this.currentId;
     let errorShown = '';
 
-    abortCtl = new AbortController();
+    const flush = () => {
+      rafPending = false;
+      if (textSeg) textSeg.textContent = textBuf;
+      scroll.scrollTop = scroll.scrollHeight;
+    };
+    const openTextSeg = (): HTMLElement => {
+      if (!textSeg) {
+        const row = el('div', 'message-row assistant');
+        row.appendChild(avatarAccessory('assistant', false));
+        const stack = el('div', 'message-stack');
+        textSeg = el('div', 'live-text');
+        stack.appendChild(textSeg);
+        row.appendChild(stack);
+        live.appendChild(row);
+      }
+      return textSeg;
+    };
+
+    this.abortCtl = new AbortController();
     let sseBuffer = '';
     try {
-      // The current space (set by the spaces module) rides the turn so
-      // its instructions reach the engine's transient context (Phase 3).
       let spaceId: string | null = null;
       try { spaceId = localStorage.getItem('ca2-space'); } catch { /* private mode */ }
       let benchId: string | null = null;
       try { benchId = localStorage.getItem('ca2-bench'); } catch { /* private mode */ }
       const payload: Record<string, unknown> = { message: text };
-      if (currentId) payload.sessionId = currentId;
+      if (this.currentId) payload.sessionId = this.currentId;
       if (spaceId) payload.spaceId = spaceId;
       if (benchId) payload.benchId = benchId;
-      await host.api.stream('/api/chat', payload, (chunk) => {
+      if (attachments.length) payload.attachments = attachments;
+      await this.host.api.stream('/api/chat', payload, (chunk) => {
         sseBuffer += chunk;
         sseBuffer = parseSse(sseBuffer, (evt) => {
-          if (evt.type === 'turn-start' && typeof evt.sessionId === 'string') turnSessionId = evt.sessionId;
-          else if (evt.type === 'delta' && typeof evt.text === 'string') {
-            deltaBuf += evt.text;
+          if (evt.type === 'turn-start' && typeof evt.sessionId === 'string') {
+            turnSessionId = evt.sessionId;
+            this.setSession(turnSessionId);
+          } else if (evt.type === 'assistant-delta' && typeof evt.text === 'string') {
+            progress.remove();
+            openTextSeg();
+            textBuf += evt.text;
             if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
           } else if (evt.type === 'dispatch-start') {
-            const chip = el('span', 'chip', `⏳ ${evt.tool ?? 'tool'}…`);
-            chips.appendChild(chip);
-            if (evt.callId) chipByCall.set(evt.callId, chip);
+            textSeg = null; textBuf = '';
+            const card = executionCard(evt.tool ?? 'tool', '', null, 'running');
+            live.appendChild(card);
+            if (evt.callId) cardByCall.set(evt.callId, card);
+            progressLabel.textContent = `Running ${evt.tool ?? 'tool'}…`;
+            if (!progress.parentElement) live.appendChild(progress);
+            scroll.scrollTop = scroll.scrollHeight;
           } else if (evt.type === 'dispatch') {
-            const chip = (evt.callId && chipByCall.get(evt.callId)) || el('span', 'chip');
-            chip.textContent = `${evt.status === 'ok' ? '✓' : '✗'} ${evt.tool ?? 'tool'}`;
-            chip.classList.add(evt.status === 'ok' ? 'ok' : 'bad');
-            if (!chip.parentElement) chips.appendChild(chip);
+            const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
+            if (card) setCardStatus(card, evt.status === 'ok' ? 'ok' : 'error');
+            progressLabel.textContent = 'Thinking…';
           } else if (evt.type === 'hold') {
-            const chip = el('span', 'chip held');
-            const label = el('span', '', `⏸ held for approval: ${evt.tool ?? 'tool'} `);
-            const okBtn = el('button', 'chip-btn', 'Approve') as HTMLButtonElement;
-            const noBtn = el('button', 'chip-btn', 'Deny') as HTMLButtonElement;
-            const callId = evt.callId ?? '';
-            const decide = async (approved: boolean) => {
-              okBtn.disabled = true; noBtn.disabled = true;
-              try { await host.api.post(`/api/holds/${encodeURIComponent(callId)}/decide`, { approved }); } catch { /* the trail will say */ }
-            };
-            okBtn.addEventListener('click', () => void decide(true));
-            noBtn.addEventListener('click', () => void decide(false));
-            chip.append(label, okBtn, noBtn);
-            chips.appendChild(chip);
-            if (callId) holdChipByCall.set(callId, chip);
-            if (scroll) scroll.scrollTop = scroll.scrollHeight;
+            const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
+            if (card) setCardStatus(card, 'held');
+            void this.showHoldBar(evt.callId ?? '', evt.tool ?? 'tool');
           } else if (evt.type === 'hold-released') {
-            const chip = evt.callId ? holdChipByCall.get(evt.callId) : undefined;
-            if (chip) {
-              chip.classList.remove('held');
-              chip.classList.add(evt.approved ? 'ok' : 'bad');
-              chip.textContent = `${evt.approved ? '✓ approved' : '✗ denied'}: ${evt.tool ?? 'tool'}`;
-            }
+            this.hideHoldBar();
+            const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
+            if (card && !evt.approved) setCardStatus(card, 'error');
+          } else if (evt.type === 'turn-end') {
+            if (evt.outcome && evt.outcome !== 'answered') errorShown = `the turn ended: ${evt.outcome}`;
           } else if (evt.type === 'turn-error') {
             errorShown = evt.error ?? 'the turn failed';
           }
         });
-      }, abortCtl.signal);
+      }, this.abortCtl.signal);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') errorShown = 'The stream broke — check the trail for the record.';
     }
-    abortCtl = null;
+    this.abortCtl = null;
+    progress.remove();
 
-    sending = false;
-    sendBtn.classList.remove('hidden');
-    stopBtn.classList.add('hidden');
+    this.sending = false;
+    this.setSendState(false);
     if (turnSessionId) {
-      currentId = turnSessionId;
-      await renderHistory(turnSessionId);
-      await refreshSessions(turnSessionId);
+      this.setSession(turnSessionId);
+      await this.renderHistory(turnSessionId);
+      await this.refreshSessions(turnSessionId);
     } else {
       live.remove();
-      userBox.remove();
+      userRow.remove();
     }
     if (errorShown) thread.appendChild(el('div', 'error-box', `⚠ ${errorShown}`));
     scroll.scrollTop = scroll.scrollHeight;
-    input.focus();
+    this.onSettled?.();
+    const next = this.queue.shift();
+    if (next) await this.send(next.text, next.files);
   }
 
+  private setSendState(sending: boolean): void {
+    const btn = this.els.sendBtn;
+    btn.classList.toggle('is-stop', sending);
+    btn.innerHTML = '';
+    btn.appendChild(icon(sending ? 'stop' : 'send'));
+    btn.title = sending ? 'Stop' : 'Send';
+  }
+
+  dispose(): void {
+    this.abortCtl?.abort();
+  }
+}
+
+/* ============================ the citizen ============================ */
+
+interface Presence {
+  v?: number;
+  x: number | null; y: number | null;
+  dock: 'left' | 'right';
+  mode: 'compact' | 'full';
+  hiddenEdge: 'left' | 'right' | 'top' | 'bottom' | null;
+  height: number;
+  hintSeen: boolean;
+}
+
+function loadPresence(): Presence {
+  // v2 (visual-parity pass): the rest state is v1's — docked bottom-left
+  // in compact mode. A pre-v2 record resets once to those defaults.
+  const d: Presence = { v: 2, x: null, y: null, dock: 'left', mode: 'compact', hiddenEdge: null, height: 590, hintSeen: false };
+  try {
+    const raw = localStorage.getItem(PRESENCE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Presence>;
+      if (parsed.v === 2) return { ...d, ...parsed };
+    }
+  } catch { /* fresh state */ }
+  return d;
+}
+
+function savePresence(p: Presence): void {
+  try { localStorage.setItem(PRESENCE_KEY, JSON.stringify(p)); } catch { /* private mode */ }
+}
+
+function surfaceEls(root: HTMLElement): SurfaceEls | null {
+  const thread = root.querySelector('#agent-thread');
+  const scroll = root.querySelector('#agent-scroll');
+  const input = root.querySelector('#agent-input');
+  const sendBtn = root.querySelector('#agent-send');
+  const holdbar = root.querySelector('#agent-holdbar');
+  const attachrow = root.querySelector('#agent-attachrow');
+  const fileInput = root.querySelector('#agent-file');
+  if (!thread || !scroll || !input || !sendBtn || !holdbar || !attachrow || !fileInput) return null;
+  return {
+    root, thread: thread as HTMLElement, scroll: scroll as HTMLElement,
+    input: input as HTMLTextAreaElement, sendBtn: sendBtn as HTMLButtonElement,
+    select: root.querySelector('#agent-session-select') as HTMLSelectElement | null,
+    holdbar: holdbar as HTMLElement, attachrow: attachrow as HTMLElement,
+    fileInput: fileInput as HTMLInputElement,
+    footer: root.querySelector('#agent-footer') as HTMLElement | null,
+  };
+}
+
+export function createStore(host: ModuleHostApi): ModuleStore {
+  let surface: ChatSurface | null = null;
   return {
     async mount(stageEl) {
-      root = stageEl;
-      thread = stageEl.querySelector('#agent-thread');
-      scroll = stageEl.querySelector('#agent-scroll');
-      input = stageEl.querySelector('#agent-input');
-      sendBtn = stageEl.querySelector('#agent-send');
-      stopBtn = stageEl.querySelector('#agent-stop');
-      select = stageEl.querySelector('#agent-session-select');
-      const newBtn = stageEl.querySelector('#agent-new') as HTMLButtonElement | null;
-      sendBtn?.addEventListener('click', () => void doSend());
-      stopBtn?.addEventListener('click', () => abortCtl?.abort());
-      input?.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); void doSend(); }
-      });
-      newBtn?.addEventListener('click', () => {
-        if (sending) return;
-        currentId = null;
-        if (select) select.value = '';
-        showEmpty();
-        input?.focus();
-      });
-      select?.addEventListener('change', () => {
-        if (sending || !select) return;
-        currentId = select.value || null;
-        if (currentId) void renderHistory(currentId);
-        else showEmpty();
-      });
-      await refreshSessions();
-      if (currentId) await renderHistory(currentId);
-      else showEmpty();
+      const els = surfaceEls(stageEl);
+      if (!els) return;
+      surface = new ChatSurface(host, els);
+      const cluster = stageEl.querySelector('#citizen-cluster');
+      if (cluster) setupCitizen(host, surface, stageEl, cluster as HTMLElement);
+      await surface.init();
+      surface.onSettled?.(); // let the citizen bubble reflect the loaded history
     },
     unmount() {
-      abortCtl?.abort();
-      root = null; thread = null; scroll = null; input = null;
-      sendBtn = null; stopBtn = null; select = null;
-      sending = false;
+      surface?.dispose();
+      surface = null;
     },
   };
+}
+
+/* The floating presence: avatar, compact mode, edge-hide, free placement.
+   v1's onscreen_agent behavior, in the citizen root the host provides. */
+function setupCitizen(host: ModuleHostApi, surface: ChatSurface, root: HTMLElement, cluster: HTMLElement): void {
+  const p = loadPresence();
+  const avatar = root.querySelector('#citizen-avatar') as HTMLButtonElement;
+  const panel = root.querySelector('#citizen-panel') as HTMLElement;
+  const compact = root.querySelector('#citizen-compact') as HTMLElement;
+  const bubble = root.querySelector('#citizen-bubble') as HTMLElement;
+  const hint = root.querySelector('#citizen-hint') as HTMLElement;
+  const pillInput = root.querySelector('#citizen-input') as HTMLInputElement;
+  const pillSend = root.querySelector('#citizen-send') as HTMLButtonElement;
+  const resize = root.querySelector('#citizen-resize') as HTMLElement;
+
+  // Positioning is AVATAR-anchored (checkpoint fix, 2026-12-17): the cluster
+  // box changes width whenever the dock flips or the panel opens, so placing
+  // the box by its own corner teleports the avatar by the sibling column's
+  // width. Every placement therefore goes through the avatar's rect, and a
+  // keep-on-screen pass guarantees the whole cluster — panel included —
+  // stays inside the viewport from any drop point.
+  const placeCluster = (left: number, top: number): void => {
+    p.x = Math.round(left); p.y = Math.round(top);
+    cluster.style.left = `${p.x}px`;
+    cluster.style.top = `${p.y}px`;
+    cluster.style.right = 'auto';
+    cluster.style.bottom = 'auto';
+  };
+  const moveAvatarTo = (left: number, top: number): void => {
+    const cr = cluster.getBoundingClientRect();
+    const ar = avatar.getBoundingClientRect();
+    placeCluster(cr.left + (left - ar.left), cr.top + (top - ar.top));
+  };
+  const keepOnScreen = (): void => {
+    if (p.x === null || p.y === null || p.hiddenEdge) return;
+    const cr = cluster.getBoundingClientRect();
+    let dx = 0; let dy = 0;
+    if (cr.bottom > window.innerHeight - 8) dy = (window.innerHeight - 8) - cr.bottom;
+    if (cr.top + dy < 8) dy = 8 - cr.top;
+    if (cr.right > window.innerWidth - 8) dx = (window.innerWidth - 8) - cr.right;
+    if (cr.left + dx < 8) dx = 8 - cr.left;
+    if (dx !== 0 || dy !== 0) placeCluster(cr.left + dx, cr.top + dy);
+  };
+
+  const apply = (): void => {
+    if (p.x !== null && p.y !== null) {
+      cluster.style.left = `${p.x}px`;
+      cluster.style.top = `${p.y}px`;
+      cluster.style.right = 'auto';
+      cluster.style.bottom = 'auto';
+    }
+    cluster.classList.toggle('dock-left', p.dock === 'left');
+    cluster.classList.toggle('dock-right', p.dock === 'right');
+    panel.classList.toggle('hidden', p.mode !== 'full' || !!p.hiddenEdge);
+    compact.classList.toggle('hidden', p.mode !== 'compact' || !!p.hiddenEdge);
+    panel.style.height = `${Math.min(p.height, Math.max(240, window.innerHeight - 140))}px`;
+    cluster.classList.remove('edge-left', 'edge-right', 'edge-top', 'edge-bottom');
+    if (p.hiddenEdge) cluster.classList.add(`edge-${p.hiddenEdge}`);
+    avatar.classList.toggle('is-hidden-edge', !!p.hiddenEdge);
+    keepOnScreen();
+    savePresence(p);
+  };
+
+  const updateBubble = (): void => {
+    const text = surface.latestReply.trim();
+    bubble.classList.toggle('hidden', p.mode !== 'compact' || !!p.hiddenEdge || !text);
+    if (text) bubble.textContent = text.length > 260 ? `${text.slice(0, 260)}…` : text;
+  };
+  surface.onSettled = updateBubble;
+
+  const setMode = (mode: 'compact' | 'full'): void => {
+    // Opening/closing the panel changes the cluster's width; re-anchor the
+    // avatar to the exact spot it occupied so the toggle never moves it.
+    const before = avatar.getBoundingClientRect();
+    p.mode = mode;
+    apply();
+    updateBubble();
+    if (p.x !== null && !p.hiddenEdge) {
+      moveAvatarTo(before.left, before.top);
+      keepOnScreen();
+      savePresence(p);
+    }
+  };
+
+  avatar.addEventListener('click', () => {
+    if (suppressClick) return;
+    p.hintSeen = true;
+    hint.classList.add('hidden');
+    if (p.hiddenEdge) { p.hiddenEdge = null; apply(); return; }
+    setMode(p.mode === 'compact' ? 'full' : 'compact');
+  });
+  bubble.addEventListener('click', () => setMode('full'));
+  root.querySelector('#citizen-compact-btn')?.addEventListener('click', () => setMode('compact'));
+
+  const statusEls = [root.querySelector('#citizen-status'), root.querySelector('#citizen-head-status')]
+    .filter((n): n is HTMLElement => !!n);
+  const setStatus = (working: boolean): void => {
+    for (const s of statusEls) s.textContent = s.id === 'citizen-status' ? (working ? 'Working…' : 'Ready.') : (working ? 'Working…' : 'Ready');
+  };
+  const settledBefore = surface.onSettled;
+  surface.onSettled = (): void => { setStatus(false); settledBefore?.(); };
+
+  const pillGo = (): void => {
+    const text = pillInput.value.trim();
+    if (!text) return;
+    pillInput.value = '';
+    setStatus(true);
+    void surface.send(text);
+  };
+  pillSend.addEventListener('click', pillGo);
+  pillInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') pillGo(); });
+  root.querySelector('#agent-send')?.addEventListener('click', () => setStatus(true));
+  root.querySelector('#citizen-more')?.addEventListener('click', () => setMode('full'));
+  root.querySelector('#citizen-expand')?.addEventListener('click', () => host.navigate('#/m/_core/agent'));
+
+  // Wheel over the avatar scrolls the thread (v1's forwarding).
+  avatar.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    const scroller = root.querySelector('#agent-scroll');
+    if (scroller) scroller.scrollTop += ev.deltaY;
+  }, { passive: false });
+
+  // Drag by the avatar: the grab point stays under the pointer (avatar-
+  // anchored, see above), dock follows the avatar's side, and edge-hide
+  // engages only from COMPACT mode with the avatar itself at the edge —
+  // an open panel is never swallowed by a drag (checkpoint fix, 2026-12-17).
+  let suppressClick = false;
+  const onDragStart = (ev: PointerEvent): void => {
+    const handle = ev.currentTarget as HTMLElement;
+    // Pressing a hidden edge's sliver restores it immediately — the
+    // restore never waits on a clean click landing (0.44.2).
+    if (p.hiddenEdge) { p.hiddenEdge = null; apply(); updateBubble(); }
+    const ar = avatar.getBoundingClientRect();
+    const grabDX = ev.clientX - ar.left; const grabDY = ev.clientY - ar.top;
+    let moved = false;
+    handle.setPointerCapture(ev.pointerId);
+    const onMove = (mv: PointerEvent): void => {
+      if (!moved && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 5) return;
+      moved = true;
+      suppressClick = true;
+      p.hiddenEdge = null;
+      moveAvatarTo(mv.clientX - grabDX, mv.clientY - grabDY);
+      keepOnScreen();
+      savePresence(p);
+    };
+    const onUp = (up: PointerEvent): void => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      if (!moved) return;
+      window.setTimeout(() => { suppressClick = false; }, 50);
+      const r = avatar.getBoundingClientRect();
+      p.dock = r.left + r.width / 2 < window.innerWidth / 2 ? 'left' : 'right';
+      p.hiddenEdge = null;
+      if (p.mode === 'compact') {
+        // Edge intent is read from the POINTER, not the avatar's rect:
+        // the on-screen clamp holds the cluster inside the viewport
+        // during the drag, so the avatar itself may never reach the
+        // edge (its sibling column leads on the dock side) — the
+        // pointer is what the user actually put at the edge (0.44.3).
+        if (up.clientX <= 10) p.hiddenEdge = 'left';
+        else if (up.clientX >= window.innerWidth - 10) p.hiddenEdge = 'right';
+        else if (up.clientY <= 10) p.hiddenEdge = 'top';
+      }
+      apply();
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+  };
+  avatar.addEventListener('pointerdown', onDragStart);
+  (root.querySelector('#citizen-grip') as HTMLElement | null)?.addEventListener('pointerdown', onDragStart);
+
+  // Peek: approaching a hidden edge's sliver offers the agent back.
+  cluster.addEventListener('pointerenter', () => cluster.classList.add('is-peeking'));
+  cluster.addEventListener('pointerleave', () => cluster.classList.remove('is-peeking'));
+
+  // The resize grip: the panel's height is the user's (persisted).
+  resize.addEventListener('pointerdown', (ev) => {
+    const startY = ev.clientY; const startH = p.height;
+    resize.setPointerCapture(ev.pointerId);
+    const onMove = (mv: PointerEvent): void => {
+      p.height = Math.min(Math.max(startH + (mv.clientY - startY), 240), Math.round(window.innerHeight * 0.85));
+      panel.style.height = `${p.height}px`;
+    };
+    const onUp = (): void => {
+      resize.removeEventListener('pointermove', onMove);
+      resize.removeEventListener('pointerup', onUp);
+      savePresence(p);
+    };
+    resize.addEventListener('pointermove', onMove);
+    resize.addEventListener('pointerup', onUp);
+  });
+
+  apply();
+  updateBubble();
+  if (!p.hintSeen) {
+    hint.classList.remove('hidden');
+    window.setTimeout(() => hint.classList.add('hidden'), 6000);
+  }
 }

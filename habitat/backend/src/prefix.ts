@@ -37,6 +37,10 @@ export interface ChatMessage {
   content: string;
   tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
   tool_call_id?: string;
+  /** Fidelity Pass Step 3: files the user attached to this message
+   *  (uploaded through /api/uploads into L2 `uploads/`). The record is
+   *  metadata only — the agent reads the files with its own tools. */
+  attachments?: { name: string; path: string; size: number }[];
 }
 
 /** Assemble wire messages: stable prefix first, then history as-is.

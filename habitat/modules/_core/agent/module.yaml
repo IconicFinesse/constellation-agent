@@ -1,8 +1,9 @@
 title: Agent
-description: The chat surface — the agent as a citizen of its own app, not a page
+description: The chat surface — and the floating citizen: avatar, compact mode, the conversation itself
 icon: "✦"
 view: view.html
+citizenView: citizen.html
 store: store.ts
 surfaces:
   - main
-  - overlay
+  - citizen

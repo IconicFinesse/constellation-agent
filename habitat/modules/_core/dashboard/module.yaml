@@ -1,7 +1,9 @@
 title: Dashboard
-description: The home surface — seams composed of panels from every module
-icon: "⌂"
+description: The home surface — v1's three sections (Welcome, Spaces, Panels) composed from module contributions, with module panels stacked below
+icon: "space_dashboard"
 view: view.html
-store: store.ts
 seams:
+  - dashboard-start
+  - dashboard-spaces
+  - dashboard-panels
   - dashboard-main

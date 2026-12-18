@@ -3,6 +3,7 @@
     "id": "daily-news",
     "title": "Daily News",
     "description": "Top headlines, a live news feed, and weather in one space.",
+    "icon": "newspaper",
     "iconColor": "#93c5ff",
     "order": [
       "news-feed",
@@ -38,6 +39,7 @@
     "id": "crypto-dashboard",
     "title": "Crypto Dashboard",
     "description": "Live prices, BTC versus the S&P 500, and a crypto news feed.",
+    "icon": "currency_bitcoin",
     "iconColor": "#f6be63",
     "order": [
       "crypto-prices",
@@ -73,6 +75,7 @@
     "id": "retro-arcade",
     "title": "Retro Arcade",
     "description": "Tetris, Minesweeper, Snake, and a neon retro marquee.",
+    "icon": "gamepad",
     "iconColor": "#00ffd5",
     "order": [
       "tetris-game",

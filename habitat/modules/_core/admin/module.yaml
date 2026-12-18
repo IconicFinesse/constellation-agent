@@ -1,5 +1,5 @@
 title: Admin
 description: The stable troubleshooting interface — status, sessions, modules, trail, settings
-icon: "⚙"
+icon: "settings"
 view: view.html
 store: store.ts

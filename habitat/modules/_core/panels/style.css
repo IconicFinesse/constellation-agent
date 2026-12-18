@@ -1,0 +1,32 @@
+/* Panels launcher (Fidelity Step 4): v1's panels/dashboard-launcher.css
+   ported — a terse chip row, deliberately lower visual weight than the
+   space cards above it. Descriptions never render as second lines;
+   they ride the chip's tooltip (the store sets title/aria-label). */
+.dashboard-panels-launcher { display: grid; }
+.dashboard-panels-launcher-shell { display: grid; gap: 1.15rem; }
+.dashboard-panels-launcher-empty {
+  display: grid; place-items: center; gap: 0.4rem;
+  min-height: 4.2rem; padding: 0.15rem 0 0; text-align: center;
+}
+.dashboard-panels-launcher-empty x-icon { color: var(--color-text-secondary); }
+.dashboard-panels-launcher-empty p { margin: 0; max-width: 34ch; font-size: 0.88rem; color: var(--color-text-secondary); }
+.dashboard-panels-launcher-empty.is-error { gap: 0.55rem; }
+.dashboard-panels-launcher-scroll {
+  width: 100%; overflow-x: auto; padding-bottom: 0.15rem; scrollbar-width: thin;
+}
+.dashboard-panels-launcher-row {
+  display: flex; align-items: center; justify-content: center;
+  gap: 0.72rem; width: max-content; min-width: 100%; margin: 0 auto;
+}
+.dashboard-panel-chip {
+  --dashboard-panel-chip-icon-color: var(--color-text-secondary);
+  display: inline-flex; align-items: center; gap: 0.55rem;
+  min-height: 2.55rem; padding: 0.55rem 0.98rem; box-sizing: border-box;
+  border: 1px solid rgba(149, 176, 216, 0.18); border-radius: 999px;
+  background: transparent; color: var(--color-text-primary);
+  text-decoration: none; cursor: pointer;
+}
+.dashboard-panel-chip:hover { border-color: rgba(149, 176, 216, 0.38); }
+.dashboard-panel-chip-icon { display: inline-flex; color: var(--dashboard-panel-chip-icon-color); }
+.dashboard-panel-chip-icon x-icon { font-size: 1.1rem; line-height: 1; }
+.dashboard-panel-chip span:last-child { font-size: 0.94rem; }

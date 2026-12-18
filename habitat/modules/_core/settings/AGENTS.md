@@ -1,15 +1,36 @@
 # _core/settings — module notes
 
-The settings home (Phase 3 Step 7): Profile, Provider, Engine.
+The settings home (Phase 3 Step 7; Fidelity Step 8 restored v1's
+user page in this frame).
 
-- **Profile** reads/writes the L2 profile record (`/api/profile`,
-  `backend/src/profile.ts`) — display name + about. Phase 4's memory
-  and identity work builds on that record.
-- **Provider** moved here from admin at this step, unchanged in
-  behavior: status from `/api/admin/provider` (host + stored flag),
-  key entry posts to `/api/admin/provider-key` and is never read
-  back, test call via `/api/test/call`.
+- **Layout:** v1's two-column shell — the sticky identity card
+  (Account badge, big display name, @handle, summary, Groups /
+  Managed Groups chips) beside the form column. The profile record
+  (`/api/profile`, `backend/src/profile.ts`) gained `handle` at
+  Step 8; writes merge, the handle is sanitized server-side. Groups
+  show v1's dashed "None" chip: a single-user habitat has no groups,
+  and the card says so rather than faking data.
+- **Password:** the card posts to `/api/auth/change-password`. The
+  backend verifies the current password, replaces the hash, and
+  rotates the token secret — every session signs out, this one
+  included; the page notes it, then reloads into the login.
+- **Provider:** status from `/api/admin/provider` (now including the
+  full `providerUrl`); endpoint + model are editable and post to
+  `/api/admin/provider-config` — they persist as a service-corner
+  override (`.service/provider-config.json`, layered over config.json
+  at load) and apply from the next turn. The KEY still lives in
+  `.service/provider.json` and is write-only via
+  `/api/admin/provider-key`, never read back. **Never name an
+  override file `provider.json` — that is the key's file, and
+  `storeProviderKey` rewrites it wholesale.** Test call via
+  `/api/test/call`.
+- **Form behavior (v1):** saves are disabled until the form is
+  dirty, Profile has a Reload, status lines are toned (success
+  #9ce3b2, error #ff9eab), buttons are 34px / 10px radius.
 - **Engine** is read-only facts from `/health`.
 - Admin keeps Status / Sessions / Modules / Trail — the stable
   troubleshooting surface, per Brauk's Step 2B direction that admin
   stays lean and stable.
+- v1's LLM-dialog extras (max tokens, prompt-budget ratios, params
+  YAML) are deliberately absent: the 2.0 engine has no such knobs,
+  and a control without machinery behind it is fabrication.

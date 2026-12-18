@@ -1,5 +1,5 @@
 title: Settings
-icon: ⚙
+icon: "settings"
 description: Profile, provider, and engine settings — the settings home since Phase 3 Step 7 (admin keeps status, sessions, modules, trail).
 view: view.html
 store: store.ts

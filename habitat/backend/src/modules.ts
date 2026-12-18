@@ -36,6 +36,7 @@ export interface ModuleManifest {
   icon: string;
   color: string;
   view: string | null;
+  citizenView: string | null;
   store: string | null;
   server: string | null;
   surfaces: string[];
@@ -76,6 +77,7 @@ export function validateManifest(raw: Record<string, unknown>, folderName: strin
   return {
     title: str(raw.title, folderName), description: str(raw.description), icon: str(raw.icon), color: str(raw.color),
     view: typeof raw.view === 'string' ? raw.view : null,
+    citizenView: typeof raw.citizenView === 'string' ? raw.citizenView : null,
     store: typeof raw.store === 'string' ? raw.store : null,
     server: typeof raw.server === 'string' ? raw.server : null,
     surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools,
@@ -133,6 +135,7 @@ export interface ModuleInfo {
   surfaces: string[];
   seams: string[];
   hasView: boolean;
+  citizenView: string | null;
   hasServer: boolean;
   hasStore: boolean;
   storeFile: string | null;
@@ -159,6 +162,7 @@ const NAME_DIR_RE = /^[A-Za-z0-9_-]+$/;
 export class ModuleHost {
   private modules = new Map<string, LoadedModule>();
   private infos: ModuleInfo[] = [];
+  private entryCompiles = new Map<string, Promise<string>>();
 
   constructor(private opts: HostOptions) {}
 
@@ -215,7 +219,7 @@ export class ModuleHost {
     const info: ModuleInfo = {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
       status: 'loaded', loadError: null, warnings: [], tools: [], hooks: [],
-      surfaces: [], seams: [], hasView: false, hasServer: false, hasStore: false, storeFile: null, contributions: [],
+      surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null, contributions: [],
     };
     const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
     const toolManifests: ToolManifest[] = [];
@@ -235,6 +239,7 @@ export class ModuleHost {
     info.icon = manifest.icon; info.color = manifest.color;
     info.surfaces = manifest.surfaces; info.seams = manifest.seams;
     info.hasView = manifest.view ? !!this.resolveFile(author, name, manifest.view) : false;
+    info.citizenView = manifest.citizenView && this.resolveFile(author, name, manifest.citizenView) ? path.basename(manifest.citizenView) : null;
     info.hasStore = manifest.store ? !!this.resolveFile(author, name, manifest.store) : false;
     info.storeFile = manifest.store ? path.basename(manifest.store).replace(/\.ts$/, '.js') : null;
     info.contributions = this.listContributions(author, name);
@@ -349,11 +354,22 @@ export class ModuleHost {
       const hit = await fromEntry(srcName).catch(() => null);
       if (hit) return hit;
     }
-    // Sibling of another entry's compile (relative imports of panel stores).
+    // The ENTRY file itself never falls back: serving an older compile
+    // of a module's store silently runs a previous build's code against
+    // the current views (the parity campaign's dead-dock root cause,
+    // 2026-12-17 — a first-boot compile race fell back to a Step-3-era
+    // agent store whose element contract the current citizen view no
+    // longer satisfies, leaving a rendered-but-unwired dock). A missing
+    // entry is a visible 404, not archaeology.
+    if (loaded.info.storeFile && file === loaded.info.storeFile) return null;
+    // Sibling of another entry's compile (relative imports of panel
+    // stores): newest compile first, never an arbitrary old one.
     const modCache = path.join(this.opts.cacheDir, `${author}__${name}`);
     try {
-      for (const dir of fs.readdirSync(modCache)) {
-        if (!dir.startsWith('store-')) continue;
+      const dirs = fs.readdirSync(modCache)
+        .filter((d) => d.startsWith('store-'))
+        .sort((a, b) => fs.statSync(path.join(modCache, b)).mtimeMs - fs.statSync(path.join(modCache, a)).mtimeMs);
+      for (const dir of dirs) {
         const target = path.resolve(modCache, dir, 'out', file);
         if (fs.existsSync(target) && fs.statSync(target).isFile()) return target;
       }
@@ -400,7 +416,21 @@ export class ModuleHost {
    *  keyed by the content of the module's .ts sources. Two modes: 'server'
    *  (CommonJS for the restricted loader, typed against ca:broker) and
    *  'store' (browser ESM for the window host, typed against ca:host). */
-  private async compileEntry(author: string, name: string, entryRel: string, mode: 'server' | 'store'): Promise<string> {
+  /* Concurrent requests for the same entry share ONE compile: parallel
+   * tsc runs into the same cache dir race each other's staging and can
+   * fail or stomp outputs under first-boot load (the parity campaign's
+   * dead-dock root cause, 2026-12-17). */
+  private compileEntry(author: string, name: string, entryRel: string, mode: 'server' | 'store'): Promise<string> {
+    const key = `${author}/${name}/${mode}/${entryRel}`;
+    const inFlight = this.entryCompiles.get(key);
+    if (inFlight) return inFlight;
+    const p = this.compileEntryInner(author, name, entryRel, mode);
+    this.entryCompiles.set(key, p);
+    void p.then(() => this.entryCompiles.delete(key), () => this.entryCompiles.delete(key));
+    return p;
+  }
+
+  private async compileEntryInner(author: string, name: string, entryRel: string, mode: 'server' | 'store'): Promise<string> {
     const resolved = this.resolveFile(author, name, entryRel);
     if (!resolved) throw new Error(`${mode} entry not found: ${entryRel}`);
     const moduleDir = path.dirname(resolved.file);

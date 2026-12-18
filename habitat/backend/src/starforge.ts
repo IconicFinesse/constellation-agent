@@ -32,6 +32,37 @@ export interface Bench {
   /** The bench's engine session, once its first turn has run. */
   sessionId: string | null;
   createdAt: number;
+  /** v1 identity (Fidelity Step 11): a glyph + a hex color, chosen at
+   *  creation and editable after. Defaults are the forge's own. */
+  icon: string;
+  color: string;
+  /** Archived benches sink in the rail; nothing else changes. */
+  archived: boolean;
+  /** Last bench activity (turn, brief edit, update) — the rail's
+   *  relative time and the Recent-style ordering fact. */
+  lastActiveAt: number;
+}
+
+export const BENCH_DEFAULT_ICON = '🔨';
+export const BENCH_DEFAULT_COLOR = '#ffb24d';
+
+function cleanIcon(value: unknown): string {
+  const icon = String(value ?? '').trim().slice(0, 8);
+  return icon || BENCH_DEFAULT_ICON;
+}
+function cleanColor(value: unknown): string {
+  const color = String(value ?? '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : BENCH_DEFAULT_COLOR;
+}
+/** Fill identity fields on records written before Step 11. */
+function withIdentity(bench: Bench): Bench {
+  return {
+    ...bench,
+    icon: bench.icon ? cleanIcon(bench.icon) : BENCH_DEFAULT_ICON,
+    color: bench.color ? cleanColor(bench.color) : BENCH_DEFAULT_COLOR,
+    archived: bench.archived === true,
+    lastActiveAt: typeof bench.lastActiveAt === 'number' ? bench.lastActiveAt : bench.createdAt,
+  };
 }
 
 const BUILTIN_CHARTER = [
@@ -81,15 +112,16 @@ export class BenchesStore {
   }
 
   list(): Bench[] {
-    return this.readRegistry().benches;
+    return this.readRegistry().benches.map(withIdentity);
   }
 
   get(id: string): Bench | null {
     if (!BENCH_ID_RE.test(id)) return null;
-    return this.readRegistry().benches.find((b) => b.id === id) ?? null;
+    const bench = this.readRegistry().benches.find((b) => b.id === id);
+    return bench ? withIdentity(bench) : null;
   }
 
-  create(title: string): Bench {
+  create(title: string, icon?: unknown, color?: unknown): Bench {
     const clean = String(title || '').trim().slice(0, 120);
     if (!clean) throw new Error('a bench needs a title');
     const base = clean.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'bench';
@@ -97,7 +129,11 @@ export class BenchesStore {
     let id = base;
     let n = 2;
     while (reg.benches.some((b) => b.id === id)) id = `${base}-${n++}`;
-    const bench: Bench = { id, title: clean, moduleId: null, sessionId: null, createdAt: Date.now() };
+    const now = Date.now();
+    const bench: Bench = {
+      id, title: clean, moduleId: null, sessionId: null, createdAt: now,
+      icon: cleanIcon(icon), color: cleanColor(color), archived: false, lastActiveAt: now,
+    };
     reg.benches.push(bench);
     this.writeRegistry(reg);
     mkdirSync(path.join(this.dir, 'benches', id), { recursive: true });
@@ -106,26 +142,54 @@ export class BenchesStore {
     return bench;
   }
 
+  private setModule(reg: Registry, bench: Bench, moduleId: string | null): void {
+    if (moduleId !== null) {
+      if (!/^[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/.test(moduleId)) throw new Error('module id must look like <author>/<name>');
+      const clash = reg.benches.find((b) => b.id !== bench.id && b.moduleId === moduleId);
+      if (clash) throw new Error(`module ${moduleId} is already bound to bench ${clash.id}`);
+    }
+    bench.moduleId = moduleId;
+  }
+
   /** Bind (or unbind, with null). One bench per module, one module
    *  per bench — v1's rule, enforced here. */
   bind(id: string, moduleId: string | null): Bench {
     const reg = this.readRegistry();
     const bench = reg.benches.find((b) => b.id === id);
     if (!bench) throw new Error('no such bench');
-    if (moduleId !== null) {
-      if (!/^[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/.test(moduleId)) throw new Error('module id must look like <author>/<name>');
-      const clash = reg.benches.find((b) => b.id !== id && b.moduleId === moduleId);
-      if (clash) throw new Error(`module ${moduleId} is already bound to bench ${clash.id}`);
-    }
-    bench.moduleId = moduleId;
+    this.setModule(reg, bench, moduleId);
+    bench.lastActiveAt = Date.now();
     this.writeRegistry(reg);
-    return bench;
+    return withIdentity(bench);
+  }
+
+  /** The bench update door (Fidelity Step 11): rename in place,
+   *  icon/color, archive/unarchive, and binding — one route, the
+   *  same validations as create/bind. */
+  update(id: string, patch: { title?: unknown; icon?: unknown; color?: unknown; archived?: unknown; moduleId?: string | null }): Bench {
+    const reg = this.readRegistry();
+    const bench = reg.benches.find((b) => b.id === id);
+    if (!bench) throw new Error('no such bench');
+    if (patch.title !== undefined) {
+      const title = String(patch.title ?? '').trim().slice(0, 120);
+      if (!title) throw new Error('a bench needs a title');
+      bench.title = title;
+    }
+    if (patch.icon !== undefined) bench.icon = cleanIcon(patch.icon);
+    if (patch.color !== undefined) bench.color = cleanColor(patch.color);
+    if (patch.archived !== undefined) bench.archived = patch.archived === true;
+    if (patch.moduleId !== undefined) this.setModule(reg, bench, patch.moduleId);
+    bench.lastActiveAt = Date.now();
+    this.writeRegistry(reg);
+    return withIdentity(bench);
   }
 
   setSession(id: string, sessionId: string): void {
     const reg = this.readRegistry();
     const bench = reg.benches.find((b) => b.id === id);
-    if (!bench || bench.sessionId === sessionId) return;
+    if (!bench) return;
+    bench.lastActiveAt = Date.now();
+    if (bench.sessionId === sessionId) { this.writeRegistry(reg); return; }
     bench.sessionId = sessionId;
     this.writeRegistry(reg);
   }
@@ -155,6 +219,9 @@ export class BenchesStore {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, String(text ?? ''));
     void noteChange(this.l2Dir, `starforge/benches/${id}/brief.md`, 'starforge brief');
+    const reg = this.readRegistry();
+    const bench = reg.benches.find((b) => b.id === id);
+    if (bench) { bench.lastActiveAt = Date.now(); this.writeRegistry(reg); }
   }
 
   /** The priming text for a bench's turns, and a content-free note

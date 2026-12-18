@@ -3,12 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#050816">
+<meta name="application-name" content="Constellation Agent">
+<meta name="apple-mobile-web-app-title" content="Constellation Agent">
 <title>Constellation Agent</title>
+<link rel="icon" href="/static/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/site.webmanifest">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<div class="space-backdrop" aria-hidden="true">
+  <div class="space-backdrop-layer space-backdrop-glow"></div>
+  <div class="space-backdrop-layer space-backdrop-stars space-backdrop-stars-deep"></div>
+  <div class="space-backdrop-layer space-backdrop-stars space-backdrop-stars-far"></div>
+  <div class="space-backdrop-layer space-backdrop-stars space-backdrop-stars-mid"></div>
+  <div class="space-backdrop-layer space-backdrop-stars space-backdrop-stars-near"></div>
+  <div class="space-backdrop-layer space-backdrop-stars space-backdrop-stars-close"></div>
+  <div class="space-backdrop-trails"></div>
+</div>
 <div id="app"></div>
-<script type="importmap">{"imports":{"ca:host":"/static/host-api.js"}}</script>
+<script type="importmap">{"imports":{"ca:host":"/static/host-api.js","marked":"/static/marked.js"}}</script>
 <script type="module" src="/static/main.js"></script>
 </body>
 </html>

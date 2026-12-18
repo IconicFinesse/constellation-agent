@@ -1,5 +1,5 @@
 title: Approvals
 description: The consent queue — gated tool calls wait here for a decision
-icon: "⏸"
+icon: "pending_actions"
 view: view.html
 store: store.ts

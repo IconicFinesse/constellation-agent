@@ -1,6 +1,6 @@
 title: Reference
 description: The reference module — exercises the whole module contract; read it, copy from it
-icon: "◆"
+icon: "library_books"
 view: view.html
 store: store.ts
 server: server.ts

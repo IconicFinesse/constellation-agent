@@ -1,9 +1,11 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
 
-// The admin store. Every section renders from the backend's records via
+// The admin store (Fidelity Step 6: v1's admin shape restored in the
+// module frame). Every section renders from the backend's records via
 // the brokered API, and every record string lands through textContent —
 // this surface exists for troubleshooting, so it must never become an
-// injection path from the very content it inspects.
+// injection path from the very content it inspects. Its one write is
+// module removal, through the core's admin endpoint, two-stepped here.
 
 type El = HTMLElement;
 
@@ -11,6 +13,11 @@ function h(tag: string, cls: string, text?: string): El {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
+  return e;
+}
+function icon(name: string): El {
+  const e = document.createElement('x-icon');
+  e.textContent = name;
   return e;
 }
 function row(k: string, v: string, vCls = 'admin-v'): El {
@@ -21,30 +28,80 @@ function row(k: string, v: string, vCls = 'admin-v'): El {
 function fmtTs(ts: number): string {
   return new Date(ts).toLocaleString();
 }
+function relTime(ts: number): string {
+  const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
 
 interface Health { ok: boolean; image: string; phase: number; phaseLabel?: string; step: number; authConfigured: boolean }
 interface Provider { configured: boolean; host: string; model: string }
-interface ModInfo { id: string; title: string; status: string; loadError: string | null; warnings: string[]; tools: { name: string; handled: boolean }[]; hooks: string[] }
+interface ModInfo { id: string; author: string; name: string; title: string; status: string; layers: string[]; loadError: string | null; warnings: string[]; tools: { name: string; handled: boolean }[]; hooks: string[] }
 interface ChatMsg { role: string; content: string; tool_calls?: { function: { name: string } }[] }
-interface TrailRecord { turnId: string; sessionId: string; state: string; startedTs: number; outcome: string | null; model: string; iterations: number; prefixDigest: string; steps: { kind: string; tool?: string; status?: string; module?: string; hook?: string }[] }
+interface TrailRecord { turnId: string; sessionId: string; state: string; startedTs: number; endedTs: number | null; outcome: string | null; model: string; iterations: number; prefixDigest: string; tokens?: number | null; steps: { kind: string; tool?: string; status?: string; module?: string; hook?: string }[] }
+interface VersionEntry { hash: string; ts: number; subject: string }
+interface PromptSection { name: string; chars: number; tokens: number; text: string }
+interface PromptSnapshot { ts: number; turnId: string; model: string; prefixDigest: string; totalTokens: number; sections: PromptSection[] }
 
-const TABS = ['Status', 'Sessions', 'Modules', 'Trail'] as const;
-type Tab = (typeof TABS)[number];
+const TABS = [
+  { id: 'Dashboard', icon: 'space_dashboard' },
+  { id: 'Status', icon: 'monitoring' },
+  { id: 'Sessions', icon: 'forum' },
+  { id: 'Modules', icon: 'package_2' },
+  { id: 'Diagnostics', icon: 'analytics' },
+  { id: 'Prompt', icon: 'receipt_long' },
+] as const;
+type Tab = (typeof TABS)[number]['id'];
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let body: El | null = null;
   let tabsEl: El | null = null;
-  let current: Tab = 'Status';
 
   function show(tab: Tab): void {
-    current = tab;
-    if (tabsEl) for (const b of [...tabsEl.children]) b.classList.toggle('active', b.textContent === tab);
+    if (tabsEl) for (const b of [...tabsEl.children] as El[]) b.classList.toggle('active', b.dataset.tab === tab);
     if (!body) return;
     body.innerHTML = '';
+    if (tab === 'Dashboard') renderDashboard(body);
     if (tab === 'Status') void renderStatus(body);
     if (tab === 'Sessions') void renderSessions(body);
     if (tab === 'Modules') void renderModules(body);
-    if (tab === 'Trail') void renderTrail(body);
+    if (tab === 'Diagnostics') void renderDiagnostics(body);
+    if (tab === 'Prompt') void renderPrompt(body);
+  }
+
+  function route(hash: string): void { window.location.hash = hash; }
+
+  // v1's launch surface: the info card and the grid of big doors.
+  function renderDashboard(el: El): void {
+    const info = h('div', 'admin-card admin-info');
+    const p = h('p', '');
+    p.append(icon('settings'), document.createTextNode(' This is the administration area of Constellation Agent. It is part of the framework firmware and is intentionally unmodifiable. This area can be used to fix problems when customware breaks or to help with customware development. Standard maintenance and enhancements can be done with standard Constellation Agent itself.'));
+    info.appendChild(p);
+    el.appendChild(info);
+    const grid = h('div', 'admin-launch-grid');
+    const cards: { icon?: string; avatar?: string; label: string; run: () => void }[] = [
+      { avatar: '/static/helmet.webp', label: 'Admin agent', run: () => route('#/m/_core/agent-page') },
+      { icon: 'folder_open', label: 'Files', run: () => route('#/m/_core/file-explorer') },
+      { icon: 'history', label: 'Time Travel', run: () => route('#/m/_core/time-travel') },
+      { icon: 'package_2', label: 'Modules', run: () => show('Modules') },
+      { icon: 'exit_to_app', label: 'Leave admin area', run: () => route('#/') },
+    ];
+    for (const c of cards) {
+      const b = h('button', 'admin-launch-card') as HTMLButtonElement;
+      if (c.avatar) {
+        const img = document.createElement('img');
+        img.src = c.avatar; img.alt = ''; img.className = 'admin-launch-avatar';
+        b.appendChild(img);
+      } else if (c.icon) {
+        b.appendChild(icon(c.icon));
+      }
+      b.appendChild(h('span', '', c.label));
+      b.addEventListener('click', c.run);
+      grid.appendChild(b);
+    }
+    el.appendChild(grid);
   }
 
   async function renderStatus(el: El): Promise<void> {
@@ -54,7 +111,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       const provider = await host.api.get<Provider>('/api/admin/provider');
       const modules = await host.api.modules();
       el.innerHTML = '';
-      el.append(
+      const card = h('div', 'admin-card');
+      card.append(
         row('engine', health.image),
         row('phase', `${health.phaseLabel ?? health.phase} — step ${health.step}`),
         row('auth', health.authConfigured ? 'configured' : 'not configured'),
@@ -62,6 +120,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         row('model', provider.model || '—'),
         row('modules', `${modules.filter((m) => m.status === 'loaded').length} loaded, ${modules.filter((m) => m.status !== 'loaded').length} not loaded`),
       );
+      el.appendChild(card);
     } catch (err) {
       el.innerHTML = '';
       el.appendChild(h('p', 'admin-err', `Status failed: ${err instanceof Error ? err.message : 'unknown'}`));
@@ -70,16 +129,24 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
   async function renderSessions(el: El): Promise<void> {
     el.appendChild(h('p', 'muted', 'The dedicated chat-sessions inspector — pick a session to read its turns and its trail.'));
-    const listBox = h('div', '');
-    const detail = h('div', '');
-    el.append(listBox, detail);
+    // The split form, where it serves the diagnostics: list beside reader.
+    const split = h('div', 'admin-split');
+    const listBox = h('div', 'admin-split-list');
+    const detail = h('div', 'admin-split-detail');
+    detail.appendChild(h('p', 'muted', 'Pick a session.'));
+    split.append(listBox, detail);
+    el.appendChild(split);
     try {
       const { sessions } = await host.api.get<{ sessions: string[] }>('/api/sessions');
       if (!sessions.length) listBox.appendChild(h('p', 'muted', 'No sessions yet.'));
       for (const id of sessions) {
         const r = h('div', 'admin-row clickable');
         r.append(h('span', 'admin-v', id));
-        r.addEventListener('click', () => void inspectSession(detail, id));
+        r.addEventListener('click', () => {
+          for (const s of [...listBox.children] as El[]) s.classList.remove('selected');
+          r.classList.add('selected');
+          void inspectSession(detail, id);
+        });
         listBox.appendChild(r);
       }
     } catch (err) {
@@ -105,7 +172,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         const box = h('div', `admin-msg role-${m.role}`);
         box.appendChild(h('div', 'admin-role', m.role));
         const text = m.content || (m.tool_calls ? m.tool_calls.map((c) => `→ ${c.function.name}`).join(', ') : '');
-        box.appendChild(h('div', 'admin-text', text.slice(0, 2000)));
+        // Full bodies (Fidelity Step 6): v1's inspection showed the
+        // whole message; the old silent 2,000-char cut is gone.
+        box.appendChild(h('div', 'admin-text', text));
         el.appendChild(box);
       }
       if (mine.length) {
@@ -129,43 +198,304 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   }
 
   async function renderModules(el: El): Promise<void> {
-    el.appendChild(h('p', 'muted', 'Loading the module index…'));
-    try {
-      const modules = (await host.api.modules()) as unknown as ModInfo[];
-      el.innerHTML = '';
-      for (const m of modules) {
-        const box = h('div', '');
-        const head = h('div', 'admin-row');
-        head.append(
-          h('span', 'admin-k', m.id),
-          h('span', m.status === 'loaded' ? 'admin-v admin-ok' : 'admin-v admin-err', m.status),
-          h('span', 'admin-v', m.title),
-        );
-        box.appendChild(head);
-        if (m.loadError) box.appendChild(row('load error', m.loadError, 'admin-v admin-err'));
-        for (const w of m.warnings) box.appendChild(row('warning', w, 'admin-v admin-warn'));
-        if (m.tools.length) box.appendChild(row('tools', m.tools.map((t) => `${t.name}${t.handled ? '' : ' (unhandled)'}`).join(', ')));
-        if (m.hooks.length) box.appendChild(row('hooks', m.hooks.join(', ')));
-        el.appendChild(box);
-      }
-      if (!modules.length) el.appendChild(h('p', 'muted', 'No modules discovered.'));
-    } catch (err) {
-      el.innerHTML = '';
-      el.appendChild(h('p', 'admin-err', `Modules failed: ${err instanceof Error ? err.message : 'unknown'}`));
+    const head = h('div', 'admin-modules-head');
+    head.appendChild(h('h3', '', 'Installed modules'));
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'Search author or module name';
+    search.className = 'admin-search';
+    const area = document.createElement('select');
+    area.className = 'admin-area';
+    for (const [v, label] of [['all', 'All areas'], ['writable', 'Writable layer'], ['image', 'Image layer']] as const) {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = label;
+      area.appendChild(o);
     }
+    const refresh = h('button', 'admin-btn', 'Refresh') as HTMLButtonElement;
+    head.append(search, area, refresh);
+    el.appendChild(head);
+    const list = h('div', '');
+    list.appendChild(h('p', 'muted', 'Loading the module index…'));
+    el.appendChild(list);
+
+    let modules: ModInfo[] = [];
+    const paint = (): void => {
+      const q = search.value.trim().toLowerCase();
+      const a = area.value;
+      list.innerHTML = '';
+      const visible = modules.filter((m) =>
+        (a === 'all' || m.layers.includes(a)) &&
+        (!q || m.id.toLowerCase().includes(q) || m.title.toLowerCase().includes(q)));
+      if (!visible.length) list.appendChild(h('p', 'muted', modules.length ? 'No modules match.' : 'No modules discovered.'));
+      for (const m of visible) list.appendChild(moduleCard(m));
+    };
+    const load = async (rescan: boolean): Promise<void> => {
+      try {
+        modules = (rescan
+          ? (await host.api.post<{ modules: ModInfo[] }>('/api/admin/modules/rescan', {})).modules
+          : (await host.api.modules())) as unknown as ModInfo[];
+        paint();
+      } catch (err) {
+        list.innerHTML = '';
+        list.appendChild(h('p', 'admin-err', `Modules failed: ${err instanceof Error ? err.message : 'unknown'}`));
+      }
+    };
+    search.addEventListener('input', paint);
+    area.addEventListener('change', paint);
+    refresh.addEventListener('click', () => void load(true));
+    await load(false);
   }
 
-  async function renderTrail(el: El): Promise<void> {
-    el.appendChild(h('p', 'muted', 'Loading the recent trail (50)…'));
-    try {
-      const { records } = await host.api.get<{ records: TrailRecord[] }>('/api/trail?limit=50');
-      el.innerHTML = '';
-      el.appendChild(h('p', 'muted', `${records.length} records, newest first. The trail is the ground truth: dispatches, decisions, hooks — content-free by design.`));
-      for (const r of records) el.appendChild(trailRow(r));
-    } catch (err) {
-      el.innerHTML = '';
-      el.appendChild(h('p', 'admin-err', `Trail failed: ${err instanceof Error ? err.message : 'unknown'}`));
+  function moduleCard(m: ModInfo): El {
+    const box = h('div', 'admin-card admin-module');
+    const head = h('div', 'admin-module-head');
+    head.append(
+      h('span', 'admin-module-id', m.id),
+      h('span', m.status === 'loaded' ? 'admin-v admin-ok' : 'admin-v admin-err', m.status),
+      h('span', 'admin-v', m.title),
+    );
+    box.appendChild(head);
+    // Context row: which layers hold it — v1's layer/owner line.
+    const ctx = h('div', 'admin-module-ctx');
+    for (const layer of m.layers) ctx.appendChild(h('span', 'admin-chip', layer === 'writable' ? 'Writable layer' : 'Image layer'));
+    if (m.layers.includes('writable') && m.layers.includes('image')) ctx.appendChild(h('span', 'muted', 'the writable copy shadows the image copy'));
+    box.appendChild(ctx);
+    // Git line for writable modules: the layer record's last touch.
+    if (m.layers.includes('writable')) {
+      const gitLine = h('div', 'admin-module-git muted', 'layer record: …');
+      box.appendChild(gitLine);
+      void host.api.get<{ entries: VersionEntry[] }>(`/api/versioning/file?path=${encodeURIComponent(`modules/${m.author}/${m.name}`)}&limit=1`)
+        .then((r) => {
+          const e = r.entries[0];
+          gitLine.textContent = e ? `layer record: ${relTime(e.ts)} · ${e.subject} · ${e.hash}` : 'layer record: no commits yet';
+        })
+        .catch(() => { gitLine.textContent = 'layer record: unavailable'; });
     }
+    if (m.loadError) box.appendChild(row('load error', m.loadError, 'admin-v admin-err'));
+    for (const w of m.warnings) box.appendChild(row('warning', w, 'admin-v admin-warn'));
+    if (m.tools.length) box.appendChild(row('tools', m.tools.map((t) => `${t.name}${t.handled ? '' : ' (unhandled)'}`).join(', ')));
+    if (m.hooks.length) box.appendChild(row('hooks', m.hooks.join(', ')));
+    // Actions: removal exists only for the writable layer (v1's
+    // canWrite rule); image modules explain themselves, disabled.
+    const actions = h('div', 'admin-module-actions');
+    if (m.layers.includes('writable')) {
+      const remove = h('button', 'admin-btn danger', 'Remove') as HTMLButtonElement;
+      remove.addEventListener('click', () => {
+        actions.innerHTML = '';
+        const note = h('span', 'muted', m.layers.includes('image')
+          ? `Remove the writable copy of ${m.id}? The image copy will take over.`
+          : `Remove ${m.id} from the writable layer? Its files are deleted; the removal is a versioned layer change.`);
+        const confirm = h('button', 'admin-btn danger', 'Confirm remove') as HTMLButtonElement;
+        const cancel = h('button', 'admin-btn', 'Cancel') as HTMLButtonElement;
+        cancel.addEventListener('click', () => { if (body) show('Modules'); });
+        confirm.addEventListener('click', () => {
+          confirm.disabled = true;
+          void host.api.del(`/api/admin/modules/${encodeURIComponent(m.author)}/${encodeURIComponent(m.name)}`)
+            .then(() => { if (body) show('Modules'); })
+            .catch((err) => { note.textContent = `Remove failed: ${err instanceof Error ? err.message : 'unknown'}`; confirm.disabled = false; });
+        });
+        actions.append(note, confirm, cancel);
+      });
+      actions.appendChild(remove);
+    } else {
+      const remove = h('button', 'admin-btn', 'Remove') as HTMLButtonElement;
+      remove.disabled = true;
+      remove.title = 'Ships in the image — it can be shadowed by a writable-layer module, not removed here.';
+      actions.appendChild(remove);
+    }
+    box.appendChild(actions);
+    return box;
+  }
+
+  // Prompt inspection (Fidelity Step 12): what the model was shown on
+  // a session's most recent turn — the stable prefix, each transient
+  // section, and the history, with per-section token estimates and
+  // the text itself. All record content renders via textContent
+  // (this module's standing rule).
+  async function renderPrompt(el: El): Promise<void> {
+    el.appendChild(h('p', 'muted', 'Loading sessions…'));
+    let sessions: string[] = [];
+    try {
+      sessions = (await host.api.get<{ sessions: string[] }>('/api/sessions')).sessions;
+    } catch { /* the empty state below covers it */ }
+    el.innerHTML = '';
+    el.appendChild(h('p', 'muted', 'The assembled prompt of a session\'s most recent turn, captured by the engine as first sent — prefix, transient sections, history. Token counts are estimates (chars ÷ 4), the same measure the rest of the habitat uses.'));
+    if (!sessions.length) {
+      el.appendChild(h('p', 'muted', 'No sessions on record yet.'));
+      return;
+    }
+    const picker = document.createElement('select');
+    picker.className = 'admin-select';
+    for (const id of sessions) {
+      const o = document.createElement('option');
+      o.value = id; o.textContent = id;
+      picker.appendChild(o);
+    }
+    const view = h('div', 'admin-prompt-view');
+    const load = async (): Promise<void> => {
+      view.replaceChildren(h('p', 'muted', 'Loading the snapshot…'));
+      try {
+        const { prompt } = await host.api.get<{ prompt: PromptSnapshot }>(`/api/sessions/${encodeURIComponent(picker.value)}/prompt`);
+        view.replaceChildren();
+        view.appendChild(h('p', 'muted', `${new Date(prompt.ts).toLocaleString()} · model ${prompt.model} · prefix ${prompt.prefixDigest} · ≈ ${prompt.totalTokens.toLocaleString()} tokens in ${prompt.sections.length} sections`));
+        for (const s of prompt.sections) {
+          const row = h('div', 'admin-prompt-section');
+          const head = h('div', 'admin-prompt-head');
+          head.appendChild(h('strong', '', s.name));
+          head.appendChild(h('span', 'muted', `≈ ${s.tokens.toLocaleString()} tokens · ${s.chars.toLocaleString()} chars`));
+          const bar = h('div', 'admin-prompt-bar');
+          const fill = h('div', 'admin-prompt-fill');
+          fill.style.width = `${Math.max(1, Math.round((s.tokens / Math.max(1, prompt.totalTokens)) * 100))}%`;
+          bar.appendChild(fill);
+          const details = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = 'Section text';
+          const pre = document.createElement('pre');
+          pre.className = 'admin-prompt-text';
+          pre.textContent = s.text;
+          details.append(summary, pre);
+          row.append(head, bar, details);
+          view.appendChild(row);
+        }
+      } catch {
+        view.replaceChildren(h('p', 'muted', 'No prompt snapshot for this session yet — snapshots are captured on every turn; run a turn in this session and look again.'));
+      }
+    };
+    picker.addEventListener('change', () => { void load(); });
+    el.append(picker, view);
+    await load();
+  }
+
+  // Diagnostics (Parity Batch 13): v1's diagnostics page anatomy over
+  // the same trail — stat cards, outcome filter, search, per-turn rows
+  // with outcome badges, and the step chain one click down. A started
+  // record with no finished pair is an orphan: v1 badged those turns
+  // STALLED — NO FINISH RECORD, and so does this.
+  function fmtDuration(ms: number | null): string {
+    if (ms === null || ms < 0) return '—';
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    return `${(ms / 1000).toFixed(1)} s`;
+  }
+  const OUTCOME_BADGES: Record<string, { label: string; tone: string }> = {
+    answered: { label: 'ANSWERED', tone: 'ok' },
+    error: { label: 'ERROR', tone: 'bad' },
+    stalled: { label: 'STALLED', tone: 'bad' },
+    stopped: { label: 'STOPPED', tone: 'warn' },
+    held: { label: 'HELD', tone: 'warn' },
+    'display-refused': { label: 'DISPLAY REFUSED', tone: 'bad' },
+    orphan: { label: 'STALLED — NO FINISH RECORD', tone: 'bad' },
+  };
+
+  async function renderDiagnostics(el: El): Promise<void> {
+    const head = h('div', 'admin-modules-head');
+    head.appendChild(h('h3', '', 'Diagnostics'));
+    const refresh = h('button', 'admin-btn', 'Refresh') as HTMLButtonElement;
+    head.appendChild(refresh);
+    el.appendChild(head);
+    el.appendChild(h('p', 'muted', 'The trail is the ground truth: dispatches, decisions, hooks — content-free by design. A turn that began and never finished is badged stalled.'));
+    const stats = h('div', 'admin-stats');
+    el.appendChild(stats);
+    const controls = h('div', 'admin-diag-controls');
+    const outcomeSel = document.createElement('select');
+    outcomeSel.className = 'admin-area';
+    outcomeSel.setAttribute('aria-label', 'Filter by outcome');
+    for (const [v, label] of [['all', 'All outcomes'], ['answered', 'Answered'], ['error', 'Errors'], ['held', 'Held'], ['stalled', 'Stalled (incl. orphans)'], ['stopped', 'Stopped'], ['display-refused', 'Display refused']] as const) {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = label;
+      outcomeSel.appendChild(o);
+    }
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'Search tool names or model…';
+    search.className = 'admin-search';
+    const countSel = document.createElement('select');
+    countSel.className = 'admin-area';
+    countSel.setAttribute('aria-label', 'Records to load');
+    for (const n of [50, 200, 500]) {
+      const o = document.createElement('option');
+      o.value = String(n); o.textContent = `Last ${n}`;
+      countSel.appendChild(o);
+    }
+    controls.append(outcomeSel, search, countSel);
+    el.appendChild(controls);
+    const list = h('div', '');
+    list.appendChild(h('p', 'muted', 'Loading the trail…'));
+    el.appendChild(list);
+
+    let records: TrailRecord[] = [];
+    const paint = (): void => {
+      const finished = records.filter((r) => r.state === 'finished');
+      const finishedIds = new Set(finished.map((r) => r.turnId));
+      const orphans = records.filter((r) => r.state === 'started' && !finishedIds.has(r.turnId));
+      const stalledCount = finished.filter((r) => r.outcome === 'stalled').length + orphans.length;
+      const holdsCount = finished.filter((r) => r.steps.some((s) => s.kind === 'hold')).length;
+      stats.replaceChildren(
+        diagStat('TURNS IN VIEW', String(finished.length), false),
+        diagStat('STALLED', String(stalledCount), stalledCount > 0),
+        diagStat('HOLDS', String(holdsCount), false),
+        diagStat('LOG RECORDS', String(records.length), false),
+      );
+      type Turn = { rec: TrailRecord; orphan: boolean };
+      const turns: Turn[] = [
+        ...finished.map((rec) => ({ rec, orphan: false })),
+        ...orphans.map((rec) => ({ rec, orphan: true })),
+      ].sort((a, b) => b.rec.startedTs - a.rec.startedTs);
+      const f = outcomeSel.value;
+      const q = search.value.trim().toLowerCase();
+      const visible = turns.filter(({ rec, orphan }) => {
+        const key = orphan ? 'stalled' : (rec.outcome ?? '');
+        if (f !== 'all' && key !== f) return false;
+        if (q && !rec.model.toLowerCase().includes(q) && !rec.steps.some((s) => (s.tool ?? '').toLowerCase().includes(q))) return false;
+        return true;
+      });
+      list.replaceChildren();
+      if (!visible.length) list.appendChild(h('p', 'muted', records.length ? 'No turns match.' : 'No trail records yet.'));
+      for (const t of visible) list.appendChild(diagTurnRow(t.rec, t.orphan));
+    };
+    const load = async (): Promise<void> => {
+      try {
+        const res = await host.api.get<{ records: TrailRecord[] }>(`/api/trail?limit=${countSel.value}`);
+        records = res.records;
+        paint();
+      } catch (err) {
+        list.replaceChildren(h('p', 'admin-err', `Trail failed: ${err instanceof Error ? err.message : 'unknown'}`));
+      }
+    };
+    outcomeSel.addEventListener('change', paint);
+    search.addEventListener('input', paint);
+    countSel.addEventListener('change', () => void load());
+    refresh.addEventListener('click', () => void load());
+    await load();
+  }
+
+  function diagStat(label: string, value: string, danger: boolean): El {
+    const card = h('div', `admin-stat${danger ? ' danger' : ''}`);
+    card.append(h('span', 'admin-stat-value', value), h('span', 'admin-stat-label', label));
+    return card;
+  }
+
+  function diagTurnRow(r: TrailRecord, orphan: boolean): El {
+    const wrap = h('div', 'admin-turn-wrap');
+    const badgeInfo = OUTCOME_BADGES[orphan ? 'orphan' : (r.outcome ?? '')] ?? { label: (r.outcome ?? 'UNKNOWN').toUpperCase(), tone: 'warn' };
+    const btn = h('button', 'admin-turn') as HTMLButtonElement;
+    const badge = h('span', `admin-badge tone-${badgeInfo.tone}`, badgeInfo.label);
+    const calls = r.steps.filter((s) => s.kind === 'dispatch').length;
+    const meta = orphan
+      ? `${fmtTs(r.startedTs)} · no finish record`
+      : `${fmtTs(r.startedTs)} · ${fmtDuration(r.endedTs !== null ? r.endedTs - r.startedTs : null)} · ${r.iterations} iteration${r.iterations === 1 ? '' : 's'} · ${calls} tool call${calls === 1 ? '' : 's'} · ${r.tokens != null ? `${r.tokens.toLocaleString('en-US')} total` : 'not reported'}`;
+    const main = h('span', 'admin-turn-main');
+    main.append(h('span', 'admin-turn-model', r.model), h('span', 'admin-turn-meta', meta));
+    btn.append(badge, main);
+    const detail = h('div', 'admin-turn-detail');
+    detail.hidden = true;
+    const steps = r.steps.map((s) => (s.kind === 'hook' ? `hook ${s.module}:${s.hook} ${s.status ?? ''}` : `${s.kind}${s.tool ? ` ${s.tool}` : ''} ${s.status ?? ''}`)).join(' · ');
+    detail.append(
+      h('p', 'admin-turn-chain', steps || 'No steps recorded.'),
+      h('p', 'muted', `session ${r.sessionId} · ⛓ ${r.prefixDigest ?? '—'}`),
+    );
+    btn.addEventListener('click', () => { detail.hidden = !detail.hidden; });
+    wrap.append(btn, detail);
+    return wrap;
   }
 
   return {
@@ -174,12 +504,16 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       tabsEl = el.querySelector('#admin-tabs');
       if (tabsEl) {
         for (const t of TABS) {
-          const b = h('button', 'admin-tab', t) as HTMLButtonElement;
-          b.addEventListener('click', () => show(t));
+          const b = h('button', 'admin-tab') as HTMLButtonElement;
+          b.dataset.tab = t.id;
+          b.append(icon(t.icon), h('span', 'tab-label', t.id));
+          b.addEventListener('click', () => show(t.id));
           tabsEl.appendChild(b);
         }
       }
-      show('Status');
+      const m = /[?&]tab=([A-Za-z]+)/.exec(window.location.hash);
+      const wanted = TABS.find((t) => t.id === m?.[1]);
+      show(wanted ? wanted.id : 'Dashboard');
     },
     unmount() { body = null; tabsEl = null; },
   };

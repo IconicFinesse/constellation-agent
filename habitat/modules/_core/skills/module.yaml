@@ -1,5 +1,5 @@
 title: Skills
-icon: 🧰
+icon: "school"
 description: The agent's know-how files — the catalog it sees each turn, and the full text it reads on demand.
 view: view.html
 store: store.ts

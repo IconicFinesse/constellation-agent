@@ -1,0 +1,59 @@
+# Server API
+
+Every route sits behind the admin session except `/health`,
+`/api/auth/login`, and first-run `/api/auth/setup`. Bodies are JSON
+unless noted. Errors are `{ ok: false, error }` with a 4xx status.
+
+## Session and system
+
+| Route | Method | Purpose |
+| --- | --- | --- |
+| `/health` | GET | Liveness + image version + phase marker |
+| `/api/auth/change-password` | POST | Verify current, set new, rotate all sessions out |
+| `/api/profile` | GET / POST | The admin profile record (merging writes) |
+| `/api/trail` | GET | Recent trail records (`?limit=`) |
+| `/api/holds` | GET | Tool calls waiting at the consent gate |
+| `/api/holds/:callId/decide` | POST | Approve or deny a held call |
+
+## Provider
+
+| Route | Method | Purpose |
+| --- | --- | --- |
+| `/api/admin/provider` | GET | `{ configured, host, model, providerUrl }` |
+| `/api/admin/provider-key` | POST | Replace the provider key (write-only) |
+| `/api/admin/provider-config` | POST | Set endpoint URL and/or model (service-corner override) |
+| `/api/test/call` | POST | One small real model call with timing |
+
+## Chat and files
+
+| Route | Method | Purpose |
+| --- | --- | --- |
+| `/api/chat` | POST | One turn, streamed as SSE (`message`, optional `spaceId`, `benchId`, `attachments`) |
+| `/api/sessions` | GET | Session ids |
+| `/api/sessions/:id` | GET | One session's history |
+| `/api/files` | GET | List a directory in the layer |
+| `/api/files/read` | GET | Read a text file (`?edit=1` for the 1 MB editor read) |
+| `/api/files/write` · `mkdir` · `rename` · `copy` · `delete` | POST | The file manager's writes |
+| `/api/files/download` | GET | A file raw, or a folder as ZIP |
+| `/api/uploads` | POST | Chat attachments into `uploads/` |
+
+## Modules, spaces, memory, skills
+
+| Route | Method | Purpose |
+| --- | --- | --- |
+| `/api/modules` | GET | The module index (status, layers, tools, hooks) |
+| `/api/admin/modules/rescan` | POST | Re-discover modules |
+| `/api/admin/modules/:author/:name` | DELETE | Remove a writable-layer module |
+| `/api/spaces` | GET / POST | List / create spaces |
+| `/api/spaces/import` | POST | A space export ZIP becomes a space |
+| `/api/memory` | GET | Canonical memory files and entries |
+| `/api/skills` | GET | The skills catalog (front matter only) |
+
+## Versioning
+
+| Route | Method | Purpose |
+| --- | --- | --- |
+| `/api/versioning/log` | GET | Commit list (`?detailed=1` adds per-commit files) |
+| `/api/versioning/commit/:hash` | GET | One commit's diff |
+| `/api/versioning/preview-travel` · `preview-revert` | GET | What an operation would change |
+| `/api/versioning/travel` · `revert` | POST | Execute, as admin actions |

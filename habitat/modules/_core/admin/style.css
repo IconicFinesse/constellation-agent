@@ -1,19 +1,80 @@
-.admin-root .admin-head h2 { margin: 0 0 4px; }
+/* Admin (Fidelity Step 6) — v1's admin values on the kit: section
+   surfaces at 14px radius with 14/18 padding, the topbar-pattern tab
+   bar (inactive tabs icon-only, the active one labelled), launch grid. */
+.admin-root { max-width: 1040px; margin: 0 auto; }
+.admin-root .admin-head h2 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.admin-root .admin-head h2 x-icon { font-size: 26px; color: var(--color-accent-primary-strong); }
 .admin-root .admin-tabs { display: flex; gap: 6px; margin: 14px 0; flex-wrap: wrap; }
-.admin-root .admin-tab { background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-secondary); padding: 6px 14px; border-radius: 999px; cursor: pointer; font: inherit; }
-.admin-root .admin-tab.active { background: var(--color-accent-primary-soft); color: var(--color-text-primary); border-color: var(--color-border-strong); }
+.admin-root .admin-tab { display: inline-flex; align-items: center; gap: 7px; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-secondary); padding: 6px 10px; border-radius: 999px; cursor: pointer; font: inherit; }
+.admin-root .admin-tab x-icon { font-size: 19px; }
+.admin-root .admin-tab .tab-label { display: none; font-size: 0.86rem; font-weight: 600; }
+.admin-root .admin-tab.active { background: var(--color-accent-primary-soft); color: var(--color-text-primary); border-color: var(--color-border-strong); padding: 6px 14px; }
+.admin-root .admin-tab.active .tab-label { display: inline; }
+.admin-root .admin-card { background: var(--color-surface-2); border: 1px solid var(--color-border-soft); border-radius: 14px; padding: 14px 18px; margin-bottom: 10px; }
+.admin-root .admin-info p { margin: 0; display: flex; gap: 8px; align-items: flex-start; line-height: 1.55; }
+.admin-root .admin-info x-icon { color: var(--color-accent-primary-strong); flex: none; margin-top: 2px; }
+.admin-root .admin-launch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.admin-root .admin-launch-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px 12px; border-radius: 14px; border: 1px solid var(--color-border-soft); background: var(--color-surface-2); color: var(--color-text-primary); cursor: pointer; font: inherit; font-weight: 600; }
+.admin-root .admin-launch-card:hover { border-color: var(--color-border-strong); }
+.admin-root .admin-launch-card x-icon { font-size: 30px; color: var(--color-accent-primary-strong); }
+.admin-root .admin-launch-avatar { width: 44px; height: 44px; object-fit: contain; }
 .admin-root .admin-row { display: flex; gap: 10px; padding: 7px 10px; border: 1px solid var(--color-border-soft); border-radius: 8px; margin-bottom: 6px; background: var(--space-card-bg); align-items: baseline; flex-wrap: wrap; }
 .admin-root .admin-row.clickable { cursor: pointer; }
 .admin-root .admin-row.clickable:hover { border-color: var(--color-border-strong); }
+.admin-root .admin-row.selected { border-color: var(--color-accent-primary); background: var(--color-accent-primary-soft); }
 .admin-root .admin-k { color: var(--color-text-tertiary); min-width: 130px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
 .admin-root .admin-v { color: var(--color-text-primary); word-break: break-word; }
 .admin-root .admin-err { color: var(--color-status-danger); }
 .admin-root .admin-ok { color: var(--color-status-success); }
 .admin-root .admin-warn { color: var(--color-status-warning); }
+.admin-root .admin-split { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 14px; align-items: start; }
+@media (max-width: 760px) { .admin-root .admin-split { grid-template-columns: 1fr; } }
 .admin-root .admin-msg { border-left: 3px solid var(--color-border-strong); padding: 6px 10px; margin-bottom: 8px; background: var(--color-surface-1); border-radius: 0 8px 8px 0; }
 .admin-root .admin-msg .admin-role { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--color-text-tertiary); margin-bottom: 3px; }
 .admin-root .admin-msg .admin-text { white-space: pre-wrap; word-break: break-word; color: var(--color-text-primary); }
 .admin-root .admin-msg.role-user { border-left-color: var(--color-accent-primary); }
 .admin-root .admin-msg.role-tool { border-left-color: var(--color-accent-secondary); }
+.admin-root .admin-modules-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.admin-root .admin-modules-head h3 { margin: 0 auto 0 0; }
+.admin-root .admin-search, .admin-root .admin-area { background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 8px; padding: 7px 10px; font: inherit; }
+.admin-root .admin-btn { background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; }
+.admin-root .admin-btn:hover:not(:disabled) { border-color: var(--color-border-strong); }
+.admin-root .admin-btn:disabled { opacity: .45; cursor: not-allowed; }
+.admin-root .admin-btn.danger { border-color: var(--color-status-danger); color: var(--color-status-danger); }
+.admin-root .admin-module-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.admin-root .admin-module-id { font-family: ui-monospace, monospace; font-size: 0.95rem; font-weight: 600; }
+.admin-root .admin-module-ctx { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.admin-root .admin-chip { border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 1px 9px; font-size: 11.5px; color: var(--color-accent-primary-strong); background: var(--color-accent-primary-soft); }
+.admin-root .admin-module-git { margin-top: 6px; font-size: 12.5px; }
+.admin-root .admin-module-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .admin-root pre.admin-json { white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--color-text-secondary); margin: 4px 0; }
 .admin-root input[type="password"] { background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 8px; padding: 8px 10px; min-width: 260px; }
+.admin-root .admin-select { background: var(--color-surface-2); border: 1px solid var(--color-border-soft); border-radius: 8px; color: var(--color-text-primary); padding: 7px 10px; font: inherit; margin-bottom: 12px; max-width: 100%; }
+.admin-root .admin-prompt-section { border: 1px solid rgba(154, 216, 255, 0.2); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; background: rgba(7, 17, 31, 0.5); }
+.admin-root .admin-prompt-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.admin-root .admin-prompt-bar { height: 8px; border-radius: 999px; background: rgba(154, 216, 255, 0.12); margin: 8px 0; overflow: hidden; }
+.admin-root .admin-prompt-fill { height: 100%; background: linear-gradient(90deg, var(--color-ice), var(--color-accent-primary-strong)); border-radius: 999px; }
+.admin-root .admin-prompt-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 320px; overflow-y: auto; color: var(--color-text-secondary); }
+.admin-root .admin-prompt-section summary { cursor: pointer; font-size: 12.5px; color: var(--color-text-secondary); }
+
+/* Diagnostics (Parity Batch 13): v1's stat cards, outcome badges and
+   per-turn rows over the trail. */
+.admin-root .admin-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 12px 0; }
+.admin-root .admin-stat { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--color-border-soft); border-radius: 12px; padding: 12px 14px; background: var(--space-card-bg); }
+.admin-root .admin-stat.danger { border-color: var(--color-status-danger); }
+.admin-root .admin-stat-value { font-size: 1.35rem; font-weight: 700; }
+.admin-root .admin-stat-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--color-text-secondary); }
+.admin-root .admin-diag-controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.admin-root .admin-diag-controls .admin-search { flex: 1; min-width: 180px; }
+.admin-root .admin-turn-wrap { margin-bottom: 6px; }
+.admin-root .admin-turn { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; background: var(--space-card-bg); border: 1px solid var(--color-border-soft); border-radius: 8px; padding: 8px 12px; color: var(--color-text-primary); cursor: pointer; font: inherit; }
+.admin-root .admin-turn:hover { border-color: var(--color-border-strong); }
+.admin-root .admin-badge { flex: none; font-size: 0.7rem; font-weight: 700; letter-spacing: .05em; border-radius: 999px; padding: 2px 9px; border: 1px solid var(--color-border-soft); }
+.admin-root .admin-badge.tone-ok { color: #7ee2a8; border-color: rgba(126, 226, 168, 0.45); }
+.admin-root .admin-badge.tone-bad { color: #ff9aa8; border-color: rgba(255, 154, 168, 0.45); }
+.admin-root .admin-badge.tone-warn { color: #ffd08a; border-color: rgba(255, 208, 138, 0.45); }
+.admin-root .admin-turn-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.admin-root .admin-turn-model { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.admin-root .admin-turn-meta { color: var(--color-text-secondary); font-size: 0.82rem; }
+.admin-root .admin-turn-detail { border: 1px solid var(--color-border-soft); border-top: none; border-radius: 0 0 8px 8px; padding: 8px 12px; }
+.admin-root .admin-turn-chain { margin: 0 0 4px; font-size: 0.85rem; overflow-wrap: anywhere; }
