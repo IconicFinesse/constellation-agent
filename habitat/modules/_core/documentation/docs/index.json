@@ -1,16 +1,92 @@
 [
-  { "path": "docs/overview.md", "title": "Overview", "group": "Start here", "description": "What Constellation Agent is and how its parts fit together" },
-  { "path": "docs/provider-and-models.md", "title": "Provider and Models", "group": "Start here", "description": "The endpoint, the model, and the key — where each lives and how Settings edits layer" },
-  { "path": "docs/module-contract.md", "title": "The Module Contract", "group": "Building", "description": "What a module is, what it may touch, and the broker discipline" },
-  { "path": "docs/authoring.md", "title": "Authoring Modules", "group": "Building", "description": "Writing a module end to end, from the template to a loaded surface" },
-  { "path": "docs/the-window.md", "title": "The Window", "group": "Building", "description": "The module host: seams, surfaces, the citizen mount, and the visual kit" },
-  { "path": "docs/spaces-and-widgets.md", "title": "Spaces and Widgets", "group": "Building", "description": "Spaces as data, the canvas, and the widget SDK" },
-  { "path": "docs/dashboard.md", "title": "The Dashboard", "group": "Building", "description": "The homepage: tiles, the layout record, edit mode, and the gated agent tools — and why it is not a space" },
-  { "path": "docs/skills.md", "title": "Skills", "group": "Building", "description": "Know-how as files: catalog-first placement and on-demand bodies" },
-  { "path": "docs/engine-and-trail.md", "title": "The Engine and the Trail", "group": "How it works", "description": "The turn loop, the consent gate, and the durable record" },
-  { "path": "docs/memory.md", "title": "Memory", "group": "How it works", "description": "Canonical memory files, transient injection, and the correction loop" },
-  { "path": "docs/writable-layer.md", "title": "The Writable Layer", "group": "How it works", "description": "L1 and L2, the versioned trees, Time Travel, and backups" },
-  { "path": "docs/safety.md", "title": "Safety Model", "group": "How it works", "description": "The gate, the sandbox, and what each layer is allowed to do" },
-  { "path": "docs/server-api.md", "title": "Server API", "group": "Reference", "description": "Every backend route, grouped by surface" },
-  { "path": "docs/runtime-config.md", "title": "Runtime and Config", "group": "Reference", "description": "Containers, ports, config keys, and the service corner" }
+  {
+    "path": "docs/overview.md",
+    "title": "Overview",
+    "group": "Start here",
+    "description": "What Constellation Agent is and how its parts fit together"
+  },
+  {
+    "path": "docs/provider-and-models.md",
+    "title": "Provider and Models",
+    "group": "Start here",
+    "description": "The endpoint, the model, and the key \u2014 where each lives and how Settings edits layer"
+  },
+  {
+    "path": "docs/module-contract.md",
+    "title": "The Module Contract",
+    "group": "Building",
+    "description": "What a module is, what it may touch, and the broker discipline"
+  },
+  {
+    "path": "docs/authoring.md",
+    "title": "Authoring Modules",
+    "group": "Building",
+    "description": "Writing a module end to end, from the template to a loaded surface"
+  },
+  {
+    "path": "docs/the-window.md",
+    "title": "The Window",
+    "group": "Building",
+    "description": "The module host: seams, surfaces, the citizen mount, and the visual kit"
+  },
+  {
+    "path": "docs/spaces-and-widgets.md",
+    "title": "Spaces and Widgets",
+    "group": "Building",
+    "description": "Spaces as data, the canvas, and the widget SDK"
+  },
+  {
+    "path": "docs/dashboard.md",
+    "title": "The Dashboard",
+    "group": "Building",
+    "description": "The homepage: tiles, the layout record, edit mode, and the gated agent tools \u2014 and why it is not a space"
+  },
+  {
+    "path": "docs/skills.md",
+    "title": "Skills",
+    "group": "Building",
+    "description": "Know-how as files: catalog-first placement and on-demand bodies"
+  },
+  {
+    "path": "docs/engine-and-trail.md",
+    "title": "The Engine and the Trail",
+    "group": "How it works",
+    "description": "The turn loop, the consent gate, and the durable record"
+  },
+  {
+    "path": "docs/memory.md",
+    "title": "Memory",
+    "group": "How it works",
+    "description": "Canonical memory files, transient injection, and the correction loop"
+  },
+  {
+    "path": "docs/writable-layer.md",
+    "title": "The Writable Layer",
+    "group": "How it works",
+    "description": "L1 and L2, the versioned trees, Time Travel, and backups"
+  },
+  {
+    "path": "docs/safety.md",
+    "title": "Safety Model",
+    "group": "How it works",
+    "description": "The gate, the sandbox, and what each layer is allowed to do"
+  },
+  {
+    "path": "docs/server-api.md",
+    "title": "Server API",
+    "group": "Reference",
+    "description": "Every backend route, grouped by surface"
+  },
+  {
+    "path": "docs/runtime-config.md",
+    "title": "Runtime and Config",
+    "group": "Reference",
+    "description": "Containers, ports, config keys, and the service corner"
+  },
+  {
+    "path": "docs/dox.md",
+    "title": "DOX \u2014 the house discipline",
+    "group": "How it works",
+    "description": "The AGENTS.md contract: read the chain before editing, update the nearest doc after"
+  }
 ]

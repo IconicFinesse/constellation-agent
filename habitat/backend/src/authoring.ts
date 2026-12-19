@@ -8,7 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const KIT_VERSION = '10';
+export const KIT_VERSION = '11';
 
 function kitSourceDir(): string | null {
   const candidates: (string | undefined)[] = [process.env.CA_AUTHORING_DIR, '/opt/ca/authoring'];

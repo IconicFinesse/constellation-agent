@@ -13,6 +13,7 @@ import { TrailRecord, TurnEvent } from './types';
 import { runTurn } from './engine';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
 import { readLayout, writeLayout, tileRegistry, STARTER_LAYOUT, setTileRegistrySource } from './dashboard';
+import { seedLayerRail, buildDoxContext } from './dox';
 import { listFiles, readFileText, listDirConfined, readTextConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root } from './files';
 import { createZip, readZip } from './zip';
 import { readProfile, writeProfile } from './profile';
@@ -167,6 +168,14 @@ const MIME: Record<string, string> = {
 };
 
 export function createServer(dataDir = DATA_DIR): http.Server {
+  // The user's home folder is part of the layer's guaranteed shape
+  // (Filesystem Layout Fix follow-up, 2026-12-17): every other tree is
+  // created by its owning store, and brauk/ is created here so a fresh
+  // or wiped layer always has it — never left to be invented ad hoc.
+  try { fs.mkdirSync(path.join(dataDir, 'brauk'), { recursive: true }); } catch { /* a broken root surfaces through the stores below */ }
+  // DOX integration (2026-12-17): the writable layer's root AGENTS.md
+  // rail, seeded once when absent and never overwritten (dox.ts).
+  try { seedLayerRail(dataDir); } catch { /* the chain injection reports a missing rail honestly */ }
   const cfg = applyProviderOverride(loadConfig(dataDir), dataDir);
   const SPACES = new SpacesStore(dataDir);
   const MEMORY = new MemoryStore(dataDir);
@@ -827,7 +836,7 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
           const emit = (ev: TurnEvent) => { try { res.write(`data: ${JSON.stringify(ev)}\n\n`); } catch { /* client gone */ } };
           const result = await runTurn(
-            { cfg, dataDir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id) },
+            { cfg, dataDir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
             { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);

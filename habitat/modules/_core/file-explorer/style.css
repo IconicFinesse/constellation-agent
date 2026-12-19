@@ -11,6 +11,7 @@
 .files-pathwrap x-icon { color: var(--color-text-tertiary); font-size: 19px; }
 .files-pathwrap input { flex: 1; background: transparent; border: none; outline: none; color: var(--color-text-primary); font: inherit; }
 .files-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--color-accent-primary-soft); border: 1px solid var(--color-border-soft); border-radius: 10px; padding: 6px 10px; }
+.files-bar[hidden] { display: none; }
 .files-btn { background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 8px; padding: 5px 11px; cursor: pointer; font: inherit; }
 .files-btn:hover { border-color: var(--color-border-strong); }
 .files-btn.primary { background: var(--color-accent-primary-soft); border-color: var(--color-border-strong); }

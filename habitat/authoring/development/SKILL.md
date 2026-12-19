@@ -110,11 +110,25 @@ approves, write).
    it is why the trail's prefix digest can prove a conversation wasn't
    tampered with.)
 
+## DOX
+
+This habitat runs on DOX: AGENTS.md files are binding work contracts
+for their subtrees. The writable layer's root contract is the
+`AGENTS.md` at the layer root — it arrives in your context every turn
+as the `[dox]` section. For module work that means:
+
+- Before editing an existing module, read its `AGENTS.md` (and the
+  layer rail) — the module's doc is its local contract.
+- Carry an `AGENTS.md` in every module you author (template in
+  `module-template/`) and update it in the same change as the code:
+  purpose, surfaces, tools, storage, etiquette. A module whose notes
+  lie is worse than a module with none.
+- After a meaningful change anywhere, run the DOX pass: nearest doc
+  updated, indexes refreshed, stale text removed.
+
 ## Etiquette
 
 - Keep modules small and single-purpose; compose with seams, don't sprawl.
-- Carry an `AGENTS.md` in every module you author (template in
-  `module-template/`) and update it in the same change as the code.
 - Your per-module storage is namespaced and yours alone; don't hoard —
   storage is for the module's own state, not a second workspace.
 - The shipped `_core/reference` module exercises the whole contract. Its

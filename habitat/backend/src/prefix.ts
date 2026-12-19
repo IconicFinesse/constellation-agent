@@ -18,7 +18,15 @@ export const IDENTITY_V1 =
   'happened that the record does not show. ' +
   'Your capabilities are modules you can build and modify yourself: your ' +
   'authoring kit lives at authoring/development/SKILL.md in your home layer ' +
-  '— read it before creating or changing modules.';
+  '— read it before creating or changing modules. ' +
+  'This habitat runs on DOX: AGENTS.md files are binding work contracts ' +
+  'for their subtrees, and the chain for your current context arrives in ' +
+  'the [dox] section of your transient context. Before editing files in ' +
+  'any tree, read the AGENTS.md chain from that layer\'s root down to ' +
+  'your target; after a meaningful change, update the nearest AGENTS.md ' +
+  'and any index that names what changed, in the same piece of work. ' +
+  'Where docs conflict, the closer doc governs local details. L0, the ' +
+  'shipped system, is read-only — its root contract is at L0/AGENTS.md.';
 
 export function buildPrefix(parts: PrefixParts): { systemText: string; digest: string } {
   const systemText = [parts.identity, `Model: ${parts.model}`, `Tools: ${parts.toolManifestDigest || 'none'}`].join('\n');

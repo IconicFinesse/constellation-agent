@@ -135,3 +135,11 @@ test('files door: two layers — virtual root, L0 read-only, L1 writable', async
   assert.equal(listFiles(l1, 'L1/../..'), null);
   setL0Root('/opt/ca');
 });
+
+test('server boot guarantees the brauk/ user home exists in a fresh layer', async () => {
+  const { createServer } = await import('../src/server');
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-fresh-'));
+  const server = createServer(fresh);
+  assert.ok(fs.existsSync(path.join(fresh, 'brauk')));
+  await new Promise<void>((r) => server.close(() => r()));
+});

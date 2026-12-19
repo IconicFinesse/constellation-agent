@@ -42,6 +42,10 @@ export interface TurnDeps {
   /** Phase 4 (Starforge): priming for the bench a turn belongs to —
    *  charter + brief + bound-module key files, assembled server-side. */
   benchPriming?: (benchId: string) => { text: string; note: string } | null;
+  /** DOX integration (2026-12-17): the AGENTS.md chain for this turn —
+   *  the writable layer's rail plus the situated doc for the turn's
+   *  space/bench — assembled server-side (backend/src/dox.ts). */
+  doxChain?: (situated: { spaceId?: string; benchId?: string }) => { text: string; note: string } | null;
 }
 
 export interface TurnRequest {
@@ -205,6 +209,24 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       }
     } catch (err) {
       steps.push({ kind: 'hook', ts: Date.now(), module: 'core/files', hook: 'home-sketch', status: 'error', durationMs: Date.now() - sketchStart, note: err instanceof Error ? err.message : 'sketch failed' });
+    }
+  }
+
+  // DOX chain (2026-12-17 integration): the writable layer's AGENTS.md
+  // rail, plus the situated doc when the turn sits in a space or on a
+  // bench — the contracts for where the agent is working, in front of
+  // it every turn. Transient, trail-noted, fail-isolated, like every
+  // other block here.
+  if (deps.doxChain) {
+    const doxStart = Date.now();
+    try {
+      const dox = deps.doxChain({ spaceId: req.spaceId, benchId: req.benchId });
+      if (dox) {
+        hookContext.push(`[dox]\n${dox.text}`);
+        steps.push({ kind: 'hook', ts: Date.now(), module: 'core/dox', hook: 'dox-chain', status: 'ok', durationMs: Date.now() - doxStart, note: dox.note });
+      }
+    } catch (err) {
+      steps.push({ kind: 'hook', ts: Date.now(), module: 'core/dox', hook: 'dox-chain', status: 'error', durationMs: Date.now() - doxStart, note: err instanceof Error ? err.message : 'dox chain failed' });
     }
   }
 
