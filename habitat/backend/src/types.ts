@@ -46,7 +46,7 @@ export interface ModelCallFacts {
  *  the trail records that a hook shaped a turn, never the content it added
  *  (the trail stays content-free; effects are visible in the session). */
 export interface TrailStep {
-  kind: 'assistant-turn' | 'dispatch' | 'hold' | 'hold-released' | 'turn-error' | 'stalled' | 'hook';
+  kind: 'assistant-turn' | 'dispatch' | 'hold' | 'hold-released' | 'turn-error' | 'stalled' | 'hook' | 'guard';
   ts: number;
   tool?: string;
   status?: string;

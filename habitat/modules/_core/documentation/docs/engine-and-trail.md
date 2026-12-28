@@ -54,6 +54,22 @@ The live view now tells the same truth as the settled one:
   configured window: `model · 42k/512k ctx (8%) · cache 87% · 1.2 s`.
   Best-effort: a failed fetch leaves the old estimate in place.
 
+## Loop-steer guard (0.96.0)
+
+A soft steer, never a stop — there is no iteration cap and no hard stop.
+Within one turn the engine counts tool calls by `name + canonical(args)`
+(object keys sorted recursively) and keeps a 12-call window:
+
+- 3 identical consecutive calls queue a system nudge for the next model
+  call (`You have called <tool> with the same arguments 3 times; if it is
+  not progressing, change approach`) — and again at 6, 9 …
+- a 2–4 step cycle closing in the window (A,B,A,B …) queues a nudge naming
+  the cycle; each pattern warns once (rotation-insensitive).
+
+Nudges ride the wire after the context blocks, before the history; the
+trail records a `guard` step (tool name only — argument values never ride
+the nudge or the trail). The turn always goes on.
+
 ## Context hygiene (0.95.0)
 
 What rides every turn is bounded and ordered on purpose:

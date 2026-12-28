@@ -83,6 +83,92 @@ export interface TurnResult {
   reply: string;
 }
 
+/** Loop-steer guard (0.96.0, item 10): a soft nudge, never a stop. Tracks
+ *  identical consecutive tool calls and short cycles (periods 2–4) within
+ *  one turn; the engine owns the state, these are pure functions. No
+ *  iteration cap, no hard stop — the turn always goes on. */
+export const STALL_GUARD_IDENTICAL_CALL_THRESHOLD = 3;
+export const STALL_GUARD_MAX_CYCLE_PERIOD = 4;
+export const STALL_GUARD_WINDOW = 12;
+
+/** Stable key for tool arguments: object keys sorted recursively, so
+ *  `{a:1,b:2}` and `{b:2,a:1}` are the same call. */
+export function canonicalArgs(args: Record<string, unknown>): string {
+  const norm = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(norm);
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(o).sort()) out[k] = norm(o[k]);
+      return out;
+    }
+    return v;
+  };
+  try { return JSON.stringify(norm(args)); } catch { return '{}'; }
+}
+
+export interface GuardState {
+  /** call key -> consecutive count (cleared when a different call arrives). */
+  counts: Map<string, number>;
+  /** recent call keys, newest last. */
+  window: string[];
+  /** cycle signatures already warned, so a continuing cycle does not
+   *  re-nudge every iteration. */
+  warnedCycles: Set<string>;
+}
+
+export function newGuardState(): GuardState {
+  return { counts: new Map(), window: [], warnedCycles: new Set() };
+}
+
+export interface GuardVerdict {
+  nudge: string;
+  note: string;
+}
+
+/** Feed one model tool call into the guard. Returns a nudge when the
+ *  guard should steer the next iteration — after 3 identical consecutive
+ *  calls (and again every 3 if the streak continues), or when the recent
+ *  window closes a p=2..4 cycle. Names only in nudge and note: the trail
+ *  and the prompt never carry argument values from here. */
+export function guardCall(state: GuardState, name: string, args: Record<string, unknown>): GuardVerdict | null {
+  const key = `${name}:${canonicalArgs(args)}`;
+  const prev = state.window[state.window.length - 1];
+  if (prev !== undefined && prev !== key) state.counts.clear(); // a different call breaks the streak
+  const count = (state.counts.get(key) ?? 0) + 1;
+  state.counts.set(key, count);
+  state.window.push(key);
+  if (state.window.length > STALL_GUARD_WINDOW) state.window.shift();
+
+  if (count >= STALL_GUARD_IDENTICAL_CALL_THRESHOLD && count % STALL_GUARD_IDENTICAL_CALL_THRESHOLD === 0) {
+    return {
+      nudge: `You have called ${name} with the same arguments ${count} times; if it is not progressing, change approach`,
+      note: `identical ×${count}: ${name}`,
+    };
+  }
+  for (let p = 2; p <= STALL_GUARD_MAX_CYCLE_PERIOD; p++) {
+    if (state.window.length < p * 2) continue;
+    const tail = state.window.slice(-p * 2);
+    let cyclic = true;
+    for (let i = 0; i < tail.length; i++) if (tail[i] !== tail[i % p]) { cyclic = false; break; }
+    if (!cyclic) continue;
+    const pattern = tail.slice(0, p);
+    if (pattern.every((k) => k === pattern[0])) continue; // the identical-call case handles this
+    // A cycle is the same cycle under any rotation — signature by the
+    // lexicographically smallest rotation so A,B,A,B and B,A,B,A match.
+    const rotation = pattern.map((_, r) => [...pattern.slice(r), ...pattern.slice(0, r)].join('|')).sort()[0];
+    const sig = `${p}:${rotation}`;
+    if (state.warnedCycles.has(sig)) continue;
+    state.warnedCycles.add(sig);
+    const names = pattern.map((k) => k.slice(0, k.indexOf(':')));
+    return {
+      nudge: `You are repeating a ${p}-step cycle of tool calls (${names.join(' → ')}); if it is not progressing, change approach`,
+      note: `cycle p${p}: ${names.join(' → ')}`,
+    };
+  }
+  return null;
+}
+
 /** Parallel safe-tool dispatch (0.87.0): one model tool call after its
  *  args are parsed and dispatch:pre hooks have run — the unit the
  *  scheduler partitions. `manifest` is null for unknown tool names. */
@@ -383,6 +469,10 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
    *  window shows it; the trail keeps its own `turn-error` step). */
   let errorText: string | undefined;
   let turnTokens: number | null = null;
+  // Loop-steer guard (0.96.0): per-turn guard state + the nudges it has
+  // asked for, which ride the wire as system messages on later iterations.
+  const guard = newGuardState();
+  const pendingNudges: string[] = [];
   // Detach semantics (Phase 2 Step 4, revised 0.92.0): a turn parked at
   // the consent gate belongs to the gate, not to the client's connection —
   // the gate releases only on a decision. But a Stop is a Stop: the
@@ -474,6 +564,11 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       const messages = assembleMessages(systemText, wire);
       if (hookContext.length) {
         messages.splice(1, 0, ...hookContext.map((content) => ({ role: 'system' as const, content })));
+      }
+      // Loop-steer nudges (0.96.0) sit after the context blocks, before
+      // the history — they are newer than any hook, older than the talk.
+      if (pendingNudges.length) {
+        messages.splice(1 + hookContext.length, 0, ...pendingNudges.map((content) => ({ role: 'system' as const, content })));
       }
       if (iterations === 1) {
         // Prompt inspection (Fidelity Step 12): snapshot the prompt
@@ -575,6 +670,16 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
           steps.push(...preHooks.steps);
         }
         prepared.push({ tc, manifest: manifest ?? null, args });
+      }
+      // Loop-steer guard (0.96.0, item 10): feed this iteration's calls in
+      // model order. A verdict queues a nudge for the NEXT model call and
+      // lands a trail step — soft steering, never a stop.
+      for (const p of prepared) {
+        const verdict = guardCall(guard, p.tc.name, p.args);
+        if (!verdict) continue;
+        pendingNudges.push(verdict.nudge);
+        if (pendingNudges.length > 4) pendingNudges.shift();
+        steps.push({ kind: 'guard', ts: Date.now(), tool: p.tc.name, status: 'ok', note: verdict.note });
       }
       const toolCtx = { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
       const dispatchEvents: DispatchEvents = {
