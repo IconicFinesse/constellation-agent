@@ -54,6 +54,22 @@ The live view now tells the same truth as the settled one:
   configured window: `model · 42k/512k ctx (8%) · cache 87% · 1.2 s`.
   Best-effort: a failed fetch leaves the old estimate in place.
 
+## Latent nits (0.98.0)
+
+- **Malformed tool arguments** — a call whose `arguments` are not a JSON
+  object is answered as a tool result (`Arguments were not valid JSON: …`)
+  and never dispatched (no pre/post hooks, no pool slot); the trail
+  records an error `dispatch` step noting `not dispatched`.
+- **Gate duplicate guard** — `GateBroker.request` rejects a `callId` that
+  is already waiting instead of overwriting the waiter (which would
+  orphan the first hold).
+- **Narrowed outcomes** — `TurnOutcome` is `answered | error | stopped`,
+  exactly what the engine sets; the trail validator's outcome list matches.
+- **One dispatch vocabulary** — `DispatchStatus` (`ok | error | held |
+  stopped | timeout`) types the trail step, the `dispatch` event
+  (`TurnEvent` carries all five) and `onDispatch`; the engine's old cast
+  is gone.
+
 ## Async session writes (0.97.0)
 
 A session JSON grows to megabytes; rewriting it synchronously on every

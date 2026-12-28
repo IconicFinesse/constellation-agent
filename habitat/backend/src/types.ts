@@ -3,13 +3,10 @@
 // AUD-PERF-001, bundle 1) are written in this vocabulary, and the trail's shape
 // bugs in v1 are why these contracts are typed and validated at runtime.
 
-export type TurnOutcome =
-  | 'answered'
-  | 'error'
-  | 'held'
-  | 'stalled'
-  | 'stopped'
-  | 'display-refused';
+/** What a turn can end as (0.98.0): exactly what the engine sets. The old
+ *  wider v1 vocabulary ('held', 'stalled', 'display-refused') was never
+ *  emitted here — a hold ends in an answer, an error or a stop. */
+export type TurnOutcome = 'answered' | 'error' | 'stopped';
 
 /** Events emitted by the turn loop, in v1's proven vocabulary. */
 export type TurnEvent =
@@ -82,9 +79,7 @@ export interface TrailRecord {
   steps: TrailStep[];
 }
 
-const OUTCOMES: ReadonlySet<string> = new Set([
-  'answered', 'error', 'held', 'stalled', 'stopped', 'display-refused',
-]);
+const OUTCOMES: ReadonlySet<string> = new Set(['answered', 'error', 'stopped']);
 
 /** Runtime validation for trail records — the server-side strictness v1
  *  learned to add. Returns an error string, or null when the record is valid. */

@@ -40,11 +40,15 @@ export function argsSummary(args: Record<string, unknown>): string {
   return s.length > 120 ? `${s.slice(0, 119)}…` : s;
 }
 
+/** The dispatch statuses (0.98.0): one vocabulary for the trail step, the
+ *  `dispatch` event and the window — no worker-local strings, no casts. */
+export type DispatchStatus = 'ok' | 'error' | 'held' | 'stopped' | 'timeout';
+
 export interface DispatchEvents {
   onDispatchStart: (tool: string, callId: string, argsSummary?: string) => void;
   onHold: (tool: string, callId: string, reason: string) => void;
   onHoldReleased: (tool: string, callId: string, actor: string, waitMs: number, approved: boolean) => void;
-  onDispatch: (tool: string, callId: string, status: string, durationMs: number) => void;
+  onDispatch: (tool: string, callId: string, status: DispatchStatus, durationMs: number) => void;
 }
 
 export interface DispatchOutcome {
@@ -85,7 +89,7 @@ export async function dispatchTool(
   }
 
   const started = Date.now();
-  let status = 'ok';
+  let status: DispatchStatus = 'ok';
   let resultText: string;
   let sandboxTaskId: string | null = null;
   let sandboxExitCode: number | null = null;

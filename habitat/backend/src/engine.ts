@@ -176,6 +176,9 @@ export interface PreparedToolCall {
   tc: ToolCall;
   manifest: ToolManifest | null;
   args: Record<string, unknown>;
+  /** 0.98.0: the model's arguments were not a valid JSON object — the
+   *  call is answered with a plain error result and never dispatched. */
+  argsError?: string;
 }
 
 export interface ToolRun {
@@ -189,7 +192,7 @@ export interface ToolRun {
  *  tools, writers, singletons — stays in sequential runs in model
  *  order. Pure function: the engine's only scheduler. */
 export function planToolRuns(prepared: PreparedToolCall[]): ToolRun[] {
-  const eligible = (p: PreparedToolCall): boolean => !!p.manifest && p.manifest.parallel === true && p.manifest.risk !== 'gated';
+  const eligible = (p: PreparedToolCall): boolean => !!p.manifest && !p.argsError && p.manifest.parallel === true && p.manifest.risk !== 'gated';
   const runs: ToolRun[] = [];
   let pending: PreparedToolCall[] = [];
   const flush = () => {
@@ -664,12 +667,25 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       for (const tc of result.toolCalls) {
         const manifest = toolByName(tc.name);
         let args: Record<string, unknown> = {};
-        try { args = JSON.parse(tc.arguments || '{}') as Record<string, unknown>; } catch { /* malformed args become an error result below */ }
-        if (manifest) {
+        let argsError: string | undefined;
+        // Latent nits (0.98.0): malformed arguments used to become {} and
+        // then the tool's own "path required" error. Now the model is told
+        // plainly and the call is never dispatched (or hooked).
+        try {
+          const parsed = JSON.parse(tc.arguments || '{}') as unknown;
+          if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            argsError = 'the arguments must be a JSON object';
+          } else {
+            args = parsed as Record<string, unknown>;
+          }
+        } catch (err) {
+          argsError = err instanceof Error ? err.message : 'JSON parse failed';
+        }
+        if (manifest && !argsError) {
           const preHooks = await runDispatchHooks('dispatch:pre', { tool: manifest.name, args });
           steps.push(...preHooks.steps);
         }
-        prepared.push({ tc, manifest: manifest ?? null, args });
+        prepared.push({ tc, manifest: manifest ?? null, args, ...(argsError ? { argsError } : {}) });
       }
       // Loop-steer guard (0.96.0, item 10): feed this iteration's calls in
       // model order. A verdict queues a nudge for the NEXT model call and
@@ -686,7 +702,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         onDispatchStart: (tool, callId, summary) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId, ...(summary ? { argsSummary: summary } : {}) }),
         onHold: (tool, callId, reason) => { req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
         onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
-        onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status: status as 'ok' | 'error' | 'held' | 'stopped' | 'timeout', durationMs }),
+        onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status, durationMs }),
       };
       for (const run of planToolRuns(prepared)) {
         const outcomes: (DispatchOutcome | null)[] = [];
@@ -694,13 +710,21 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
           outcomes.push(...await runPool(run.calls, cfg.toolParallelMax, (p) => dispatchTool(p.manifest!, p.tc.id, turnId, sessionId, p.args, toolCtx, gate, dispatchEvents)));
         } else {
           for (const p of run.calls) {
-            outcomes.push(p.manifest ? await dispatchTool(p.manifest, p.tc.id, turnId, sessionId, p.args, toolCtx, gate, dispatchEvents) : null);
+            outcomes.push(p.manifest && !p.argsError ? await dispatchTool(p.manifest, p.tc.id, turnId, sessionId, p.args, toolCtx, gate, dispatchEvents) : null);
           }
         }
         // Commit in model order: steps, post hooks, the tool message.
         for (let i = 0; i < run.calls.length; i++) {
           const p = run.calls[i];
           const outcomeDispatch = outcomes[i];
+          if (p.argsError) {
+            // 0.98.0: malformed tool arguments never reach the tool — the
+            // model gets a plain statement of the fault and the call is
+            // recorded as an error dispatch, unhooked and unrun.
+            session.history.push({ role: 'tool', tool_call_id: p.tc.id, content: `Arguments were not valid JSON: ${p.argsError}` });
+            steps.push({ kind: 'dispatch', ts: Date.now(), tool: p.tc.name, status: 'error', durationMs: 0, note: 'arguments were not valid JSON — not dispatched' });
+            continue;
+          }
           if (!p.manifest || !outcomeDispatch) {
             session.history.push({ role: 'tool', tool_call_id: p.tc.id, content: `Unknown tool: ${p.tc.name}` });
             continue;
