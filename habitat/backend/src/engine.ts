@@ -367,6 +367,9 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
                   { role: 'user', content: excerpt },
                 ], dataDir: deps.dataDir, signal: detached ? undefined : req.signal, tools: [],
                 onDelta: () => { /* a digest is machinery, not conversation */ },
+                maxOutputTokens: cfg.maxOutputTokens, temperature: cfg.temperature,
+                stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
+                retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
               });
               const digestText = digestResult.content.trim();
               if (digestText) {
@@ -421,8 +424,16 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         url: cfg.providerUrl, model: cfg.model, messages: materializeMessages(deps.dataDir, messages, cfg.vision), dataDir: deps.dataDir, signal: detached ? undefined : req.signal,
         tools: toolsPayload(),
         onDelta: (text) => req.emit({ type: 'assistant-delta', turnId, ts: Date.now(), text }),
+        maxOutputTokens: cfg.maxOutputTokens, temperature: cfg.temperature,
+        stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
+        retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
       });
-      steps.push({ kind: 'assistant-turn', ts: Date.now(), call: result.facts });
+      // Provider transport hardening (0.88.0): a reply cut off by the token
+      // cap is recorded, never silently completed — the trail note is the
+      // signal; the reply itself is left exactly as the model produced it.
+      const turnStep: TrailStep = { kind: 'assistant-turn', ts: Date.now(), call: result.facts };
+      if (result.facts.finishReason === 'length') turnStep.note = 'finish_reason=length';
+      steps.push(turnStep);
       // Compaction calibration (0.86.0): pair the provider's real
       // figure with the estimate recorded for this call (set above),
       // so the next estimate is calibrated, not folklore. Persisted

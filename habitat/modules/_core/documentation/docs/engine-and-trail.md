@@ -47,6 +47,25 @@ together. It is content-free by design — facts about calls (model,
 tokens, timings, outcomes), never message text. If the window and
 the trail disagree, the trail is right.
 
+## Provider transport (0.88.0)
+
+A model call is a retrying transport, not one bare fetch. Silent
+streams are aborted after `providerStallMs` (default 60 s) and
+retried; network failures, HTTP 408/425/429/5xx and stalls retry up
+to `providerMaxAttempts` (default 3) with jittered exponential
+backoff (`providerRetryBaseMs` 1 s → `providerRetryMaxMs` 15 s cap),
+honouring `Retry-After` (seconds, capped 60 s). Other 4xx fail at
+once with the provider's body text. Retrying stops once any delta
+has been streamed to the client — a retry would duplicate text, so
+the error carries "after partial output was streamed" instead.
+
+The request body carries `max_tokens` (`maxOutputTokens`, default
+8192; 0 leaves it off) and `temperature` only when set (default
+null = unset). `choices[0].finish_reason` is recorded on the call
+facts (with `attempts`), and a `length` finish leaves
+`finish_reason=length` as the trail note on the assistant-turn step
+— the reply itself is never altered or auto-continued.
+
 ## Vision (0.83.0)
 
 The engine is text-only until the provider config says otherwise:

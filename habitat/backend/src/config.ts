@@ -30,6 +30,18 @@ export interface CaConfig {
    *  tool calls the engine runs at once inside one model batch. Default
    *  4 (Hermes runs 8, but its tool set is lighter); clamped 1–16. */
   toolParallelMax: number;
+  /** Provider transport hardening (0.88.0): a stream that sends nothing
+   *  for this long is aborted and retried — the silent-hang guard. */
+  providerStallMs: number;
+  /** Total attempts per model call (first try included); clamped 1–10. */
+  providerMaxAttempts: number;
+  /** Backoff between attempts: min(retryMaxMs, base × 2^(n−1)) × jitter. */
+  providerRetryBaseMs: number;
+  providerRetryMaxMs: number;
+  /** `max_tokens` sent with every model call; 0 leaves the field off. */
+  maxOutputTokens: number;
+  /** `temperature` on the request body; null omits the field entirely. */
+  temperature: number | null;
 }
 
 export const CONFIG_DEFAULTS: CaConfig = {
@@ -42,6 +54,12 @@ export const CONFIG_DEFAULTS: CaConfig = {
   contextWindow: 512000,
   runnerUrl: 'http://runner:3300',
   toolParallelMax: 4,
+  providerStallMs: 60_000,
+  providerMaxAttempts: 3,
+  providerRetryBaseMs: 1_000,
+  providerRetryMaxMs: 15_000,
+  maxOutputTokens: 8_192,
+  temperature: null,
 };
 
 /** Load config from <dataDir>/config.json, falling back to defaults per field.
@@ -66,6 +84,12 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.trailRingSize === 'number' && raw.trailRingSize > 0) cfg.trailRingSize = Math.floor(raw.trailRingSize);
   if (typeof raw.contextWindow === 'number' && raw.contextWindow >= 0) cfg.contextWindow = Math.floor(raw.contextWindow);
   if (typeof raw.toolParallelMax === 'number' && raw.toolParallelMax > 0) cfg.toolParallelMax = Math.min(16, Math.max(1, Math.floor(raw.toolParallelMax)));
+  if (typeof raw.providerStallMs === 'number' && raw.providerStallMs > 0) cfg.providerStallMs = Math.floor(raw.providerStallMs);
+  if (typeof raw.providerMaxAttempts === 'number' && raw.providerMaxAttempts > 0) cfg.providerMaxAttempts = Math.min(10, Math.max(1, Math.floor(raw.providerMaxAttempts)));
+  if (typeof raw.providerRetryBaseMs === 'number' && raw.providerRetryBaseMs >= 0) cfg.providerRetryBaseMs = Math.floor(raw.providerRetryBaseMs);
+  if (typeof raw.providerRetryMaxMs === 'number' && raw.providerRetryMaxMs >= 0) cfg.providerRetryMaxMs = Math.floor(raw.providerRetryMaxMs);
+  if (typeof raw.maxOutputTokens === 'number' && raw.maxOutputTokens >= 0) cfg.maxOutputTokens = Math.floor(raw.maxOutputTokens);
+  if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) cfg.temperature = Math.min(2, Math.max(-2, raw.temperature));
   return cfg;
 }
 

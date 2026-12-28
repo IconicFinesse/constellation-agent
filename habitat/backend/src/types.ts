@@ -32,6 +32,12 @@ export interface ModelCallFacts {
   completionTokens: number | null;
   providerHost: string | null;
   httpStatus: number | null;
+  /** Provider transport hardening (0.88.0): `choices[0].finish_reason` as
+   *  the provider reported it ("stop", "length", …). Absent on records
+   *  written by earlier builds — readers treat absence as null. */
+  finishReason?: string | null;
+  /** 0.88.0: how many attempts the call took (1 = succeeded first try). */
+  attempts?: number | null;
 }
 
 /** One trail step — a dispatch, a model call, a hold, a hook firing, or a
