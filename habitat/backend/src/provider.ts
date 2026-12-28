@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ModelCallFacts } from './types';
 import { CONFIG_DEFAULTS } from './config';
+import { AbortError } from './errors';
 
 function keyPath(dataDir: string): string {
   return path.join(dataDir, '.service', 'provider.json');
@@ -129,9 +130,9 @@ function isRetryable(err: unknown): boolean {
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(new Error('call aborted')); return; }
+    if (signal?.aborted) { reject(new AbortError('call aborted')); return; }
     if (ms <= 0) { resolve(); return; }
-    const onAbort = () => { clearTimeout(timer); reject(new Error('call aborted')); };
+    const onAbort = () => { clearTimeout(timer); reject(new AbortError('call aborted')); };
     const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
     signal?.addEventListener('abort', onAbort, { once: true });
   });
@@ -146,7 +147,7 @@ export async function streamChat(
 ): Promise<CallResult> {
   const key = readKey(opts.dataDir);
   if (!key) throw new Error('provider not configured');
-  if (opts.signal?.aborted) throw new Error('call aborted'); // already-aborted signals never fire the event again — check upfront (gauntlet G3 catch)
+  if (opts.signal?.aborted) throw new AbortError('call aborted'); // already-aborted signals never fire the event again — check upfront (gauntlet G3 catch)
   const host = new URL(opts.url).host;
   const stallMs = opts.stallMs ?? CONFIG_DEFAULTS.providerStallMs;
   const maxAttempts = Math.max(1, opts.maxAttempts ?? CONFIG_DEFAULTS.providerMaxAttempts);
@@ -227,8 +228,8 @@ export async function streamChat(
       const toolAcc = new Map<number, { id: string; name: string; args: string }>();
       const aborted = opts.signal
         ? new Promise<never>((_, reject) => {
-            if (opts.signal!.aborted) reject(new Error('call aborted'));
-            else opts.signal!.addEventListener('abort', () => reject(new Error('call aborted')), { once: true });
+            if (opts.signal!.aborted) reject(new AbortError('call aborted'));
+            else opts.signal!.addEventListener('abort', () => reject(new AbortError('call aborted')), { once: true });
           })
         : null;
       try {

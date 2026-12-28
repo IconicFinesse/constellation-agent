@@ -29,6 +29,11 @@ import { seedAuthoring } from './authoring';
 import { ModuleHost, setActiveHost, moduleStorageRoot } from './modules';
 
 const GATE = new GateBroker();
+/** Per-session turn lock (0.92.0): sessionId → token while a turn runs.
+ *  One turn at a time per session — a second concurrent turn used to
+ *  interleave history writes (last save wins) and lose one side's work. */
+const ACTIVE_TURNS = new Map<string, string>();
+const BUSY_TURN_ERROR = 'a turn is already running on this session';
 
 // One writable layer (Filesystem Layout Fix, 2026-12-17): L1 is the
 // only data root — config, the .service corner, and every working
@@ -900,13 +905,28 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           res.on('close', () => ctl.abort());
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
           const emit = (ev: TurnEvent) => { try { res.write(`data: ${JSON.stringify(ev)}\n\n`); } catch { /* client gone */ } };
-          const result = await runTurn(
+          // Per-session turn lock (0.92.0): a second concurrent turn on the
+          // same session is refused at once with a turn-end error — no queue
+          // — and the first turn is untouched. Released in finally.
+          const lockKey = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : null;
+          if (lockKey && ACTIVE_TURNS.has(lockKey)) {
+            const busyTurnId = `busy-${Date.now().toString(36)}`;
+            emit({ type: 'turn-end', turnId: busyTurnId, ts: Date.now(), outcome: 'error', error: BUSY_TURN_ERROR });
+            try { res.write(`data: ${JSON.stringify({ type: 'result', turnId: busyTurnId, sessionId, outcome: 'error', reply: '' })}\n\n`); } catch { /* client gone */ }
+            return res.end();
+          }
+          if (lockKey) ACTIVE_TURNS.set(lockKey, Date.now().toString(36));
+          try {
+            const result = await runTurn(
             { cfg, dataDir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
             { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);
           try { res.write(`data: ${JSON.stringify({ type: 'result', ...result })}\n\n`); } catch { /* client gone */ }
           return res.end();
+          } finally {
+            if (lockKey) ACTIVE_TURNS.delete(lockKey);
+          }
         }
         return json(404, { ok: false, error: 'not found (yet — later Phase 1 steps add the engine API)' });
       }

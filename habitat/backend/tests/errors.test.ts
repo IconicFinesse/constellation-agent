@@ -12,6 +12,7 @@ import { TrailStore } from '../src/trail';
 import { CONFIG_DEFAULTS } from '../src/config';
 import { TurnEvent } from '../src/types';
 import { CallResult } from '../src/provider';
+import { AbortError } from '../src/errors';
 
 function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-err-'));
@@ -58,7 +59,7 @@ test('a long provider message is truncated to 500 chars on the event, untruncate
 test('an aborted turn is stopped, not an error — no error text rides turn-end', async () => {
   const dir = tmpDir();
   const events: TurnEvent[] = [];
-  const chatFn = (async () => { throw new Error('call aborted'); }) as never;
+  const chatFn = (async () => { throw new AbortError('call aborted'); }) as never;
   const result = await runTurn(
     { cfg: { ...CONFIG_DEFAULTS }, dataDir: dir, chatFn },
     { userText: 'hi', emit: (ev) => events.push(ev) },

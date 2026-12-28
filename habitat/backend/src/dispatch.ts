@@ -6,6 +6,22 @@ import { ToolManifest, ToolContext } from './tools';
 import { GateBroker } from './gate';
 import { TrailStep } from './types';
 import { noteChange } from './versioning';
+import { AbortError } from './errors';
+
+/** Abort semantics (0.92.0): the abort leg of the dispatch race. Never
+ *  settles without a signal; rejects with AbortError the moment the
+ *  turn's signal aborts (or at once when it already has). */
+function abortLeg(signal?: AbortSignal): Promise<never> {
+  return new Promise<never>((_, reject) => {
+    if (!signal) return;
+    if (signal.aborted) { reject(new AbortError('tool call aborted')); return; }
+    signal.addEventListener('abort', () => reject(new AbortError('tool call aborted')), { once: true });
+  });
+}
+
+/** The typed result of a stopped tool call (0.92.0) — the engine maps
+ *  it like the timeout case; the window shows non-ok as the error card. */
+export const TOOL_STOPPED_TEXT = 'The tool call was stopped before it finished.';
 
 export interface DispatchEvents {
   onDispatchStart: (tool: string, callId: string) => void;
@@ -58,9 +74,14 @@ export async function dispatchTool(
   let sandboxExitCode: number | null = null;
   let image: { path: string; mime: string } | null = null;
   try {
+    // Abort semantics (0.92.0): a Stop raced against a running tool ends
+    // the call at once. An already-aborted signal (e.g. Stop pressed while
+    // the call was parked at the gate) never starts the tool at all.
+    if (ctx.signal?.aborted) throw new AbortError('tool call aborted');
     const raw = await Promise.race([
       manifest.execute(args, ctx),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`tool timed out after ${manifest.timeoutMs}ms`)), manifest.timeoutMs)),
+      abortLeg(ctx.signal),
     ]);
     if (typeof raw === 'string') {
       resultText = raw;
@@ -71,8 +92,13 @@ export async function dispatchTool(
       image = raw.image ?? null;
     }
   } catch (err) {
-    status = err instanceof Error && /timed out/.test(err.message) ? 'timeout' : 'error';
-    resultText = `Tool ${manifest.name} failed: ${err instanceof Error ? err.message : 'unknown error'}`;
+    if (err instanceof AbortError) {
+      status = 'stopped';
+      resultText = TOOL_STOPPED_TEXT;
+    } else {
+      status = err instanceof Error && /timed out/.test(err.message) ? 'timeout' : 'error';
+      resultText = `Tool ${manifest.name} failed: ${err instanceof Error ? err.message : 'unknown error'}`;
+    }
   }
   const durationMs = Date.now() - started;
   steps.push({ kind: 'dispatch', ts: Date.now(), tool: manifest.name, status, durationMs, sandboxTaskId, sandboxExitCode });

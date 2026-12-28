@@ -20,6 +20,9 @@ export interface ToolContext {
   /** Vision (0.83.0): whether the configured model accepts images —
    *  view_image refuses honestly when it is off. */
   vision?: boolean;
+  /** Abort semantics (0.92.0): the turn's abort signal. dispatchTool
+   *  races execute/timeout/abort — a Stop ends a slow tool at once. */
+  signal?: AbortSignal;
 }
 
 export interface ToolResult {

@@ -12,7 +12,30 @@ A turn is one state model, end to end:
 There is **no watchdog and no iteration cap**. Turns end by
 answering, erroring, being stopped, or holding at the consent gate.
 A hold detaches from the client's connection — closing the tab is
-not a decision, and the turn completes when the decision arrives.
+not a decision, and the turn completes when the decision arrives
+(since 0.92.0 a Stop still ends the turn `stopped` once seen).
+
+## Abort semantics and the session lock (0.92.0)
+
+A Stop is a typed fact, never a word search. `AbortError` (engine or
+the platform's own AbortError) classifies a turn `stopped`; anything
+else — including a provider error whose text mentions "abort" — is
+`error`. The provider throws `AbortError` for a cancelled stream, and
+the engine throws one at its abort check on every iteration.
+
+- **Tool dispatch** races execute, timeout and the turn's abort signal:
+  a Stop ends a running tool at once with status `stopped` and the
+  text `The tool call was stopped before it finished.`; a signal that
+  is already aborted never starts the tool at all.
+- **After a hold** the signal keeps governing the turn (it rides the
+  post-hold model call and tool dispatch). A pending hold is still
+  released only by a decision — a Stop is not a decision — but once
+  the signal is seen the turn ends `stopped` rather than continuing.
+- **Per-session lock** (server): one turn at a time per session. A
+  second concurrent turn on the same session is refused immediately
+  with a `turn-end` error — `a turn is already running on this
+  session` — never queued, and the first turn is untouched. Two
+  windows on one session no longer interleave history writes.
 
 ## Error surfacing (0.91.0)
 

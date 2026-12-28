@@ -15,6 +15,7 @@ import { streamChat, CallResult } from './provider';
 import { materializeMessages } from './vision';
 import { DIGEST_INSTRUCTION, PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, calibratedEstimate, digestBoundary, elideLargestInTail, elideToolResults, serializeForDigest, splitForDigest, wireTokens } from './compaction';
 import { loadSession, saveSession, newSessionId, savePromptSnapshot } from './sessions';
+import { AbortError, isAbortError } from './errors';
 import { ToolManifest, toolByName, toolsPayload, toolManifestDigest } from './tools';
 import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
 import { GateBroker } from './gate';
@@ -338,15 +339,16 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
    *  window shows it; the trail keeps its own `turn-error` step). */
   let errorText: string | undefined;
   let turnTokens: number | null = null;
-  // Detach semantics (Phase 2 Step 4): once a turn parks at the consent gate,
-  // it belongs to the gate, not to the client's connection. If the client
-  // vanishes mid-hold, the turn detaches — the client signal stops governing
-  // it — and it runs to completion whenever the decision arrives, settling
-  // into the session record for whatever window opens next.
-  let detached = false;
+  // Detach semantics (Phase 2 Step 4, revised 0.92.0): a turn parked at
+  // the consent gate belongs to the gate, not to the client's connection —
+  // the gate releases only on a decision. But a Stop is a Stop: the
+  // signal is checked on every iteration and passed to every model call
+  // and tool dispatch, so pressing Stop ends the turn `stopped` at the
+  // next read (after the decision, if it was parked). A user stop is
+  // typed (AbortError), never guessed from message text.
   try {
     for (;;) {
-      if (!detached && req.signal?.aborted) throw new Error('turn aborted');
+      if (req.signal?.aborted) throw new AbortError('turn aborted');
       iterations++;
       req.emit({ type: 'assistant-turn', turnId, ts: Date.now(), iteration: iterations });
       // Compaction (0.86.0): shape the history this call carries.
@@ -385,7 +387,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
                   url: cfg.providerUrl, model: cfg.model, messages: [
                     { role: 'system', content: DIGEST_INSTRUCTION },
                     { role: 'user', content: input },
-                  ], dataDir: deps.dataDir, signal: detached ? undefined : req.signal, tools: [],
+                  ], dataDir: deps.dataDir, signal: req.signal, tools: [],
                   onDelta: () => { /* a digest is machinery, not conversation */ },
                   maxOutputTokens: DIGEST_MAX_TOKENS, temperature: cfg.temperature,
                   stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
@@ -458,7 +460,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         } catch { /* inspection is a lens, not a load-bearing wall */ }
       }
       const result: CallResult = await chatFn({
-        url: cfg.providerUrl, model: cfg.model, messages: materializeMessages(deps.dataDir, messages, cfg.vision), dataDir: deps.dataDir, signal: detached ? undefined : req.signal,
+        url: cfg.providerUrl, model: cfg.model, messages: materializeMessages(deps.dataDir, messages, cfg.vision), dataDir: deps.dataDir, signal: req.signal,
         tools: toolsPayload(),
         onDelta: (text) => req.emit({ type: 'assistant-delta', turnId, ts: Date.now(), text }),
         maxOutputTokens: cfg.maxOutputTokens, temperature: cfg.temperature,
@@ -512,12 +514,12 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         }
         prepared.push({ tc, manifest: manifest ?? null, args });
       }
-      const toolCtx = { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision };
+      const toolCtx = { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
       const dispatchEvents: DispatchEvents = {
         onDispatchStart: (tool, callId) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId }),
-        onHold: (tool, callId, reason) => { detached = true; req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
+        onHold: (tool, callId, reason) => { req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
         onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
-        onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status: status as 'ok' | 'error' | 'held', durationMs }),
+        onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status: status as 'ok' | 'error' | 'held' | 'stopped' | 'timeout', durationMs }),
       };
       for (const run of planToolRuns(prepared)) {
         const outcomes: (DispatchOutcome | null)[] = [];
@@ -567,7 +569,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       }
     }
   } catch (err) {
-    const aborted = err instanceof Error && /abort/i.test(err.message);
+    const aborted = isAbortError(err);
     outcome = aborted ? 'stopped' : 'error';
     if (!aborted) errorText = (err instanceof Error ? err.message : 'unknown error').slice(0, 500);
     steps.push({ kind: 'turn-error', ts: Date.now(), status: err instanceof Error ? err.message : 'unknown error' });

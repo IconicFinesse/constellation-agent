@@ -9,6 +9,7 @@ import { TrailStore } from '../src/trail';
 import { CONFIG_DEFAULTS } from '../src/config';
 import { TurnEvent } from '../src/types';
 import { CallResult } from '../src/provider';
+import { AbortError } from '../src/errors';
 
 function tmpDirs(): { l1: string; l2: string } {
   return {
@@ -80,7 +81,8 @@ test('a provider error records outcome error, keeps the user message, and invent
 
 test('an aborted call records outcome stopped', async () => {
   const { l1, l2 } = tmpDirs();
-  const chatFn = (async () => { throw new Error('call aborted'); }) as never;
+  // 0.92.0: a Stop is a typed AbortError — message text is never searched
+  const chatFn = (async () => { throw new AbortError('call aborted'); }) as never;
   const result = await runTurn(
     { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn },
     { userText: 'stop me', emit: () => {} },
