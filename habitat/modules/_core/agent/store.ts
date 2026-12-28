@@ -67,13 +67,51 @@ function parseArgs(text: string): Record<string, unknown> {
 
 /* ---------------- the execution card (v1 agent-thread) ---------------- */
 
-function executionCard(name: string, argsText: string, resultText: string | null, status: 'running' | 'ok' | 'error' | 'held'): HTMLElement {
+/** Settled result previews (0.93.0): a full tool result dumped into the
+ *  <pre> could be megabytes. Cap it and name what's missing — the session
+ *  record keeps the whole output. */
+const RESULT_PREVIEW_CHARS = 4_000;
+function capResultPreview(text: string): string {
+  if (text.length <= RESULT_PREVIEW_CHARS) return text;
+  return `${text.slice(0, RESULT_PREVIEW_CHARS)}\n… ${text.length - RESULT_PREVIEW_CHARS} more chars (full output in the session record)`;
+}
+
+/** Session usage (0.93.0): the footer's truth line, from
+ *  /api/sessions/:id/usage — model · 42k/512k ctx (8%) · cache 87% · 1.2 s */
+interface SessionUsage {
+  model?: string;
+  contextWindow?: number;
+  lastTokens?: number | null;
+  lastCall?: { ttftMs?: number | null; generationMs?: number | null; promptTokens?: number | null; cachedTokens?: number | null; completionTokens?: number | null } | null;
+}
+
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
+
+function usageLine(u: SessionUsage, fallbackModel: string): string {
+  const parts: string[] = [];
+  if (u.model || fallbackModel) parts.push(u.model || fallbackModel);
+  const c = u.lastCall ?? null;
+  const prompt = typeof c?.promptTokens === 'number' ? c.promptTokens : null;
+  const win = typeof u.contextWindow === 'number' ? u.contextWindow : 0;
+  if (prompt !== null && win > 0) parts.push(`${fmtTokens(prompt)}/${fmtTokens(win)} ctx (${Math.round((prompt / win) * 100)}%)`);
+  if (prompt !== null && prompt > 0 && typeof c?.cachedTokens === 'number') parts.push(`cache ${Math.round((c.cachedTokens / prompt) * 100)}%`);
+  if (c && (typeof c.ttftMs === 'number' || typeof c.generationMs === 'number')) {
+    parts.push(`${(((c.ttftMs ?? 0) + (c.generationMs ?? 0)) / 1000).toFixed(1)} s`);
+  }
+  return parts.join(' · ');
+}
+
+function executionCard(name: string, argsText: string, resultText: string | null, status: 'running' | 'ok' | 'error' | 'held', summaryHint?: string): HTMLElement {
   const card = el('div', `execution-card is-${status}`);
   const head = el('button', 'execution-head') as HTMLButtonElement;
   head.type = 'button';
   const disc = el('span', 'execution-status');
   disc.appendChild(icon(status === 'ok' ? 'check' : status === 'error' ? 'close' : status === 'held' ? 'pause' : 'progress_activity'));
-  const summary = argSummary(argsText);
+  const summary = summaryHint || argSummary(argsText);
   const title = el('span', 'execution-title', summary ? `${name} — ${summary}` : name);
   const chev = icon('expand_more');
   chev.classList.add('execution-chev');
@@ -89,7 +127,7 @@ function executionCard(name: string, argsText: string, resultText: string | null
     const outPane = el('div', 'execution-pane');
     outPane.appendChild(el('div', 'execution-pane-label', status === 'error' ? 'Error' : 'Output'));
     const outPre = el('pre', `execution-pane-scroll ${status === 'error' ? 'is-error' : ''}`);
-    outPre.textContent = resultText;
+    outPre.textContent = capResultPreview(resultText);
     outPane.appendChild(outPre);
     panes.appendChild(outPane);
   }
@@ -425,11 +463,20 @@ class ChatSurface {
     const gen = ++this.footerGen;
     let model = '';
     try { model = (await this.host.api.get<{ model: string }>('/api/admin/provider')).model; } catch { /* footer is furniture */ }
+    // 0.93.0: the truthful usage line — model · 42k/512k ctx (8%) · cache
+    // 87% · 1.2 s — from the trail's recorded ModelCallFacts. Best-effort:
+    // a failed fetch leaves the old chars/4 estimate in place.
+    const sid = this.currentId;
+    const usage = sid
+      ? await this.host.api.get<SessionUsage>(`/api/sessions/${encodeURIComponent(sid)}/usage`).catch(() => null)
+      : null;
     if (gen !== this.footerGen) return; // superseded while fetching
     footer.innerHTML = '';
     let tokens = 0;
     if (history) for (const m of history) tokens += Math.ceil((m.content?.length ?? 0) / 4);
-    const info = el('span', 'agent-footer-info', [model, tokens ? `≈${tokens.toLocaleString()} tokens of history` : ''].filter(Boolean).join(' · '));
+    const usageText = usage ? usageLine(usage, model) : '';
+    const infoText = usageText || [model, tokens ? `≈${tokens.toLocaleString()} tokens of history` : ''].filter(Boolean).join(' · ');
+    const info = el('span', 'agent-footer-info', infoText);
     footer.appendChild(info);
     footer.appendChild(el('span', 'agent-footer-spacer'));
     const mk = (iconName: string, title: string, fn: () => void): HTMLButtonElement => {
@@ -564,7 +611,12 @@ class ChatSurface {
 
     const flush = () => {
       rafPending = false;
-      if (textSeg) textSeg.textContent = textBuf;
+      if (textSeg) {
+        // Live markdown (0.93.0): the preview renders like the settled view
+        // does; plain text stays the fallback if the render throws.
+        try { textSeg.replaceChildren(this.host.markdown.render(textBuf || ' ')); }
+        catch { textSeg.textContent = textBuf; }
+      }
       scroll.scrollTop = scroll.scrollHeight;
     };
     const openTextSeg = (): HTMLElement => {
@@ -572,7 +624,7 @@ class ChatSurface {
         const row = el('div', 'message-row assistant');
         row.appendChild(avatarAccessory('assistant', false));
         const stack = el('div', 'message-stack');
-        textSeg = el('div', 'live-text');
+        textSeg = el('div', 'live-text message-markdown');
         stack.appendChild(textSeg);
         row.appendChild(stack);
         live.appendChild(row);
@@ -605,7 +657,7 @@ class ChatSurface {
             if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
           } else if (evt.type === 'dispatch-start') {
             textSeg = null; textBuf = '';
-            const card = executionCard(evt.tool ?? 'tool', '', null, 'running');
+            const card = executionCard(evt.tool ?? 'tool', '', null, 'running', typeof evt.argsSummary === 'string' ? evt.argsSummary : undefined);
             live.appendChild(card);
             if (evt.callId) cardByCall.set(evt.callId, card);
             progressLabel.textContent = `Running ${evt.tool ?? 'tool'}…`;
@@ -613,7 +665,7 @@ class ChatSurface {
             scroll.scrollTop = scroll.scrollHeight;
           } else if (evt.type === 'dispatch') {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
-            if (card) setCardStatus(card, evt.status === 'ok' ? 'ok' : 'error');
+            if (card) setCardStatus(card, evt.status === 'ok' ? 'ok' : 'error', typeof evt.durationMs === 'number' ? evt.durationMs : undefined);
             progressLabel.textContent = 'Thinking…';
           } else if (evt.type === 'hold') {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;

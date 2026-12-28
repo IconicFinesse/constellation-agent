@@ -9,7 +9,7 @@ import { isConfigured, setupPassword, verifyPassword, issueToken, verifyToken, c
 import { isProviderConfigured, storeProviderKey, streamChat } from './provider';
 import { TrailStore } from './trail';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ChatMessage } from './prefix';
-import { TrailRecord, TurnEvent } from './types';
+import { TrailRecord, TurnEvent, ModelCallFacts } from './types';
 import { runTurn } from './engine';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
 import { readLayout, writeLayout, tileRegistry, STARTER_LAYOUT, setTileRegistrySource } from './dashboard';
@@ -497,6 +497,27 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           return snapshot
             ? json(200, { ok: true, prompt: snapshot })
             : json(404, { ok: false, error: 'no prompt snapshot for that session yet' });
+        }
+        // Session usage (0.93.0): what the footer needs — the last recorded
+        // model-call facts (ttft, generation, prompt/cached/completion) and
+        // the last finished record's total tokens, beside the configured
+        // context window. Nulls are honest: nothing recorded yet.
+        const usageMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/usage$/);
+        if (usageMatch && req.method === 'GET') {
+          const sid = decodeURIComponent(usageMatch[1]);
+          const records = new TrailStore(dataDir, cfg.trailRingSize).recent(cfg.trailRingSize).filter((r) => r.sessionId === sid);
+          let lastCall: ModelCallFacts | null = null;
+          let lastTokens: number | null = null;
+          let turns = 0;
+          for (const r of records) {
+            if (r.state !== 'finished') continue;
+            turns++;
+            if (typeof r.tokens === 'number') lastTokens = r.tokens;
+            for (const s of r.steps) {
+              if (s.kind === 'assistant-turn' && s.call) lastCall = s.call;
+            }
+          }
+          return json(200, { ok: true, sessionId: sid, model: cfg.model, contextWindow: cfg.contextWindow, turns, lastTokens, lastCall });
         }
         if (url.pathname.startsWith('/api/sessions/') && req.method === 'GET') {
           const id = decodeURIComponent(url.pathname.slice('/api/sessions/'.length));

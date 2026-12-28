@@ -23,8 +23,25 @@ function abortLeg(signal?: AbortSignal): Promise<never> {
  *  it like the timeout case; the window shows non-ok as the error card. */
 export const TOOL_STOPPED_TEXT = 'The tool call was stopped before it finished.';
 
+/** Compact one-line argument summary for live cards (0.93.0): the first
+ *  of path/file/query/name/url/command, else the first string value,
+ *  clipped to 120 chars. The window's argSummary did this from the full
+ *  args it never received — dispatch-start carried none, so live cards
+ *  read "(none)" until now. */
+export function argsSummary(args: Record<string, unknown>): string {
+  let s = '';
+  for (const k of ['path', 'file', 'query', 'name', 'url', 'command']) {
+    if (typeof args[k] === 'string' && (args[k] as string).length > 0) { s = args[k] as string; break; }
+  }
+  if (!s) {
+    const first = Object.values(args).find((v) => typeof v === 'string') as string | undefined;
+    s = first ?? '';
+  }
+  return s.length > 120 ? `${s.slice(0, 119)}…` : s;
+}
+
 export interface DispatchEvents {
-  onDispatchStart: (tool: string, callId: string) => void;
+  onDispatchStart: (tool: string, callId: string, argsSummary?: string) => void;
   onHold: (tool: string, callId: string, reason: string) => void;
   onHoldReleased: (tool: string, callId: string, actor: string, waitMs: number, approved: boolean) => void;
   onDispatch: (tool: string, callId: string, status: string, durationMs: number) => void;
@@ -50,7 +67,7 @@ export async function dispatchTool(
   events: DispatchEvents,
 ): Promise<DispatchOutcome> {
   const steps: TrailStep[] = [];
-  events.onDispatchStart(manifest.name, callId);
+  events.onDispatchStart(manifest.name, callId, argsSummary(args));
 
   if (manifest.risk === 'gated') {
     const reason = `${manifest.name} is a gated tool and needs approval before it runs`;

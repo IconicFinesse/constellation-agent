@@ -516,7 +516,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       }
       const toolCtx = { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
       const dispatchEvents: DispatchEvents = {
-        onDispatchStart: (tool, callId) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId }),
+        onDispatchStart: (tool, callId, summary) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId, ...(summary ? { argsSummary: summary } : {}) }),
         onHold: (tool, callId, reason) => { req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
         onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
         onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status: status as 'ok' | 'error' | 'held' | 'stopped' | 'timeout', durationMs }),

@@ -37,6 +37,23 @@ the engine throws one at its abort check on every iteration.
   session` — never queued, and the first turn is untouched. Two
   windows on one session no longer interleave history writes.
 
+## Live UI truth pass (0.93.0)
+
+The live view now tells the same truth as the settled one:
+
+- `dispatch-start` carries `argsSummary` (first of path/file/query/name/
+  url/command, clipped at 120 chars), so live execution cards show what
+  the call is doing instead of "(none)"; the `dispatch` event's
+  `durationMs` renders on the card.
+- The live assistant text renders markdown on each flush (plain text
+  stays the fallback if the render throws); settled result previews cap
+  the `<pre>` at 4,000 chars and name the remainder — the session record
+  keeps the whole output.
+- The footer reads `GET /api/sessions/:id/usage` — the last recorded
+  `ModelCallFacts` and the last finished record's tokens beside the
+  configured window: `model · 42k/512k ctx (8%) · cache 87% · 1.2 s`.
+  Best-effort: a failed fetch leaves the old estimate in place.
+
 ## Error surfacing (0.91.0)
 
 When a turn fails, the `turn-end` event carries an `error` string

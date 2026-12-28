@@ -16,7 +16,7 @@ export type TurnEvent =
   | { type: 'turn-start'; turnId: string; ts: number; sessionId: string; model: string }
   | { type: 'assistant-turn'; turnId: string; ts: number; iteration: number }
   | { type: 'assistant-delta'; turnId: string; ts: number; text: string }
-  | { type: 'dispatch-start'; turnId: string; ts: number; tool: string; callId: string }
+  | { type: 'dispatch-start'; turnId: string; ts: number; tool: string; callId: string; argsSummary?: string }
   | { type: 'dispatch'; turnId: string; ts: number; tool: string; callId: string; status: 'ok' | 'error' | 'held' | 'stopped' | 'timeout'; durationMs: number }
   | { type: 'hold'; turnId: string; ts: number; tool: string; callId: string; reason: string }
   | { type: 'hold-released'; turnId: string; ts: number; tool: string; callId: string; actor: string; waitMs: number; approved: boolean }

@@ -66,6 +66,13 @@ sessions, and trail stay core.
   sees; never reduce an image result to text-only in the thread.
 - Sends during a running turn QUEUE (v1 behavior) and fire in order at
   settle; they never preempt and never vanish.
+- Live parity (0.93.0): live text renders markdown on each rAF flush
+  (plain text is the fallback), live cards title from the backend's
+  `argsSummary` and show the `dispatch` event's `durationMs`, settled
+  `<pre>` previews cap at 4,000 chars with a remainder note, and the
+  footer's usage line comes from `/api/sessions/:id/usage` (the last
+  recorded ModelCallFacts), falling back to the chars/4 estimate when
+  that read fails.
 - Holds decide through the core endpoint with `{ approved: boolean }`.
 - Citizen positioning is AVATAR-anchored (checkpoint fix, 2026-12-17):
   the cluster box changes width when the dock flips or the panel opens,
