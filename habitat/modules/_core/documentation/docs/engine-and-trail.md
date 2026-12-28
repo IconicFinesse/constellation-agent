@@ -54,6 +54,25 @@ The live view now tells the same truth as the settled one:
   configured window: `model · 42k/512k ctx (8%) · cache 87% · 1.2 s`.
   Best-effort: a failed fetch leaves the old estimate in place.
 
+## Async session writes (0.97.0)
+
+A session JSON grows to megabytes; rewriting it synchronously on every
+step (before the call, after the assistant message, after each tool
+result) blocked the single event loop that also serves SSE. The engine
+now awaits `saveSessionAsync` / `savePromptSnapshotAsync`:
+
+- `fs.promises` + tmp/rename in the same directory — still atomic.
+- Serialized per file through a promise chain: a later save never
+  overtakes an earlier one, a failed write never poisons the chain, and
+  the payload is serialized at call time (a later mutation cannot leak
+  into an earlier write).
+- The durability contract is unchanged: each write is awaited before the
+  next step, so an interrupted turn still tells the truth.
+- Measured on a 5.00 MB session (5 saves): sync 8.5 ms/save with the
+  event loop blocked for the whole run (0 timer ticks in 42 ms); async
+  9.2 ms/save wall time with the loop serving throughout (timer ticks
+  every ~10 ms). The sync `saveSession` stays exported for tests.
+
 ## Loop-steer guard (0.96.0)
 
 A soft steer, never a stop — there is no iteration cap and no hard stop.

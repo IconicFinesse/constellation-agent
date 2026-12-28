@@ -14,7 +14,7 @@ import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall, replayReasoningFo
 import { streamChat, CallResult } from './provider';
 import { materializeMessages } from './vision';
 import { DIGEST_INSTRUCTION, PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, calibratedEstimate, digestBoundary, elideLargestInTail, elideToolResults, serializeForDigest, splitForDigest, wireTokens } from './compaction';
-import { loadSession, saveSession, newSessionId, savePromptSnapshot } from './sessions';
+import { loadSession, saveSessionAsync, savePromptSnapshotAsync, newSessionId } from './sessions';
 import { AbortError, isAbortError } from './errors';
 import { ToolManifest, toolByName, toolsPayload, toolManifestDigest } from './tools';
 import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
@@ -237,7 +237,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   const steps: TrailStep[] = [];
 
   session.history.push({ role: 'user', content: req.userText, ...(req.attachments?.length ? { attachments: req.attachments } : {}) });
-  saveSession(deps.dataDir, session); // durable BEFORE the call — an interrupted turn still tells the truth
+  await saveSessionAsync(deps.dataDir, session); // durable BEFORE the call — an interrupted turn still tells the truth
 
   trail.append({
     turnId, sessionId, state: 'started', startedTs, endedTs: null,
@@ -534,7 +534,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
               if (digestText) {
                 const nm = { digest: digestText, coversUntil: newCoverage, createdAt: Date.now() };
                 (session.compactions ??= []).push(nm);
-                saveSession(deps.dataDir, session);
+                await saveSessionAsync(deps.dataDir, session);
                 steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'ok', durationMs: Date.now() - digestStart, note: `compacted ${newCoverage - (marker?.coversUntil ?? 0)} messages → digest${chunks.length > 1 ? ` (${chunks.length} chunks)` : ''}`, ...(digestFacts ? { call: digestFacts } : {}) });
                 marker = nm;
                 wire = applyCompactionMarker(session.history, marker);
@@ -592,7 +592,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
               text: cap(wire.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n'), 120_000),
             },
           ];
-          savePromptSnapshot(deps.dataDir, sessionId, {
+          await savePromptSnapshotAsync(deps.dataDir, sessionId, {
             ts: Date.now(), turnId, model: cfg.model, prefixDigest: digest,
             totalTokens: sections.reduce((n, s) => n + s.tokens, 0), sections,
           });
@@ -641,7 +641,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       if (result.toolCalls.length === 0) {
         reply = result.content;
         session.history.push({ role: 'assistant', content: reply, ...(result.reasoning ? { reasoning: result.reasoning } : {}) });
-        saveSession(deps.dataDir, session);
+        await saveSessionAsync(deps.dataDir, session);
         break;
       }
 
@@ -651,7 +651,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         ...(result.reasoning ? { reasoning: result.reasoning } : {}),
         tool_calls: result.toolCalls.map((tc) => ({ id: tc.id, type: 'function' as const, function: { name: tc.name, arguments: tc.arguments } })),
       });
-      saveSession(deps.dataDir, session);
+      await saveSessionAsync(deps.dataDir, session);
 
       // Parallel safe-tool dispatch (0.87.0). Prepare in model order (parse
       // args, run dispatch:pre hooks — they may rewrite args and must stay
@@ -732,7 +732,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
           }
           session.history.push({ role: 'tool', tool_call_id: p.tc.id, content: finalText, ...(outcomeDispatch.image ? { imageRef: outcomeDispatch.image } : {}) });
         }
-        saveSession(deps.dataDir, session);
+        await saveSessionAsync(deps.dataDir, session);
       }
     }
   } catch (err) {
