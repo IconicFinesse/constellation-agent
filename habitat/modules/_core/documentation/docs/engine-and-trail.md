@@ -14,6 +14,15 @@ answering, erroring, being stopped, or holding at the consent gate.
 A hold detaches from the client's connection — closing the tab is
 not a decision, and the turn completes when the decision arrives.
 
+## Error surfacing (0.91.0)
+
+When a turn fails, the `turn-end` event carries an `error` string
+(≤500 chars — the provider/engine message) beside the outcome, and
+the window shows it in the error box under the thread. A stopped
+turn (aborted by the user) is not an error and carries no `error`
+field. The trail's `turn-error` step keeps the untruncated message
+as before; the event is the summary, the trail the record.
+
 ## Parallel tool dispatch (0.87.0)
 
 Read-only core tools marked `parallel` in their manifest

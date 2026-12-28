@@ -194,6 +194,9 @@ class ChatSurface {
   private queue: { text: string; files: File[] }[] = [];
   private pendingFiles: File[] = [];
   private lastAssistantText = '';
+  /** 0.91.0: the text of the last message the user sent — the error
+   *  box's Retry button re-sends it. */
+  private lastUserText = '';
   onSettled: (() => void) | null = null;
 
   constructor(private host: ModuleHostApi, private els: SurfaceEls) {
@@ -519,6 +522,7 @@ class ChatSurface {
     }
     this.sending = true;
     this.setSendState(true);
+    this.lastUserText = text;
     const { thread, scroll } = this.els;
     thread.querySelector('.empty')?.remove();
 
@@ -620,7 +624,8 @@ class ChatSurface {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
             if (card && !evt.approved) setCardStatus(card, 'error');
           } else if (evt.type === 'turn-end') {
-            if (evt.outcome && evt.outcome !== 'answered') errorShown = `the turn ended: ${evt.outcome}`;
+            if (typeof evt.error === 'string' && evt.error) errorShown = evt.error;
+            else if (evt.outcome && evt.outcome !== 'answered') errorShown = `the turn ended: ${evt.outcome}`;
           } else if (evt.type === 'turn-error') {
             errorShown = evt.error ?? 'the turn failed';
           }
@@ -642,7 +647,23 @@ class ChatSurface {
       live.remove();
       userRow.remove();
     }
-    if (errorShown) thread.appendChild(el('div', 'error-box', `⚠ ${errorShown}`));
+    if (errorShown) {
+      const box = el('div', 'error-box');
+      box.appendChild(document.createTextNode(`⚠ ${errorShown}`));
+      if (this.lastUserText) {
+        const retry = el('button', 'error-retry', 'Retry') as HTMLButtonElement;
+        retry.type = 'button';
+        retry.disabled = this.sending;
+        retry.title = 'Send the last message again';
+        retry.addEventListener('click', () => {
+          if (this.sending || !this.lastUserText) return;
+          box.remove();
+          void this.send(this.lastUserText);
+        });
+        box.appendChild(retry);
+      }
+      thread.appendChild(box);
+    }
     scroll.scrollTop = scroll.scrollHeight;
     this.onSettled?.();
     const next = this.queue.shift();
@@ -655,6 +676,7 @@ class ChatSurface {
     btn.innerHTML = '';
     btn.appendChild(icon(sending ? 'stop' : 'send'));
     btn.title = sending ? 'Stop' : 'Send';
+    this.els.thread.querySelectorAll('.error-retry').forEach((b) => { (b as HTMLButtonElement).disabled = sending; });
   }
 
   dispose(): void {

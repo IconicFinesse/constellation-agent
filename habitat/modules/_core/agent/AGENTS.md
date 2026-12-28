@@ -42,7 +42,9 @@ sessions, and trail stay core.
 - Stream events are the typed TurnEvent names: text arrives as
   `assistant-delta` (a `delta` listener sat dead from Phase 2 until
   Fidelity Step 3 — the settled re-render masked it), outcomes as
-  `turn-end`. Execution cards pair settled calls with their results by
+  `turn-end`. A failed turn's `turn-end` carries `error` (0.91.0) —
+  the error box shows that text, with a Retry button re-sending
+  `lastUserText`. Execution cards pair settled calls with their results by
   `tool_call_id`; live cards carry status only and fill in at settle.
 - Markdown renders through `host.markdown.render` ONLY (the host's
   one renderer since 0.78.0; the module-local markdown.ts is retired):

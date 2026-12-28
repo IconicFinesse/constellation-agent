@@ -20,7 +20,7 @@ export type TurnEvent =
   | { type: 'dispatch'; turnId: string; ts: number; tool: string; callId: string; status: 'ok' | 'error' | 'held'; durationMs: number }
   | { type: 'hold'; turnId: string; ts: number; tool: string; callId: string; reason: string }
   | { type: 'hold-released'; turnId: string; ts: number; tool: string; callId: string; actor: string; waitMs: number; approved: boolean }
-  | { type: 'turn-end'; turnId: string; ts: number; outcome: TurnOutcome };
+  | { type: 'turn-end'; turnId: string; ts: number; outcome: TurnOutcome; error?: string };
 
 /** Per-model-call facts. Every field is nullable-honest: null means the
  *  provider reported nothing, which is a different fact from zero. */

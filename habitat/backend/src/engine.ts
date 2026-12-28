@@ -334,6 +334,9 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   let outcome: TurnOutcome = 'answered';
   let reply = '';
   let iterations = 0;
+  /** 0.91.0: provider/engine failure detail for the turn-end event (the
+   *  window shows it; the trail keeps its own `turn-error` step). */
+  let errorText: string | undefined;
   let turnTokens: number | null = null;
   // Detach semantics (Phase 2 Step 4): once a turn parks at the consent gate,
   // it belongs to the gate, not to the client's connection. If the client
@@ -566,6 +569,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   } catch (err) {
     const aborted = err instanceof Error && /abort/i.test(err.message);
     outcome = aborted ? 'stopped' : 'error';
+    if (!aborted) errorText = (err instanceof Error ? err.message : 'unknown error').slice(0, 500);
     steps.push({ kind: 'turn-error', ts: Date.now(), status: err instanceof Error ? err.message : 'unknown error' });
     // the user message stays in history (saved above); no assistant message is invented
   }
@@ -575,6 +579,6 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     outcome, model: cfg.model, iterations, prefixDigest: digest, tokens: turnTokens, steps,
   };
   trail.append(finished);
-  req.emit({ type: 'turn-end', turnId, ts: Date.now(), outcome });
+  req.emit({ type: 'turn-end', turnId, ts: Date.now(), outcome, ...(errorText ? { error: errorText } : {}) });
   return { turnId, sessionId, outcome, reply };
 }
