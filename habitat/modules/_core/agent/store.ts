@@ -9,7 +9,7 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // backend's TYPED fields (tool / status / approved) — never the old
 // name/ok/decision names.
 
-interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string; outcome?: string }
+interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string; outcome?: string; argsSummary?: string; durationMs?: number }
 interface AttachmentRef { name: string; path: string; size: number }
 interface ChatMsg {
   role: string; content: string;
