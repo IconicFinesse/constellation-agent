@@ -112,20 +112,34 @@ cap on the agent's work — nothing stops a turn or limits its
 iterations; it shapes what a call carries.
 
 The stored history is never rewritten. Compaction lives in the
-materialization layer, beside vision, and works in two stages when
-the estimated prompt crosses 85% of the configured window
-(`contextWindow`, Settings → Provider; 0 disables it):
+materialization layer, beside vision, and works in three stages when
+the estimated prompt crosses a share of the configured window
+(`compactionThresholdRatio`, default 0.85; `contextWindow`, Settings →
+Provider; 0 disables it):
 
-1. **Elision** — tool results outside the most recent 20 messages
-   and over 8,000 characters are replaced in the wire copy only
-   with a stub naming the call and its size. The full result stays
-   in the stored history; the source can be re-read.
-2. **Digest** — if elision is not enough, one one-shot model call
-   summarizes everything older than the protected tail (which
-   starts at a user message, so no tool pairing splits). The
-   digest is stored on the session record as an overlay marker;
-   calls send `[digest] + tail` while the full record remains in
-   the file beneath it.
+The protected tail is token-budgeted (0.90.0): it grows back from the
+end until it reaches max(10,000, 5% of window) tokens — hard-stopped at
+20% of window — but never fewer than the last 8 messages, and always
+starts at a user message so no tool pairing splits.
+
+1. **Elision** — tool results outside the tail and over 8,000
+   characters are replaced in the wire copy only with a stub naming
+   the call and its size. The full result stays in the stored history;
+   the source can be re-read.
+2. **Digest** — if elision is not enough, one model call per chunk
+   summarizes everything older than the tail. The input is chunked on
+   message boundaries at 160,000 characters and digested iteratively
+   (d1 = summarize(chunk1), dn = summarize(d(n-1) + chunk_n)), 4,000
+   output tokens each; the final digest is stored on the session
+   record as one overlay marker, and calls send `[digest] + tail`
+   while the full record remains in the file beneath it. The digest
+   call's transport facts ride the trail step's `call` field.
+3. **Elision inside the tail** (0.90.0) — if the prompt is still over
+   the trigger after stages 1 and 2, the largest remaining tool
+   results inside the tail are elided biggest-first until the estimate
+   is under the trigger again, never touching the verbatim last 8
+   messages. This is the case the old fixed-count tail could not
+   recover from at all.
 
 Estimates are calibrated per session against the provider's own
 reported prompt tokens — the raw estimator undercounts tool-heavy

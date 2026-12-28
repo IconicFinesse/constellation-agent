@@ -9,11 +9,11 @@ import { CaConfig } from './config';
 import * as fs from 'fs';
 import * as path from 'path';
 import { TrailStore } from './trail';
-import { TrailRecord, TrailStep, TurnEvent, TurnOutcome } from './types';
+import { TrailRecord, TrailStep, TurnEvent, TurnOutcome, ModelCallFacts } from './types';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall } from './prefix';
 import { streamChat, CallResult } from './provider';
 import { materializeMessages } from './vision';
-import { COMPACTION_TRIGGER_RATIO, DIGEST_INSTRUCTION, applyCompactionMarker, calibratedEstimate, capExcerpt, digestBoundary, elideToolResults, serializeForDigest, wireTokens } from './compaction';
+import { DIGEST_INSTRUCTION, PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, calibratedEstimate, digestBoundary, elideLargestInTail, elideToolResults, serializeForDigest, splitForDigest, wireTokens } from './compaction';
 import { loadSession, saveSession, newSessionId, savePromptSnapshot } from './sessions';
 import { ToolManifest, toolByName, toolsPayload, toolManifestDigest } from './tools';
 import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
@@ -72,6 +72,8 @@ export interface TurnRequest {
 /** Global tool-result cap (0.89.0): how much of a spilled result stays in
  *  the stored message (the rest lives in the spill file). */
 const SPILL_PREVIEW_CHARS = 20_000;
+/** Compaction digest calls (0.90.0): each chunk's summary is capped here. */
+const DIGEST_MAX_TOKENS = 4_000;
 
 export interface TurnResult {
   turnId: string;
@@ -351,38 +353,50 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       // the turn (the call proceeds with what it has).
       let marker = session.compactions?.length ? session.compactions[session.compactions.length - 1] : null;
       let wire = applyCompactionMarker(session.history, marker);
+      const triggerTokens = cfg.compactionThresholdRatio * cfg.contextWindow;
       let est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
-      if (cfg.contextWindow > 0 && est > COMPACTION_TRIGGER_RATIO * cfg.contextWindow) {
-        const el = elideToolResults(wire);
+      if (cfg.contextWindow > 0 && est > triggerTokens) {
+        const el = elideToolResults(wire, { window: cfg.contextWindow });
         if (el.elided > 0) {
           wire = el.messages;
           steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'elide', status: 'ok', durationMs: 0, note: `elided ${el.elided} tool result${el.elided === 1 ? '' : 's'} · ~${el.freedTokens} tokens` });
           est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
         }
-        if (est > COMPACTION_TRIGGER_RATIO * cfg.contextWindow) {
-          const k = digestBoundary(wire);
+        if (est > triggerTokens) {
+          const k = digestBoundary(wire, PROTECTED_TAIL_MESSAGES, cfg.contextWindow);
           const headCount = marker ? 1 : 0; // the applied digest message itself
           const newCoverage = (marker?.coversUntil ?? 0) + (k - headCount);
           if (k > headCount && newCoverage > (marker?.coversUntil ?? 0)) {
             const digestStart = Date.now();
             try {
-              const excerpt = capExcerpt(serializeForDigest(wire.slice(0, k)), cfg.contextWindow * 3);
-              const digestResult = await chatFn({
-                url: cfg.providerUrl, model: cfg.model, messages: [
-                  { role: 'system', content: DIGEST_INSTRUCTION },
-                  { role: 'user', content: excerpt },
-                ], dataDir: deps.dataDir, signal: detached ? undefined : req.signal, tools: [],
-                onDelta: () => { /* a digest is machinery, not conversation */ },
-                maxOutputTokens: cfg.maxOutputTokens, temperature: cfg.temperature,
-                stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
-                retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
-              });
-              const digestText = digestResult.content.trim();
+              // 0.90.0: the digest input is chunked on message boundaries
+              // and digested iteratively — d1 = summarize(chunk1),
+              // dn = summarize(d(n-1) + chunkn) — one marker at the end.
+              const chunks = splitForDigest(wire.slice(0, k));
+              let digestText = '';
+              let digestFacts: ModelCallFacts | null = null;
+              for (const chunk of chunks) {
+                const serialized = serializeForDigest(chunk);
+                const input = digestText ? `${digestText}\n\n[next excerpt — continue the same summary]\n\n${serialized}` : serialized;
+                const digestResult = await chatFn({
+                  url: cfg.providerUrl, model: cfg.model, messages: [
+                    { role: 'system', content: DIGEST_INSTRUCTION },
+                    { role: 'user', content: input },
+                  ], dataDir: deps.dataDir, signal: detached ? undefined : req.signal, tools: [],
+                  onDelta: () => { /* a digest is machinery, not conversation */ },
+                  maxOutputTokens: DIGEST_MAX_TOKENS, temperature: cfg.temperature,
+                  stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
+                  retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
+                });
+                digestFacts = digestResult.facts;
+                const t = digestResult.content.trim();
+                if (t) digestText = t;
+              }
               if (digestText) {
                 const nm = { digest: digestText, coversUntil: newCoverage, createdAt: Date.now() };
                 (session.compactions ??= []).push(nm);
                 saveSession(deps.dataDir, session);
-                steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'ok', durationMs: Date.now() - digestStart, note: `compacted ${newCoverage - (marker?.coversUntil ?? 0)} messages → digest` });
+                steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'ok', durationMs: Date.now() - digestStart, note: `compacted ${newCoverage - (marker?.coversUntil ?? 0)} messages → digest${chunks.length > 1 ? ` (${chunks.length} chunks)` : ''}`, ...(digestFacts ? { call: digestFacts } : {}) });
                 marker = nm;
                 wire = applyCompactionMarker(session.history, marker);
                 est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
@@ -390,6 +404,20 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
             } catch (err) {
               steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'error', durationMs: Date.now() - digestStart, note: err instanceof Error ? err.message : 'digest failed' });
             }
+          }
+        }
+        // Stage 3 (0.90.0): still over — the protected tail used to make
+        // this unrecoverable. Elide the largest tool results inside the
+        // tail, biggest-first, never touching the last 8 messages.
+        if (est > triggerTokens) {
+          const el3 = elideLargestInTail(wire, {
+            floor: TAIL_FLOOR_MESSAGES,
+            stillOver: (msgs) => calibratedEstimate(wireTokens(msgs, fixedEstimate), session) > triggerTokens,
+          });
+          if (el3.elided > 0) {
+            wire = el3.messages;
+            steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'elide-tail', status: 'ok', durationMs: 0, note: `elided ${el3.elided} tool result${el3.elided === 1 ? '' : 's'} · ~${el3.freedTokens} tokens` });
+            est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
           }
         }
       }

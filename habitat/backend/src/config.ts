@@ -46,6 +46,9 @@ export interface CaConfig {
    *  stored as a 20k preview + pointer, with the full text spilled to
    *  L1/workspaces/spill/. 0 disables the cap. */
   maxToolResultChars: number;
+  /** Compaction trigger (0.90.0): compact when the estimated prompt
+   *  crosses this share of contextWindow (D-C-2: default 0.85). */
+  compactionThresholdRatio: number;
 }
 
 export const CONFIG_DEFAULTS: CaConfig = {
@@ -65,6 +68,7 @@ export const CONFIG_DEFAULTS: CaConfig = {
   maxOutputTokens: 8_192,
   temperature: null,
   maxToolResultChars: 60_000,
+  compactionThresholdRatio: 0.85,
 };
 
 /** Load config from <dataDir>/config.json, falling back to defaults per field.
@@ -96,6 +100,7 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.maxOutputTokens === 'number' && raw.maxOutputTokens >= 0) cfg.maxOutputTokens = Math.floor(raw.maxOutputTokens);
   if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) cfg.temperature = Math.min(2, Math.max(-2, raw.temperature));
   if (typeof raw.maxToolResultChars === 'number' && raw.maxToolResultChars >= 0) cfg.maxToolResultChars = Math.floor(raw.maxToolResultChars);
+  if (typeof raw.compactionThresholdRatio === 'number' && raw.compactionThresholdRatio > 0 && raw.compactionThresholdRatio < 1) cfg.compactionThresholdRatio = Math.min(0.99, Math.max(0.05, raw.compactionThresholdRatio));
   return cfg;
 }
 
