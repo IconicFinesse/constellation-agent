@@ -43,9 +43,11 @@ function slowTool(name: string, onExecute: () => void): ToolManifest {
 test('a Stop races a slow tool: status stopped, the typed text, nothing hangs until timeout', async () => {
   const dir = tmpDir();
   const ctl = new AbortController();
-  const slow = slowTool('probe_abort_slow', () => {});
+  let started!: () => void;
+  const startedP = new Promise<void>((r) => { started = r; });
+  const slow = slowTool('probe_abort_slow', () => started());
   const pending = dispatchTool(slow, 'c1', 't1', 's1', {}, { dataDir: dir, signal: ctl.signal }, new GateBroker(), noopEvents);
-  await new Promise((r) => setTimeout(r, 30));
+  await startedP; // deterministic: the tool really is running
   ctl.abort();
   const out = await pending;
   assert.equal(out.resultText, TOOL_STOPPED_TEXT);
@@ -68,7 +70,9 @@ test('an already-aborted signal never starts the tool', async () => {
 test('abort during a slow tool: the tool result is stopped and the turn ends stopped', async () => {
   const dir = tmpDir();
   const ctl = new AbortController();
-  const probe = slowTool('probe_abort_turn', () => {});
+  let started!: () => void;
+  const startedP = new Promise<void>((r) => { started = r; });
+  const probe = slowTool('probe_abort_turn', () => started());
   TOOLS.push(probe);
   try {
     const chatFn = (async () => ({
@@ -80,7 +84,7 @@ test('abort during a slow tool: the tool result is stopped and the turn ends sto
       { cfg: { ...CONFIG_DEFAULTS }, dataDir: dir, chatFn },
       { userText: 'run it', signal: ctl.signal, emit: (ev) => events.push(ev) },
     );
-    await new Promise((r) => setTimeout(r, 60)); // tool is running
+    await startedP; // deterministic: the tool really is running (async prologue no longer sleeps)
     ctl.abort();
     const result = await turn;
     assert.equal(result.outcome, 'stopped');

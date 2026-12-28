@@ -17,6 +17,13 @@ function tmpL2(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l2-'));
 }
 
+/** Poll until a hold is registered (0.97.0): a fixed sleep raced the async
+ *  session writes in the turn prologue — polling is deterministic. */
+async function waitForHold(gate: GateBroker, count = 1, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (gate.list().length < count && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+}
+
 test('tools are confined to L2: escapes are rejected', async () => {
   const l2 = tmpL2();
   assert.throws(() => resolveInL1(l2, '../secret.txt'));
@@ -48,10 +55,11 @@ test('a gated delete holds, and a DENY leaves the file standing with the hold in
     { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete keep.txt', emit: (ev) => events.push(ev) },
   );
-  await new Promise((r) => setTimeout(r, 60)); // let the hold register
+  await waitForHold(gate); // hold registered
   const pending = gate.list();
   assert.equal(pending.length, 1);
   assert.equal(pending[0].tool, 'file_delete');
+  await new Promise((r) => setTimeout(r, 50)); // the decision lands ≥ 40 ms after the hold registered
   gate.decide('c1', false);
   const result = await turn;
   assert.equal(result.outcome, 'answered');
@@ -82,7 +90,7 @@ test('a Stop during a hold does NOT decide it — the turn parks, then ends stop
     { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete parked.txt', signal: ctl.signal, emit: () => {} },
   );
-  await new Promise((r) => setTimeout(r, 60)); // hold registered
+  await waitForHold(gate); // hold registered
   assert.equal(gate.list().length, 1);
   ctl.abort(); // the user pressed Stop (or the tab closed) mid-hold
   await new Promise((r) => setTimeout(r, 60));
@@ -111,7 +119,7 @@ test('an APPROVED gated delete runs, and the dispatch lands in the trail', async
     { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete gone.txt', emit: () => {} },
   );
-  await new Promise((r) => setTimeout(r, 60));
+  await waitForHold(gate);
   gate.decide('c9', true);
   const result = await turn;
   assert.equal(result.reply, 'Deleted.');
