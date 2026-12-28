@@ -1,0 +1,53 @@
+/* The OS-style top bar (0.82.0): a full-width fixed strip — wordmark
+   and menus on the left, a centered seam, a status cluster on the
+   right. Glass + hairline carried over from the old floating pill;
+   the pill's geometry is gone. The root keeps the .menu-bar class
+   and the .bar-start region keeps its name: _core/spaces/header.ts
+   finds the bar through them, and the space-open rule below is the
+   one the shell used to carry. */
+.topbar { pointer-events: auto; position: relative; width: 100%; height: calc(env(safe-area-inset-top) + 38px); padding: env(safe-area-inset-top) 10px 0; display: flex; align-items: center; gap: 10px; background: linear-gradient(180deg, rgba(9, 19, 32, 0.34), rgba(12, 23, 39, 0.26) 58%, rgba(14, 26, 43, 0.22)); backdrop-filter: blur(10px) saturate(1.02); -webkit-backdrop-filter: blur(10px) saturate(1.02); }
+.topbar::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(126, 203, 255, 0.82), rgba(181, 236, 255, 0.94), rgba(126, 203, 255, 0.82), transparent); }
+
+.topbar-wordmark { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; color: var(--color-text-primary); text-decoration: none; font-size: 14px; font-weight: 650; letter-spacing: .02em; white-space: nowrap; }
+.topbar-wordmark:hover { background: #142238; }
+.topbar-wordmark x-icon { font-size: 19px; color: var(--color-accent-primary); }
+
+/* The frame-menu contributions, laid out as a menu row (they were
+   dropdown rows in the retired shell panel). */
+.topbar-menus { display: flex; align-items: center; min-width: 0; }
+.topbar-menus x-extension { display: flex; align-items: center; gap: 2px; }
+.topbar .frame-link { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; color: var(--color-text-primary); text-decoration: none; font-size: 13px; font-weight: 550; white-space: nowrap; }
+.topbar .frame-link:hover { background: rgba(24, 37, 64, 0.6); }
+.topbar .frame-link x-icon { font-size: 17px; color: var(--color-accent-primary); }
+
+/* bar_start keeps its shape: route furniture (New Space, the space
+   header cluster, the Welcome toggle) in the left cluster. */
+.topbar .bar-start { display: inline-flex; align-items: center; }
+.topbar .bar-start x-extension { display: flex; align-items: center; gap: 4px; }
+/* A space is open: the bar's left side belongs to the space header
+   cluster — the other bar_start fragments stand down. */
+.menu-bar.space-open .bar-start x-extension > *:not(.spaces-header-cluster) { display: none; }
+
+.topbar-slot { display: inline-flex; align-items: center; }
+.topbar-slot x-extension { display: flex; align-items: center; gap: 4px; }
+.topbar-center { flex: 1; justify-content: center; }
+.topbar-center x-extension { justify-content: center; }
+
+.topbar-holds { display: inline-flex; align-items: center; gap: 5px; background: var(--color-status-warning); color: var(--color-accent-ink); border: none; border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 700; line-height: 1.5; cursor: pointer; white-space: nowrap; }
+.topbar-holds x-icon { font-size: 15px; }
+.topbar-holds[hidden] { display: none; }
+
+.topbar-logout { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: none; padding: 4px 8px; border-radius: 8px; color: var(--color-text-primary); font-size: 13px; font-weight: 550; cursor: pointer; white-space: nowrap; }
+.topbar-logout:hover { background: #142238; }
+.topbar-logout x-icon { font-size: 17px; color: var(--color-accent-primary); }
+
+@media (max-width: 860px) {
+  .topbar { gap: 6px; }
+  .topbar-menus { overflow-x: auto; scrollbar-width: none; }
+  .topbar-menus::-webkit-scrollbar { display: none; }
+  .topbar-center { display: none; }
+}
+@media (max-width: 560px) {
+  .topbar-wordmark-label { display: none; }
+  .topbar-logout span { display: none; }
+}

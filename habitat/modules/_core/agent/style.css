@@ -25,6 +25,8 @@
 .live-text { white-space: pre-wrap; word-break: break-word; }
 
 .message-attachments { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat-image { display: block; flex: 0 0 auto; max-width: 420px; width: auto; max-height: 300px; height: auto; border-radius: 10px; border: 1px solid rgba(148, 188, 255, 0.25); cursor: zoom-in; }
+.tool-run-group .chat-image { margin-top: 6px; }
 .message-attachment { display: flex; align-items: center; gap: 8px; background: rgba(148, 188, 255, 0.14); border-radius: 10px; padding: 6px 10px; }
 .message-attachment x-icon { font-size: 18px; color: var(--color-accent-primary); }
 .message-attachment-name { font-size: 13px; font-weight: 600; }

@@ -5,6 +5,7 @@
 // view files, and every API read come from the backend, every time.
 import { api, getToken, getModules, moduleFileText, compiledModuleUrl, type ModuleInfo } from './api.js';
 import { __setCurrentHost } from './host-api.js';
+import { renderMarkdown } from './markdown.js';
 
 export interface StorageListing { ok: true; path: string; entries: { name: string; dir: boolean; size: number }[] }
 export interface StorageRead { ok: true; file: { path: string; content?: string; size?: number; truncated?: boolean; binary?: boolean } }
@@ -30,6 +31,37 @@ export interface ModuleHostApi {
    *  placeholder under root with its owner's ext/tiles/<id>.html
    *  fragment and mount any panel stores the fragments carry. */
   composeTiles(root: HTMLElement): Promise<void>;
+  /** The one markdown renderer (0.78.0): sentinel-discipline, returns
+   *  an element to appendChild — never innerHTML its output yourself.
+   *  'widget' is the YAML-widget-body CSS family; default 'message'. */
+  markdown: {
+    render(text: string, variant?: 'message' | 'widget'): HTMLElement;
+  };
+  /** Shared UI primitives (0.78.0): toast is the same voice as
+   *  host.toast; confirm is a promise-based modal — true only when
+   *  the user picks Confirm (Escape / backdrop / Cancel are false). */
+  ui: {
+    toast(message: string, kind?: 'info' | 'success' | 'error'): void;
+    confirm(message: string): Promise<boolean>;
+  };
+  /** This module's own key-value state (0.78.0), persisted by the
+   *  backend under module-data/<author>/<name>/kv/ — a module can
+   *  only address its own namespace. Keys: ^[a-z0-9][a-z0-9._-]*$
+   *  (≤128 chars); values: any JSON value up to 64 KB serialized.
+   *  get resolves null for a missing key. */
+  storage: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set(key: string, value: unknown): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  /** Coordination signals between modules (0.78.0): a thin typed
+   *  wrapper over window events. Cross-module names follow
+   *  <author>.<module>.<event>; signals carry small details, never
+   *  data or state. on() returns the unsubscribe function. */
+  events: {
+    emit(name: string, detail?: unknown): void;
+    on(name: string, handler: (detail: unknown) => void): () => void;
+  };
 }
 
 /** The toast stack (Fidelity Pass Step 2; v1's space.visual.showToast as a
@@ -46,6 +78,49 @@ export function showToast(message: string, kind: 'info' | 'success' | 'error' = 
   t.textContent = message;
   stack.appendChild(t);
   window.setTimeout(() => { t.remove(); }, 4200);
+}
+
+/** The host confirm modal (0.78.0): one at a time, promise-based.
+ *  Confirm resolves true; Cancel, Escape, and backdrop clicks resolve
+ *  false. The message lands via textContent — it is never markup. */
+export function confirmDialog(message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'host-confirm-overlay';
+    const card = document.createElement('div');
+    card.className = 'host-confirm-card';
+    const text = document.createElement('p');
+    text.className = 'host-confirm-message';
+    text.textContent = message;
+    const actions = document.createElement('div');
+    actions.className = 'host-confirm-actions';
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    const ok = document.createElement('button');
+    ok.className = 'host-confirm-ok';
+    ok.textContent = 'Confirm';
+    actions.append(cancel, ok);
+    card.append(text, actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    let settled = false;
+    const done = (v: boolean) => {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(v);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); done(false); }
+      if (e.key === 'Enter') { e.preventDefault(); done(true); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    overlay.addEventListener('pointerdown', (e) => { if (e.target === overlay) done(false); });
+    cancel.addEventListener('click', () => done(false));
+    ok.addEventListener('click', () => done(true));
+    ok.focus();
+  });
 }
 
 export interface ModuleStore {
@@ -385,6 +460,38 @@ export class WindowHost {
       navigate: (route: string) => { location.hash = route; },
       toast: (message: string, kind?: 'info' | 'success' | 'error') => { showToast(message, kind); },
       composeTiles: (root: HTMLElement) => this.composeTiles(root),
+      markdown: {
+        render: (text: string, variant?: 'message' | 'widget') => renderMarkdown(text, variant),
+      },
+      ui: {
+        toast: (message: string, kind?: 'info' | 'success' | 'error') => { showToast(message, kind); },
+        confirm: (message: string) => confirmDialog(message),
+      },
+      storage: {
+        get: async <T = unknown>(key: string): Promise<T | null> => {
+          try {
+            const r = await api<{ ok: true; value: T | null }>(`/api/modules/${info.author}/${info.name}/kv/${encodeURIComponent(key)}`);
+            return r.value;
+          } catch (e) {
+            if (e instanceof Error && /HTTP 404/.test(e.message)) return null;
+            throw e;
+          }
+        },
+        set: async (key: string, value: unknown): Promise<void> => {
+          await api(`/api/modules/${info.author}/${info.name}/kv/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify({ value }) });
+        },
+        remove: async (key: string): Promise<void> => {
+          await api(`/api/modules/${info.author}/${info.name}/kv/${encodeURIComponent(key)}`, { method: 'DELETE' });
+        },
+      },
+      events: {
+        emit: (name: string, detail?: unknown) => { window.dispatchEvent(new CustomEvent(name, { detail })); },
+        on: (name: string, handler: (detail: unknown) => void) => {
+          const fn = (e: Event) => { handler((e as CustomEvent).detail); };
+          window.addEventListener(name, fn);
+          return () => { window.removeEventListener(name, fn); };
+        },
+      },
     };
   }
 }

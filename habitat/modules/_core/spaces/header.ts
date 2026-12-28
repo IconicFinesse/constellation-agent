@@ -30,6 +30,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let space: SpaceFull | null = null;
   let popover: HTMLElement | null = null;
   let disposed = false;
+  let offSpace: (() => void) | null = null;
 
   function onSpacesRoute(): boolean {
     return location.hash.startsWith('#/m/_core/spaces');
@@ -141,7 +142,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         try {
           for (const w of [...s.widgets]) await host.api.del(`/api/spaces/${s.id}/widgets/${w.id}`);
           host.toast('Space cleared.', 'success');
-          window.dispatchEvent(new CustomEvent(SPACE_CHANGED_EVENT, { detail: { id: s.id, reload: true, resetCamera: true } }));
+          host.events.emit(SPACE_CHANGED_EVENT, { id: s.id, reload: true, resetCamera: true });
           await load();
         } catch (err) { host.toast(`Clear failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error'); }
       })();
@@ -166,7 +167,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       }
       await host.api.post(`/api/spaces/${s.id}/layout`, { layout: record });
       host.toast('Widgets rearranged.', 'success');
-      window.dispatchEvent(new CustomEvent(SPACE_CHANGED_EVENT, { detail: { id: s.id, reload: true, resetCamera: true } }));
+      host.events.emit(SPACE_CHANGED_EVENT, { id: s.id, reload: true, resetCamera: true });
     } catch (err) { host.toast(`Rearrange failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error'); }
   }
 
@@ -277,8 +278,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   }
 
   const onHash = (): void => { closePopover(); void load(); };
-  const onSpace = (e: Event): void => {
-    const detail = (e as CustomEvent).detail as { id?: string } | undefined;
+  const onSpace = (raw: unknown): void => {
+    const detail = raw as { id?: string } | undefined;
     if (detail?.id && detail.id !== space?.id) void load();
   };
 
@@ -287,7 +288,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       disposed = false;
       root = el;
       window.addEventListener('hashchange', onHash);
-      window.addEventListener(SPACE_CHANGED_EVENT, onSpace);
+      offSpace = host.events.on(SPACE_CHANGED_EVENT, onSpace);
       void load();
     },
     unmount(): void {
@@ -295,7 +296,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       closePopover();
       setBarOpen(false);
       window.removeEventListener('hashchange', onHash);
-      window.removeEventListener(SPACE_CHANGED_EVENT, onSpace);
+      offSpace?.(); offSpace = null;
       root = null; space = null;
     },
   };

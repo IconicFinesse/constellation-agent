@@ -18,7 +18,13 @@ user page in this frame).
   full `providerUrl`); endpoint + model are editable and post to
   `/api/admin/provider-config` — they persist as a service-corner
   override (`.service/provider-config.json`, layered over config.json
-  at load) and apply from the next turn. The KEY still lives in
+  at load) and apply from the next turn. The vision checkbox rides the
+  same form and the same save (0.83.0): it declares the model accepts
+  images, and the engine materializes image parts only while it is on.
+  The context-window field rides the same form and save (0.86.0): the
+  model's true token limit, machinery behind it this time — the
+  engine's compaction (backend/src/compaction.ts) keeps long sessions
+  inside it; 0 disables compaction. The KEY still lives in
   `.service/provider.json` and is write-only via
   `/api/admin/provider-key`, never read back. **Never name an
   override file `provider.json` — that is the key's file, and

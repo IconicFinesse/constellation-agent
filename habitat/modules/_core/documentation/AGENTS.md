@@ -13,11 +13,12 @@ index, a reader.
   four groups (Start here / Building / How it works / Reference) —
   the Dashboard doc rode the makeover (0.74.0) and DOX — the house
   discipline rode the DOX integration (0.76.0).
-- Rendering is the shared marked-backed renderer with the sentinel
-  discipline (`markdown.ts`, copied from the agent module): escape
-  before the parser, restore after — document text can never become
-  live markup, but full markdown renders (links, tables,
-  blockquotes, h4–h6). Links to sibling docs (`docs/<name>.md`)
+- Rendering is the host's shared marked-backed renderer
+  (`host.markdown.render`, the one renderer since 0.78.0 — the
+  per-module markdown.ts copies are retired) with the sentinel
+  discipline: escape before the parser, restore after — document
+  text can never become live markup, but full markdown renders
+  (links, tables, blockquotes, h4–h6). Links to sibling docs (`docs/<name>.md`)
   open in the reader; other links keep the renderer's safety rules.
 - Keeping these docs TRUE is part of changing the system: when a
   contract changes, its document changes in the same commit. (Step 8

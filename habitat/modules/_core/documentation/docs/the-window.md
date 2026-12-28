@@ -19,9 +19,14 @@ the agent into the writable layer.
 
 ## Seams and surfaces
 
-A module contributes fragments to named seams — the header's
-`bar_start`, the page menu, the dashboard's panel stacks — or owns
-a routed page of its own. One module may do both. The agent itself
+A module contributes fragments to named seams — the top bar's
+`bar_start`, its menu row, the dashboard's panel stacks — or owns
+a routed page of its own. One module may do both. The top bar
+itself is a module (`_core/topbar`, 0.82.0): the shell offers it a
+single mount point (the `shell-bar` seam) and it owns the bar's
+markup, styling, and holds badge, hosting `bar_start`, `frame-menu`,
+and the general `topbar-left` / `topbar-center` / `topbar-right`
+seams for everyone else. The agent itself
 is a module with a second, special mount: the **citizen** surface,
 the floating presence that lives above every page.
 
@@ -29,6 +34,16 @@ the floating presence that lives above every page.
 > credentials, and never call the backend except through the
 > brokered API the host hands their store. That discipline is what
 > makes user-written modules safe to load.
+
+## The host surface
+
+Every store receives the host (`createStore(host)`): the brokered
+API, navigation, toasts — and, since 0.78.0, the shared services:
+`host.markdown` (the one renderer; modules carry no copies),
+`host.ui` (toast + a promise-based confirm modal), `host.storage`
+(the module's own server-persisted key-value state), and
+`host.events` (coordination signals between modules). The Module
+Contract doc carries the details and the limits.
 
 ## The visual kit
 

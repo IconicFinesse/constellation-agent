@@ -19,8 +19,8 @@ Settings since Phase 3.)
   a split layout: history with FULL message bodies + the session's
   trail records), **Modules** (search, layer filter, refresh; per-module
   layer chips, the layer record's last-commit line for writable
-  modules, load errors/warnings/tools/hooks, and Remove for
-  writable-layer modules), **Diagnostics** (v1's diagnostics page
+  modules, load errors/warnings/tools/hooks, fork provenance for
+  forked modules (0.81.0), and Remove for writable-layer modules), **Diagnostics** (v1's diagnostics page
   over the trail: stat cards — turns in view / stalled / holds / log
   records — an outcome filter, a tool/model search, a record-count
   selector, and per-turn rows with outcome badges, duration,

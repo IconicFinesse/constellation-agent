@@ -13,8 +13,10 @@ import { TrailRecord, TurnEvent } from './types';
 import { runTurn } from './engine';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
 import { readLayout, writeLayout, tileRegistry, STARTER_LAYOUT, setTileRegistrySource } from './dashboard';
+import { setScaffoldHost } from './scaffold';
 import { seedLayerRail, buildDoxContext } from './dox';
-import { listFiles, readFileText, listDirConfined, readTextConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root } from './files';
+import { listFiles, readFileText, listDirConfined, readTextConfined, writeTextConfined, deleteConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root, readBinaryLayered } from './files';
+import { imageMimeForPath } from './vision';
 import { createZip, readZip } from './zip';
 import { readProfile, writeProfile } from './profile';
 import { MemoryStore, estimateTokens } from './memory';
@@ -194,6 +196,7 @@ export function createServer(dataDir = DATA_DIR): http.Server {
   });
   setActiveHost(host);
   setTileRegistrySource(() => tileRegistry(host.listModules()));
+  setScaffoldHost(host);
   void host.scan().catch((e) => console.error('module scan failed:', e));
   let watcher: fs.FSWatcher | null = null;
   try {
@@ -311,6 +314,41 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           if (!file) return json(404, { ok: false, error: 'storage file not found' });
           return json(200, { ok: true, file });
         }
+        const kvMatch = /^\/api\/modules\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/kv\/([^/]+)$/.exec(url.pathname);
+        if (kvMatch && (req.method === 'GET' || req.method === 'PUT' || req.method === 'DELETE')) {
+          // Per-module key-value state (0.78.0): the window half's one
+          // persistence door, behind host.storage. A purpose-built core
+          // API — the Phase 4 storage door above stays read-only; this
+          // is keys + JSON values in the module's own kv/ corner of
+          // module-data, never a general file write. The key pattern
+          // and the 64 KB value cap are the documented contract
+          // (module-contract.md).
+          const [, author, name, keyRaw] = kvMatch;
+          const key = decodeURIComponent(keyRaw);
+          if (!/^[a-z0-9][a-z0-9._-]*$/.test(key) || key.length > 128) return json(400, { ok: false, error: 'invalid key (lowercase letters, digits, . _ -; at most 128 chars)' });
+          const root = moduleStorageRoot(dataDir, author, name);
+          const rel = `kv/${key}.json`;
+          if (req.method === 'GET' && !fs.existsSync(root)) return json(404, { ok: false, error: 'key not found' });
+          if (req.method === 'DELETE' && !fs.existsSync(root)) return json(200, { ok: true });
+          if (req.method === 'GET') {
+            const file = readTextConfined(root, rel);
+            if (!file || 'binary' in file) return json(404, { ok: false, error: 'key not found' });
+            try { return json(200, { ok: true, value: JSON.parse(file.content ?? 'null') as unknown }); }
+            catch { return json(500, { ok: false, error: 'stored value is not valid JSON' }); }
+          }
+          if (req.method === 'PUT') {
+            const raw = await readBody(req);
+            let value: unknown;
+            try { value = (JSON.parse(raw) as { value?: unknown }).value; } catch { return json(400, { ok: false, error: 'body must be JSON {value}' }); }
+            const serialized = JSON.stringify(value ?? null);
+            if (serialized.length > 65_536) return json(413, { ok: false, error: 'value too large (64 KB serialized cap)' });
+            fs.mkdirSync(path.join(root, 'kv'), { recursive: true });
+            if (!writeTextConfined(root, rel, serialized)) return json(400, { ok: false, error: 'key escapes the module storage' });
+            return json(200, { ok: true });
+          }
+          deleteConfined(root, rel);
+          return json(200, { ok: true });
+        }
         const compiledMatch = /^\/api\/modules\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/compiled\/(.+)$/.exec(url.pathname);
         if (compiledMatch && req.method === 'GET') {
           const [, author, name, file] = compiledMatch;
@@ -322,8 +360,25 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
           return res.end(fs.readFileSync(compiled));
         }
+        // Chat images (0.85.0): serve an image from the layered files
+        // so the chat can SHOW what the model sees — tool-result
+        // images (screenshots, view_image) and the user's own image
+        // attachments. Behind the same auth as everything here; the
+        // browser's <img> rides the login cookie. Images only, by
+        // extension; the read is confined by the layered door, and
+        // the cap is a display cap (25 MB), not the model's 5 MB.
+        const imageMatch = /^\/api\/image\/(.+)$/.exec(url.pathname);
+        if (imageMatch && req.method === 'GET') {
+          const rel = decodeURIComponent(imageMatch[1]);
+          const mime = imageMimeForPath(rel);
+          if (!mime) return json(400, { ok: false, error: 'not an image path' });
+          const buf = readBinaryLayered(dataDir, rel, 25_000_000);
+          if (!buf) return json(404, { ok: false, error: 'image not found' });
+          res.writeHead(200, { 'Content-Type': mime, 'Content-Length': buf.length, 'Cache-Control': 'no-cache' });
+          return res.end(buf);
+        }
         if (url.pathname === '/api/admin/provider' && req.method === 'GET') {
-          return json(200, { ok: true, configured: isProviderConfigured(dataDir), host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl });
+          return json(200, { ok: true, configured: isProviderConfigured(dataDir), host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl, vision: cfg.vision, contextWindow: cfg.contextWindow });
         }
         // Provider config (Fidelity Step 8): endpoint + model become
         // editable in Settings. The values persist as a service-corner
@@ -331,8 +386,8 @@ export function createServer(dataDir = DATA_DIR): http.Server {
         // the live config immediately — the chat handler reads this
         // same cfg object every turn.
         if (url.pathname === '/api/admin/provider-config' && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { providerUrl?: string; model?: string };
-          const patch: { providerUrl?: string; model?: string } = {};
+          const body = JSON.parse(await readBody(req)) as { providerUrl?: string; model?: string; vision?: boolean; contextWindow?: number };
+          const patch: { providerUrl?: string; model?: string; vision?: boolean; contextWindow?: number } = {};
           if (body.providerUrl !== undefined) {
             if (typeof body.providerUrl !== 'string' || body.providerUrl.length > 500) return json(400, { ok: false, error: 'providerUrl must be a string under 500 chars' });
             try {
@@ -345,11 +400,21 @@ export function createServer(dataDir = DATA_DIR): http.Server {
             if (typeof body.model !== 'string' || !body.model.trim() || body.model.length > 200) return json(400, { ok: false, error: 'model must be a non-empty string under 200 chars' });
             patch.model = body.model.trim();
           }
+          if (body.vision !== undefined) {
+            if (typeof body.vision !== 'boolean') return json(400, { ok: false, error: 'vision must be a boolean' });
+            patch.vision = body.vision;
+          }
+          if (body.contextWindow !== undefined) {
+            if (typeof body.contextWindow !== 'number' || !Number.isInteger(body.contextWindow) || body.contextWindow < 0 || body.contextWindow > 10_000_000) return json(400, { ok: false, error: 'contextWindow must be an integer between 0 and 10000000 (0 disables compaction)' });
+            patch.contextWindow = body.contextWindow;
+          }
           if (!Object.keys(patch).length) return json(400, { ok: false, error: 'nothing to change' });
           saveProviderOverride(dataDir, patch);
           if (patch.providerUrl) { cfg.providerUrl = patch.providerUrl; try { cfg.providerHost = new URL(patch.providerUrl).host; } catch { /* validated above */ } }
           if (patch.model) cfg.model = patch.model;
-          return json(200, { ok: true, host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl });
+          if (patch.vision !== undefined) cfg.vision = patch.vision;
+          if (patch.contextWindow !== undefined) cfg.contextWindow = patch.contextWindow;
+          return json(200, { ok: true, host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl, vision: cfg.vision, contextWindow: cfg.contextWindow });
         }
         // Password change (Fidelity Step 8): verifies the current
         // password, rotates the token secret — every session signs

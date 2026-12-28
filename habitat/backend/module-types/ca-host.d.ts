@@ -15,6 +15,7 @@ export interface ModuleInfo {
   description: string;
   icon: string;
   color: string;
+  forkedFrom: string | null;
   status: string;
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
   tiles: { id: string; title: string; icon: string; spans: number[] }[];
@@ -57,9 +58,10 @@ export interface ModuleStorageRead {
   file: { path: string; content?: string; size?: number; truncated?: boolean; binary?: boolean };
 }
 
-/** The vendored markdown parser (window import map: 'marked'). Module
- *  stores may import it for rendering; escape before parsing — see the
- *  agent module's markdown.ts for the sentinel discipline. */
+/** The vendored markdown parser (window import map: 'marked'). Prefer
+ *  host.markdown.render (0.78.0) — the host owns the sentinel
+ *  discipline; import 'marked' directly only if you truly need the
+ *  raw parser, and never let its output reach the DOM unescaped. */
 declare module 'marked' {
   export const marked: { parse(src: string): string };
 }
@@ -74,6 +76,37 @@ export interface ModuleHostApi {
    *  placeholder under root with its owner's tile fragment and mount
    *  the panel stores the fragments carry. */
   composeTiles(root: HTMLElement): Promise<void>;
+  /** The one markdown renderer (0.78.0): sentinel-discipline, returns
+   *  an element to appendChild — never innerHTML its output yourself.
+   *  'widget' is the YAML-widget-body CSS family; default 'message'. */
+  markdown: {
+    render(text: string, variant?: 'message' | 'widget'): HTMLElement;
+  };
+  /** Shared UI primitives (0.78.0): toast is the same voice as
+   *  host.toast; confirm is a promise-based modal — true only when
+   *  the user picks Confirm (Escape / backdrop / Cancel are false). */
+  ui: {
+    toast(message: string, kind?: 'info' | 'success' | 'error'): void;
+    confirm(message: string): Promise<boolean>;
+  };
+  /** This module's own key-value state (0.78.0), persisted by the
+   *  backend under module-data/<author>/<name>/kv/ — a module can
+   *  only address its own namespace. Keys: ^[a-z0-9][a-z0-9._-]*$
+   *  (≤128 chars); values: any JSON value up to 64 KB serialized.
+   *  get resolves null for a missing key. */
+  storage: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set(key: string, value: unknown): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  /** Coordination signals between modules (0.78.0): a thin typed
+   *  wrapper over window events. Cross-module names follow
+   *  <author>.<module>.<event>; signals carry small details, never
+   *  data or state. on() returns the unsubscribe function. */
+  events: {
+    emit(name: string, detail?: unknown): void;
+    on(name: string, handler: (detail: unknown) => void): () => void;
+  };
 }
 
 export interface ModuleStore {

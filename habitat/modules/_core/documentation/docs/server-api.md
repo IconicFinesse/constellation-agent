@@ -19,9 +19,10 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/api/admin/provider` | GET | `{ configured, host, model, providerUrl }` |
+| `/api/image/<path>` | GET | A layered image file (PNG/JPEG/WebP) with its content type — the chat's picture route; the login cookie authenticates the browser's `<img>` |
+| `/api/admin/provider` | GET | `{ configured, host, model, providerUrl, vision }` |
 | `/api/admin/provider-key` | POST | Replace the provider key (write-only) |
-| `/api/admin/provider-config` | POST | Set endpoint URL and/or model (service-corner override) |
+| `/api/admin/provider-config` | POST | Set endpoint URL, model, the vision flag, and/or the context window in tokens (service-corner override) |
 | `/api/test/call` | POST | One small real model call with timing |
 
 ## Chat and files
@@ -43,6 +44,7 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 | --- | --- | --- |
 | `/api/modules` | GET | The module index (status, layers, tools, tiles, hooks) |
 | `/api/admin/modules/rescan` | POST | Re-discover modules |
+| `/api/modules/:author/:name/kv/:key` | GET / PUT / DELETE | A module's own key-value state (0.78.0; behind `host.storage` — keys `^[a-z0-9][a-z0-9._-]*$` ≤128 chars, values JSON ≤64 KB; GET of a missing key is 404) |
 | `/api/dashboard/layout` | GET / PUT | The homepage layout record + the tile registry (PUT validates against the registry; there is no DELETE — the homepage is not disposable) |
 | `/api/dashboard/layout/restore-starter` | POST | Write the starter layout (itself a versioned write) |
 | `/api/admin/modules/:author/:name` | DELETE | Remove a writable-layer module |

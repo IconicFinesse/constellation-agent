@@ -1,5 +1,4 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
-import { renderMarkdown } from './markdown.js';
 
 // Skills (Phase 4 Step 4; Fidelity Step 8): the catalog page. The list
 // comes from the core's skills index (front matter only) — the same
@@ -45,7 +44,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       chips.appendChild(el('span', 'skills-chip', `skills/${entry.id}/SKILL.md`));
       head.appendChild(chips);
       body.appendChild(head);
-      const rendered = renderMarkdown(md);
+      const rendered = host.markdown.render(md);
       rendered.classList.add('skills-rendered');
       body.appendChild(rendered);
     } catch {

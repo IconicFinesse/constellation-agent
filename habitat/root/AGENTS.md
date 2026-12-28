@@ -45,7 +45,7 @@ commit.
 - `modules/_core/<name>/AGENTS.md` — each shipped module's contract
   (admin, agent, agent-page, approvals, browser, dashboard,
   dashboard-welcome, documentation, file-explorer, menu, panels,
-  reference, settings, skills, spaces, time-travel).
+  reference, settings, skills, spaces, time-travel, topbar).
 - `authoring/` — the agent authoring kit (the development skill, the
   module template, seeded skills).
 - `runner/`, `sandbox/` — the sandbox sidecar and its image.

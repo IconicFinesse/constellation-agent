@@ -1,6 +1,5 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
 import { resolveSpaceLayout, findFirstFitWidgetPlacement, positionToToken, sizeToToken, normalizeWidgetSize } from './layout.js';
-import { renderMarkdown } from './markdown.js';
 import { SPACE_CHANGED_EVENT } from './events.js';
 
 // The spaces canvas (Fidelity Step 5): v1's camera canvas restored.
@@ -57,6 +56,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let layout: ReturnType<typeof resolveSpaceLayout> | null = null;
   let sizeTokens: Record<string, string> = {};
   let disposed = false;
+  let offSpaceChanged: (() => void) | null = null;
 
   function metrics(): Metrics {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -243,7 +243,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     // system), with an optional link row. Arbitrary renderer functions
     // were v1's YAML form; in 2.0 that power is what code widgets are.
     const bodyText = typeof w.meta.body === 'string' ? w.meta.body : '';
-    if (bodyText) target.appendChild(renderMarkdown(bodyText));
+    if (bodyText) target.appendChild(host.markdown.render(bodyText, 'widget'));
     if (typeof w.meta.link === 'string' && w.meta.link) {
       const a = document.createElement('a');
       a.href = w.meta.link; a.target = '_blank'; a.rel = 'noreferrer';
@@ -543,7 +543,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     try { localStorage.setItem('ca2-space', id); } catch { /* private mode */ }
     const want = `#/m/_core/spaces?space=${id}`;
     if (location.hash !== want) history.replaceState(null, '', want);
-    window.dispatchEvent(new CustomEvent(SPACE_CHANGED_EVENT, { detail: { id } }));
+    host.events.emit(SPACE_CHANGED_EVENT, { id });
     if (!keepCamera) initialCamera(metrics());
     render();
   }
@@ -553,8 +553,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     return m ? m[1] : null;
   }
 
-  const onSpaceChanged = (e: Event): void => {
-    const detail = (e as CustomEvent).detail as { id?: string; reload?: boolean; resetCamera?: boolean } | undefined;
+  const onSpaceChanged = (raw: unknown): void => {
+    const detail = raw as { id?: string; reload?: boolean; resetCamera?: boolean } | undefined;
     if (!detail?.id) return;
     if (detail.id !== current?.id) { void openSpace(detail.id); return; }
     if (detail.reload) {
@@ -606,7 +606,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         clampCamera(metrics());
         applyFrames();
       }, { passive: false });
-      window.addEventListener(SPACE_CHANGED_EVENT, onSpaceChanged);
+      offSpaceChanged = host.events.on(SPACE_CHANGED_EVENT, onSpaceChanged);
       window.addEventListener('hashchange', onHashChange);
       window.addEventListener('resize', onResize);
 
@@ -660,7 +660,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     unmount(): void {
       disposed = true;
       for (const wid of [...disposers.keys()]) disposeWidget(wid);
-      window.removeEventListener(SPACE_CHANGED_EVENT, onSpaceChanged);
+      offSpaceChanged?.(); offSpaceChanged = null;
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('resize', onResize);
       root = null; canvas = null; current = null; cardEls = new Map();

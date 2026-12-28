@@ -1,5 +1,4 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
-import { renderMarkdown } from './markdown.js';
 
 // The agent module's store — the chat surface AND the floating citizen
 // (Fidelity Pass Step 3, restoring v1's onscreen_agent). One store, two
@@ -17,6 +16,7 @@ interface ChatMsg {
   tool_calls?: { id: string; function: { name: string; arguments: string } }[];
   tool_call_id?: string;
   attachments?: AttachmentRef[];
+  imageRef?: { path: string; mime: string };
 }
 interface Hold { callId: string; name: string; args: Record<string, unknown>; reason?: string }
 
@@ -135,6 +135,28 @@ function avatarAccessory(role: string, grouped: boolean): HTMLElement {
   return acc;
 }
 
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp'];
+function isImageName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return IMAGE_EXTS.some((ext) => lower.endsWith(ext));
+}
+
+/** An image from the layered files, shown in the thread (0.85.0):
+ *  the /api/image route serves it behind the login cookie, which
+ *  the browser's <img> carries on its own. Click opens the full
+ *  image in a new tab. */
+function chatImage(path: string): HTMLImageElement {
+  const src = '/api/image/' + path.split('/').map(encodeURIComponent).join('/');
+  const img = document.createElement('img');
+  img.className = 'chat-image';
+  img.src = src;
+  img.alt = '';
+  img.loading = 'lazy';
+  img.title = 'Open full size';
+  img.addEventListener('click', () => window.open(src, '_blank'));
+  return img;
+}
+
 function attachmentCards(atts: AttachmentRef[]): HTMLElement {
   const row = el('div', 'message-attachments');
   for (const a of atts) {
@@ -145,6 +167,7 @@ function attachmentCards(atts: AttachmentRef[]): HTMLElement {
     meta.appendChild(el('div', 'message-attachment-size', a.size >= 1024 ? `${(a.size / 1024).toFixed(1)} KB` : `${a.size} B`));
     card.appendChild(meta);
     row.appendChild(card);
+    if (isImageName(a.name)) row.appendChild(chatImage(a.path));
   }
   return row;
 }
@@ -224,6 +247,20 @@ class ChatSurface {
       ev.preventDefault();
       this.els.root.classList.remove('is-drag-active');
       if (ev.dataTransfer?.files) this.addFiles([...ev.dataTransfer.files]);
+    });
+    // Paste (0.85.1): screenshots and copied files land in the
+    // pending row like attach-button picks — no file dialog. Only
+    // a paste carrying files is intercepted; text pastes untouched.
+    this.els.input.addEventListener('paste', (ev) => {
+      const files = [...(ev.clipboardData?.files ?? [])];
+      if (!files.length) return;
+      ev.preventDefault();
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      this.addFiles(files.map((f, i) => {
+        if (f.name && !/^image\.(png|jpe?g|webp|gif)$/i.test(f.name)) return f;
+        const ext = (f.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg');
+        return new File([f], `pasted-${stamp}${files.length > 1 ? `-${i + 1}` : ''}.${ext}`, { type: f.type });
+      }));
     });
     await this.refreshSessions();
     if (this.currentId) await this.renderHistory(this.currentId);
@@ -309,7 +346,7 @@ class ChatSurface {
         if (msg.attachments?.length) stack.appendChild(attachmentCards(msg.attachments));
       } else {
         if (msg.content) {
-          stack.appendChild(renderMarkdown(msg.content));
+          stack.appendChild(this.host.markdown.render(msg.content));
           this.lastAssistantText = msg.content;
         }
         if (msg.tool_calls?.length) {
@@ -327,6 +364,10 @@ class ChatSurface {
               res ? res.content : null,
               res ? 'ok' : 'held', // no result on record: the call never settled
             ));
+            // An image the tool showed the model shows the user too
+            // (0.85.0) — screenshots and view_image results render
+            // in the thread, under their card, never hidden in it.
+            if (res?.imageRef) group.appendChild(chatImage(res.imageRef.path));
           }
           stack.appendChild(group);
           i = j - 1;

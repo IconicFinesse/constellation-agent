@@ -8,7 +8,7 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // stays write-only: typed, posted, never read back.
 
 interface Profile { displayName: string; handle: string; about: string }
-interface ProviderInfo { configured: boolean; host: string; model: string; providerUrl: string }
+interface ProviderInfo { configured: boolean; host: string; model: string; providerUrl: string; vision: boolean; contextWindow: number }
 interface Health { image: string; phase: number; phaseLabel?: string; step: number }
 
 type El = HTMLElement;
@@ -182,16 +182,27 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const model = textInput(info.model);
     model.placeholder = 'Model name';
     model.spellcheck = false;
+    const vision = document.createElement('input');
+    vision.type = 'checkbox';
+    vision.checked = info.vision === true;
+    const windowInput = textInput(String(info.contextWindow ?? ''));
+    windowInput.placeholder = 'Context window (tokens)';
+    windowInput.spellcheck = false;
+    windowInput.inputMode = 'numeric';
     const status = statusLine();
     const saveConfig = button('Save provider settings', () => {
-      void host.api.post('/api/admin/provider-config', { providerUrl: url.value, model: model.value })
+      const win = Number(windowInput.value);
+      if (!Number.isInteger(win) || win < 0 || win > 10_000_000) { status.say('Context window must be a whole number of tokens (0 disables compaction).', 'error'); return; }
+      void host.api.post('/api/admin/provider-config', { providerUrl: url.value, model: model.value, vision: vision.checked, contextWindow: win })
         .then(() => { status.say('Provider settings saved — they apply from the next turn.', 'success'); void renderProvider(); })
         .catch((err) => status.say(err instanceof Error ? err.message : 'Save failed.', 'error'));
     });
     saveConfig.disabled = true;
-    const dirty = () => { saveConfig.disabled = !(url.value !== info.providerUrl || model.value !== info.model); };
+    const dirty = () => { saveConfig.disabled = !(url.value !== info.providerUrl || model.value !== info.model || vision.checked !== (info.vision === true) || windowInput.value !== String(info.contextWindow ?? '')); };
     url.addEventListener('input', dirty);
     model.addEventListener('input', dirty);
+    vision.addEventListener('change', dirty);
+    windowInput.addEventListener('input', dirty);
     const key = textInput('', 'password');
     key.placeholder = 'New provider key';
     key.autocomplete = 'off';
@@ -210,10 +221,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         })
         .catch((e) => status.say(`Test call failed — ${e instanceof Error ? e.message : 'unknown'}`, 'error'));
     });
-    const note = h('p', 'settings-note', 'The key is write-only: it goes to the core’s service corner and is never shown again. Endpoint and model edits layer over the base config as a service-corner override.');
+    const note = h('p', 'settings-note', 'The key is write-only: it goes to the core’s service corner and is never shown again. Endpoint and model edits layer over the base config as a service-corner override. Turn vision on only with a model that accepts images — with it on, image attachments are shown to the model directly and the view_image tool works. The context window is the model’s true token limit: compaction keeps long sessions inside it (the stored history is never rewritten). 0 turns compaction off.');
     const btns = h('div', 'settings-btns');
     btns.append(saveConfig, saveKey, test);
-    el.append(facts, field('Endpoint URL', url), field('Model', model), field('Replace provider key', key), btns, note, status.el);
+    el.append(facts, field('Endpoint URL', url), field('Model', model), field('Model supports images (vision)', vision), field('Context window (tokens)', windowInput), field('Replace provider key', key), btns, note, status.el);
   }
 
   async function renderEngine(): Promise<void> {

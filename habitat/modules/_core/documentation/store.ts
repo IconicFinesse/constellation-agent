@@ -1,5 +1,4 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
-import { renderMarkdown } from './markdown.js';
 
 // Documentation (Phase 3 Step 7; Fidelity Step 8): the module's own
 // docs tree, read through the module-file door and rendered with the
@@ -22,7 +21,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     body.innerHTML = '<p class="docs-note">Loading…</p>';
     try {
       const text = await host.api.moduleFile(entry.path);
-      const rendered = renderMarkdown(text);
+      const rendered = host.markdown.render(text);
       rendered.classList.add('docs-rendered');
       // Cross-document links stay in the reader.
       for (const a of rendered.querySelectorAll('a')) {

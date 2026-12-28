@@ -22,9 +22,18 @@ There are two roots:
   its own (a watcher rescans; a restart also rescans).
 
 Resolution is **per file**: a file in the writable root shadows the same
-relative file in the shipped root. To change one file of a shipped module,
-write just that file under the same `<author>/<name>/` path in your layer —
-never try to edit shipped files in place.
+relative file in the shipped root — that is the machinery underneath.
+But the supported way to change a shipped module is a **whole-module
+fork**: call `module_fork` with the module's name and the host copies
+the entire module into your layer at `modules/_core/<name>/`, where it
+becomes the live module. Never hand-shadow single files of a shipped
+module — a module split across layers is hard to read, easy to break,
+and silently half-updated when the image changes. A forked copy
+**stops tracking the shipped version**: later image updates do not
+flow into it. Its `.forked.json` records the image version and source
+hash it was taken from, and the shipped tree is readable any time via
+`L0/` paths (`file_list L0/modules/_core`, `file_read L0/…`) — diff
+your copy against the current shipped one whenever you need to.
 
 ## The anatomy
 
@@ -96,7 +105,7 @@ approves, write).
 
 ## The working loop
 
-1. Write the module's files with your file tools, under `modules/<author>/<name>/`.
+1. Start from the template: call `module_scaffold` with the new module's name — it stamps the kit template into `modules/brauk/<name>/`, pre-validated, versioned, and loaded. Never hand-copy the template. Then write the module's files with your file tools, under `modules/<author>/<name>/`.
 2. Writes under `modules/` (and `spaces/`) are **versioned automatically** —
    each lands as a git commit. Write deliberately, in coherent changes.
 3. The host rescans. On your next turn, your module's tools appear in your

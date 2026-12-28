@@ -29,9 +29,105 @@ together. It is content-free by design — facts about calls (model,
 tokens, timings, outcomes), never message text. If the window and
 the trail disagree, the trail is right.
 
+## Vision (0.83.0)
+
+The engine is text-only until the provider config says otherwise:
+`vision` (Settings → Provider, or the provider override) declares
+that the configured model accepts images. The flag is explicit —
+nothing probes the provider's catalog.
+
+Storage stays reference-only. History holds attachment records and
+image references, never bytes. At call time, materialization widens
+stored messages into wire messages: a user message's image
+attachments, and the image a `view_image` tool result marked, become
+`image_url` parts (data URIs) riding with their message. Prompt
+snapshots are built from stored history, so no base64 ever lands on
+disk. Caps: 5 MB per image (the uploads cap), at most 8 images per
+call, most recent first — anything beyond, missing, or oversize
+degrades to a bracketed note inside its own message, so the model is
+told an image exists that it was not shown. With vision off, the
+wire is the history untouched and `view_image` refuses honestly.
+
+## Compaction (0.86.0)
+
+A provider's context window is a hard ceiling: past it, every call
+fails and the session bricks (2026-12-20: a session measured
+508,353 tokens against a 512k window, read one more large file,
+and 400'd forever). Compaction manages the approach. It is not a
+cap on the agent's work — nothing stops a turn or limits its
+iterations; it shapes what a call carries.
+
+The stored history is never rewritten. Compaction lives in the
+materialization layer, beside vision, and works in two stages when
+the estimated prompt crosses 85% of the configured window
+(`contextWindow`, Settings → Provider; 0 disables it):
+
+1. **Elision** — tool results outside the most recent 20 messages
+   and over 8,000 characters are replaced in the wire copy only
+   with a stub naming the call and its size. The full result stays
+   in the stored history; the source can be re-read.
+2. **Digest** — if elision is not enough, one one-shot model call
+   summarizes everything older than the protected tail (which
+   starts at a user message, so no tool pairing splits). The
+   digest is stored on the session record as an overlay marker;
+   calls send `[digest] + tail` while the full record remains in
+   the file beneath it.
+
+Estimates are calibrated per session against the provider's own
+reported prompt tokens — the raw estimator undercounts tool-heavy
+history, and the ratio is learned instead of argued with. Every
+elision and digest is a `core/compaction` step in the turn's trail
+record, and provider errors carry the response body (truncated)
+from this build on, so a rejection says why in plain words.
+
+## Screenshots (0.84.0)
+
+The `screenshot` tool lets the agent see its own WebUI: it names a
+window route, and the runner spawns a disposable browser container
+on the internal network — the only place the backend answers to its
+service name — which loads the window with a five-minute token the
+backend mints for the capture (the password is never involved; the
+token is never stored). The PNG lands in L1 `screenshots/` and rides
+the result like a `view_image` image, so vision materialization
+shows it to the model. The capture reports whether the app actually
+composed; a shot of the sign-in screen is labeled as one, never
+passed off as the app. Viewing only — the tool cannot click or
+type, and its target is the habitat's own window by construction.
+
 ## run_code
 
 Code runs only through the sandbox runner sidecar — the one
 component holding the Docker socket, behind a three-operation API.
 Sandboxes are disposable, non-root, network-off containers; their
 environment carries no secrets, ever.
+
+Since 0.79.0 the mechanics are holder-and-exec: the container's
+PID 1 is a root-owned holder that only keeps the container alive,
+and the workload itself is started by the runner via `docker exec`
+as the sandbox user. The reported exit code is Docker's own record
+of that exec — the workload cannot forge, replace, or stall the
+channel it arrives on (the escape battery's F-1/F-2 findings; the
+old same-uid wrapper and its `/work/.ca2-exit` sentinel file are
+gone). If the exit record ever fails to materialize, the result
+says so plainly instead of inventing a number.
+
+Declared outputs are classified individually at the source —
+saved, missing, dangling-symlink, not-regular, unreadable — and
+the result names each outcome. "Outputs saved" lists only files
+verified on disk in the workspace afterwards; when nothing was
+saved, the result says exactly that and names no folder (F-4).
+
+Runner failures carry a contract: HTTP 400 means the request
+itself was invalid and is never retried; a 503 marks a transient
+runner failure, is logged by the runner with its cause, and
+`run_code` retries it once automatically (F-3).
+
+The sandbox image (0.2.0, "the workshop") is stocked broadly
+across kinds of work — data and files (`jq`, `sqlite3`, `git`),
+media (`ffmpeg`, `imagemagick`), documents (`pandoc`, PDF tools),
+a C toolchain, and Python's working libraries (NumPy, SciPy,
+pandas, Pillow) — because nothing can be installed at runtime in
+a disposable, network-off container: if a tool is not in the
+image, it does not exist. Network tools are deliberately absent.
+When a task reaches for a tool that is not there, that is worth
+reporting — the image grows by exactly that evidence.
