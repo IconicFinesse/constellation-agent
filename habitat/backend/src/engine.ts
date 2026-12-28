@@ -699,10 +699,10 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       }
       const toolCtx = { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
       const dispatchEvents: DispatchEvents = {
-        onDispatchStart: (tool, callId, summary) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId, ...(summary ? { argsSummary: summary } : {}) }),
+        onDispatchStart: (tool, callId, summary, argsText) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId, ...(summary ? { argsSummary: summary } : {}), ...(argsText !== undefined ? { args: argsText } : {}) }),
         onHold: (tool, callId, reason) => { req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
         onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
-        onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status, durationMs }),
+        onDispatch: (tool, callId, status, durationMs, output) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status, durationMs, ...(output !== undefined ? { output } : {}) }),
       };
       for (const run of planToolRuns(prepared)) {
         const outcomes: (DispatchOutcome | null)[] = [];

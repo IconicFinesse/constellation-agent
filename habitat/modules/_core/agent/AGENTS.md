@@ -73,6 +73,11 @@ sessions, and trail stay core.
   footer's usage line comes from `/api/sessions/:id/usage` (the last
   recorded ModelCallFacts), falling back to the chars/4 estimate when
   that read fails.
+- Live cards are complete (0.99.0): `dispatch-start` carries the full
+  `args` JSON and `dispatch` the `output` text, so an expanded live card
+  shows arguments and result immediately; a step of two or more tool
+  calls folds into one grouped row (`N tool calls — names · time`),
+  expanding to the individual cards.
 - Reasoning (0.94.0): a stored `msg.reasoning` renders as a collapsed
   `Thinking` block above the answer (settled from the message, live from
   `assistant-reasoning-delta` into `.thinking-text`); the answer row

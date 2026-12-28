@@ -9,7 +9,7 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // backend's TYPED fields (tool / status / approved) — never the old
 // name/ok/decision names.
 
-interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string; outcome?: string; argsSummary?: string; durationMs?: number }
+interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string; outcome?: string; argsSummary?: string; args?: string; output?: string; durationMs?: number }
 interface AttachmentRef { name: string; path: string; size: number }
 interface ChatMsg {
   role: string; content: string;
@@ -118,6 +118,7 @@ function thinkingBlock(text: string): HTMLElement {
 
 function executionCard(name: string, argsText: string, resultText: string | null, status: 'running' | 'ok' | 'error' | 'held', summaryHint?: string): HTMLElement {
   const card = el('div', `execution-card is-${status}`);
+  card.dataset.tool = name;
   const head = el('button', 'execution-head') as HTMLButtonElement;
   head.type = 'button';
   const disc = el('span', 'execution-status');
@@ -153,6 +154,7 @@ function executionCard(name: string, argsText: string, resultText: string | null
 function setCardStatus(card: HTMLElement, status: 'ok' | 'error' | 'held', durationMs?: number): void {
   card.classList.remove('is-running', 'is-ok', 'is-error', 'is-held');
   card.classList.add(`is-${status}`);
+  if (durationMs !== undefined) card.dataset.durationMs = String(durationMs);
   const disc = card.querySelector('.execution-status');
   if (disc) { disc.innerHTML = ''; disc.appendChild(icon(status === 'ok' ? 'check' : status === 'error' ? 'close' : 'pause')); }
   if (durationMs !== undefined) {
@@ -162,6 +164,103 @@ function setCardStatus(card: HTMLElement, status: 'ok' | 'error' | 'held', durat
       title.appendChild(d);
     }
   }
+  const group = card.closest('.tool-group') as HTMLElement | null;
+  if (group) refreshToolGroup(group);
+}
+
+/** The Output pane, live (0.99.0): the dispatch event carries the outcome
+ *  text, so a card is complete the moment the call settles — no waiting
+ *  for the final answer to re-render history. */
+function setCardOutput(card: HTMLElement, output: string | undefined, status: string): void {
+  if (typeof output !== 'string') return;
+  const panes = card.querySelector('.execution-panes');
+  if (!panes || panes.querySelector('.execution-output-pane')) return;
+  const failed = status === 'error' || status === 'timeout';
+  const outPane = el('div', 'execution-pane execution-output-pane');
+  outPane.appendChild(el('div', 'execution-pane-label', failed ? 'Error' : 'Output'));
+  const pre = el('pre', `execution-pane-scroll${failed ? ' is-error' : ''}`);
+  pre.textContent = capResultPreview(output);
+  outPane.appendChild(pre);
+  panes.appendChild(outPane);
+}
+
+/* ---------------- tool-call groups (2026-12-27) ----------------
+ * A step that fires several tool calls in a row used to stack one card
+ * per call and stretch the thread. Two or more calls now fold into one
+ * row — "4 tool calls — file_list ×3, file_read" — that expands to the
+ * individual cards; a lone call stays a plain card. */
+
+function toolRunSummary(cards: HTMLElement[]): { names: string; errors: number; running: number; held: number; ms: number; msKnown: boolean } {
+  const counts = new Map<string, number>();
+  let errors = 0;
+  let running = 0;
+  let held = 0;
+  let ms = 0;
+  let known = 0;
+  for (const c of cards) {
+    const n = c.dataset.tool ?? 'tool';
+    counts.set(n, (counts.get(n) ?? 0) + 1);
+    if (c.classList.contains('is-error')) errors++;
+    else if (c.classList.contains('is-running')) running++;
+    else if (c.classList.contains('is-held')) held++;
+    const d = Number(c.dataset.durationMs);
+    if (c.dataset.durationMs !== undefined && Number.isFinite(d)) { ms += d; known++; }
+  }
+  const names = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([n, k]) => (k > 1 ? `${n} ×${k}` : n))
+    .join(', ');
+  return { names, errors, running, held, ms, msKnown: known === cards.length };
+}
+
+function refreshToolGroup(group: HTMLElement): void {
+  const body = group.querySelector(':scope > .tool-group-body');
+  if (!body) return;
+  const cards = Array.from(body.querySelectorAll(':scope > .execution-card')) as HTMLElement[];
+  if (!cards.length) return;
+  const s = toolRunSummary(cards);
+  const st = s.running > 0 ? 'running' : s.errors > 0 ? 'error' : s.held > 0 ? 'held' : 'ok';
+  group.classList.remove('is-running', 'is-ok', 'is-error', 'is-held');
+  group.classList.add(`is-${st}`);
+  const disc = group.querySelector(':scope > .tool-group-head .execution-status');
+  if (disc) {
+    disc.innerHTML = '';
+    disc.appendChild(icon(st === 'ok' ? 'check' : st === 'error' ? 'close' : st === 'held' ? 'pause' : 'progress_activity'));
+  }
+  const title = group.querySelector(':scope > .tool-group-head .execution-title');
+  if (title) {
+    const bits = [`${cards.length} tool calls — ${s.names}`];
+    if (s.errors) bits.push(`${s.errors} failed`);
+    if (s.msKnown && s.ms > 0) bits.push(`${(s.ms / 1000).toFixed(1)}s`);
+    title.textContent = bits.join(' · ');
+  }
+}
+
+function buildToolGroup(open: boolean): HTMLElement {
+  const group = el('div', 'execution-card tool-group is-ok');
+  const head = el('button', 'execution-head tool-group-head') as HTMLButtonElement;
+  head.type = 'button';
+  const disc = el('span', 'execution-status');
+  disc.appendChild(icon('expand_more'));
+  const title = el('span', 'execution-title', 'tool calls');
+  const chev = icon('expand_more');
+  chev.classList.add('execution-chev');
+  head.append(disc, title, chev);
+  const body = el('div', 'tool-group-body');
+  if (!open) body.classList.add('hidden');
+  else group.classList.add('is-open');
+  head.addEventListener('click', () => {
+    body.classList.toggle('hidden');
+    group.classList.toggle('is-open');
+  });
+  group.append(head, body);
+  return group;
+}
+
+function addToToolGroup(group: HTMLElement, card: HTMLElement): void {
+  const body = group.querySelector(':scope > .tool-group-body');
+  if (body) body.appendChild(card);
+  refreshToolGroup(group);
 }
 
 /* ---------------- message rows ---------------- */
@@ -409,20 +508,38 @@ class ChatSurface {
             if (history[j].tool_call_id) results.set(history[j].tool_call_id!, history[j]);
             j++;
           }
-          const group = el('div', 'tool-run-group');
+          const run = el('div', 'tool-run-group');
+          const entries: { card: HTMLElement; img: HTMLElement | null }[] = [];
           for (const call of msg.tool_calls) {
             const res = results.get(call.id);
-            group.appendChild(executionCard(
-              call.function.name, call.function.arguments,
-              res ? res.content : null,
-              res ? 'ok' : 'held', // no result on record: the call never settled
-            ));
-            // An image the tool showed the model shows the user too
-            // (0.85.0) — screenshots and view_image results render
-            // in the thread, under their card, never hidden in it.
-            if (res?.imageRef) group.appendChild(chatImage(res.imageRef.path));
+            entries.push({
+              card: executionCard(
+                call.function.name, call.function.arguments,
+                res ? res.content : null,
+                res ? 'ok' : 'held', // no result on record: the call never settled
+              ),
+              // An image the tool showed the model shows the user too
+              // (0.85.0) — screenshots and view_image results render
+              // in the thread, under their card, never hidden in it.
+              img: res?.imageRef ? chatImage(res.imageRef.path) : null,
+            });
           }
-          stack.appendChild(group);
+          if (entries.length >= 2) {
+            // Grouped (2026-12-27): a multi-call step folds into one row,
+            // collapsed; expanding shows the cards in model order.
+            const group = buildToolGroup(false);
+            for (const e of entries) {
+              addToToolGroup(group, e.card);
+              if (e.img) group.querySelector(':scope > .tool-group-body')?.appendChild(e.img);
+            }
+            run.appendChild(group);
+          } else {
+            for (const e of entries) {
+              run.appendChild(e.card);
+              if (e.img) run.appendChild(e.img);
+            }
+          }
+          stack.appendChild(run);
           i = j - 1;
         }
         const actions = el('div', 'assistant-message-actions');
@@ -619,6 +736,8 @@ class ChatSurface {
     let rafPending = false;
     let thinkingSeg: HTMLElement | null = null;
     let thinkingBuf = '';
+    let liveGroup: HTMLElement | null = null;
+    let lastLiveCard: HTMLElement | null = null;
     const cardByCall = new Map<string, HTMLElement>();
     let turnSessionId: string | null = this.currentId;
     let errorShown = '';
@@ -666,6 +785,9 @@ class ChatSurface {
             this.setSession(turnSessionId);
           } else if (evt.type === 'assistant-delta' && typeof evt.text === 'string') {
             progress.remove();
+            // A text run after a card run ends the live group (2026-12-27).
+            liveGroup = null;
+            lastLiveCard = null;
             openTextSeg();
             textBuf += evt.text;
             if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
@@ -683,15 +805,31 @@ class ChatSurface {
           } else if (evt.type === 'dispatch-start') {
             textSeg = null; textBuf = '';
             thinkingSeg = null; thinkingBuf = '';
-            const card = executionCard(evt.tool ?? 'tool', '', null, 'running', typeof evt.argsSummary === 'string' ? evt.argsSummary : undefined);
-            live.appendChild(card);
+            const card = executionCard(evt.tool ?? 'tool', typeof evt.args === 'string' ? evt.args : '', null, 'running', typeof evt.argsSummary === 'string' ? evt.argsSummary : undefined);
             if (evt.callId) cardByCall.set(evt.callId, card);
+            if (liveGroup) {
+              addToToolGroup(liveGroup, card);
+            } else if (lastLiveCard && lastLiveCard.parentElement === live) {
+              // Second consecutive call: fold the pair into one group.
+              const g = buildToolGroup(true);
+              live.insertBefore(g, lastLiveCard);
+              addToToolGroup(g, lastLiveCard);
+              addToToolGroup(g, card);
+              liveGroup = g;
+              lastLiveCard = null;
+            } else {
+              live.appendChild(card);
+              lastLiveCard = card;
+            }
             progressLabel.textContent = `Running ${evt.tool ?? 'tool'}…`;
             if (!progress.parentElement) live.appendChild(progress);
             scroll.scrollTop = scroll.scrollHeight;
           } else if (evt.type === 'dispatch') {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
-            if (card) setCardStatus(card, evt.status === 'ok' ? 'ok' : 'error', typeof evt.durationMs === 'number' ? evt.durationMs : undefined);
+            if (card) {
+              setCardStatus(card, evt.status === 'ok' ? 'ok' : 'error', typeof evt.durationMs === 'number' ? evt.durationMs : undefined);
+              setCardOutput(card, evt.output, evt.status ?? 'ok');
+            }
             progressLabel.textContent = 'Thinking…';
           } else if (evt.type === 'hold') {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;

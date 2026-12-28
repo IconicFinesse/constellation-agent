@@ -104,6 +104,53 @@ test('TurnOutcome is narrowed to what the engine sets; the validator agrees', ()
   }
 });
 
+test('dispatch events carry the arguments at start and the output at settle (0.99.0)', async () => {
+  const dir = tmpDir();
+  const seen: { summary?: string; args?: string; output?: string; status?: DispatchStatus } = {};
+  const events: DispatchEvents = {
+    onDispatchStart: (_t, _c, summary, argsText) => { seen.summary = summary; seen.args = argsText; },
+    onHold: () => {},
+    onHoldReleased: () => {},
+    onDispatch: (_t, _c, status, _d, output) => { seen.status = status; seen.output = output; },
+  };
+  const echo: ToolManifest = {
+    name: 'probe_nits_echo', description: 'test-only', parameters: { type: 'object', properties: {} },
+    risk: 'safe', timeoutMs: 1000, execute: async (a) => `got ${JSON.stringify(a)}`,
+  };
+  await dispatchTool(echo, 'c1', 't1', 's1', { path: '/l1/AGENTS.md', n: 3 }, { dataDir: dir }, new GateBroker(), events);
+  assert.equal(seen.summary, '/l1/AGENTS.md');
+  assert.deepEqual(JSON.parse(seen.args!), { path: '/l1/AGENTS.md', n: 3 }, 'the full arguments ride dispatch-start');
+  assert.equal(seen.status, 'ok');
+  assert.ok(seen.output?.startsWith('got '), 'the outcome text rides dispatch');
+});
+
+test('a throwaway probe tool: dispatch-start and dispatch both reach a real turn', async () => {
+  const dir = tmpDir();
+  const probe: ToolManifest = {
+    name: 'probe_nits_turn', description: 'test-only', parameters: { type: 'object', properties: {} },
+    risk: 'safe', timeoutMs: 1000, execute: async () => 'probe result text',
+  };
+  TOOLS.push(probe);
+  try {
+    let n = 0;
+    const chatFn = (async () => {
+      n += 1;
+      if (n === 1) return { content: '', facts, toolCalls: [{ id: 'c1', name: 'probe_nits_turn', arguments: '{"a":1}' }] } as CallResult;
+      return { content: 'done', facts, toolCalls: [] } as CallResult;
+    }) as never;
+    const events: TurnEvent[] = [];
+    const out = await runTurn({ cfg: { ...CONFIG_DEFAULTS }, dataDir: dir, chatFn }, { userText: 'go', emit: (ev) => events.push(ev) });
+    assert.equal(out.outcome, 'answered');
+    const start = events.find((e) => e.type === 'dispatch-start');
+    assert.ok(start && start.type === 'dispatch-start' && start.args === '{"a":1}', 'args on the live event');
+    const done = events.find((e) => e.type === 'dispatch');
+    assert.ok(done && done.type === 'dispatch' && done.output === 'probe result text', 'output on the live event');
+  } finally {
+    const i = TOOLS.indexOf(probe);
+    if (i >= 0) TOOLS.splice(i, 1);
+  }
+});
+
 test('dispatch statuses: timeout is a typed status on the event, no cast needed', async () => {
   const dir = tmpDir();
   const seen: DispatchStatus[] = [];

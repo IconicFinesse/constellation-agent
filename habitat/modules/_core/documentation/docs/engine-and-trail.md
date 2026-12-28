@@ -54,6 +54,18 @@ The live view now tells the same truth as the settled one:
   configured window: `model · 42k/512k ctx (8%) · cache 87% · 1.2 s`.
   Best-effort: a failed fetch leaves the old estimate in place.
 
+## Live cards are complete (0.99.0)
+
+- `dispatch-start` carries the full `args` JSON beside `argsSummary`, and
+  `dispatch` carries the outcome `output` — an expanded card shows its
+  arguments and result the moment the call settles, not only after the
+  final answer re-renders history. (A denied hold's `dispatch` carries
+  the denial text.)
+- Window: a step with two or more tool calls folds into one row —
+  `4 tool calls — file_list ×3, file_read · 0.4s` — collapsed, expanding
+  to the individual cards in model order; a lone call stays a card.
+  Live, the second consecutive call folds the pair into a group.
+
 ## Latent nits (0.98.0)
 
 - **Malformed tool arguments** — a call whose `arguments` are not a JSON

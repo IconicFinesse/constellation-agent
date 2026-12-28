@@ -45,10 +45,14 @@ export function argsSummary(args: Record<string, unknown>): string {
 export type DispatchStatus = 'ok' | 'error' | 'held' | 'stopped' | 'timeout';
 
 export interface DispatchEvents {
-  onDispatchStart: (tool: string, callId: string, argsSummary?: string) => void;
+  /** 0.99.0: the live card gets the arguments up front (JSON text) so an
+   *  expanded card is never "(none)" while the tool runs. */
+  onDispatchStart: (tool: string, callId: string, argsSummary?: string, argsText?: string) => void;
   onHold: (tool: string, callId: string, reason: string) => void;
   onHoldReleased: (tool: string, callId: string, actor: string, waitMs: number, approved: boolean) => void;
-  onDispatch: (tool: string, callId: string, status: DispatchStatus, durationMs: number) => void;
+  /** 0.99.0: the outcome text rides the dispatch event too, so the card's
+   *  Output pane is true as soon as the call settles. */
+  onDispatch: (tool: string, callId: string, status: DispatchStatus, durationMs: number, output?: string) => void;
 }
 
 export interface DispatchOutcome {
@@ -71,7 +75,7 @@ export async function dispatchTool(
   events: DispatchEvents,
 ): Promise<DispatchOutcome> {
   const steps: TrailStep[] = [];
-  events.onDispatchStart(manifest.name, callId, argsSummary(args));
+  events.onDispatchStart(manifest.name, callId, argsSummary(args), JSON.stringify(args));
 
   if (manifest.risk === 'gated') {
     const reason = `${manifest.name} is a gated tool and needs approval before it runs`;
@@ -83,8 +87,9 @@ export async function dispatchTool(
     steps.push({ kind: 'hold-released', ts: Date.now(), tool: manifest.name, status: approved ? 'approved' : 'denied', durationMs: waitMs });
     events.onHoldReleased(manifest.name, callId, 'admin', waitMs, approved);
     if (!approved) {
-      events.onDispatch(manifest.name, callId, 'held', waitMs);
-      return { resultText: `The admin did not approve this ${manifest.name} call, so it did not run.`, steps };
+      const deniedText = `The admin did not approve this ${manifest.name} call, so it did not run.`;
+      events.onDispatch(manifest.name, callId, 'held', waitMs, deniedText);
+      return { resultText: deniedText, steps };
     }
   }
 
@@ -123,7 +128,7 @@ export async function dispatchTool(
   }
   const durationMs = Date.now() - started;
   steps.push({ kind: 'dispatch', ts: Date.now(), tool: manifest.name, status, durationMs, sandboxTaskId, sandboxExitCode });
-  events.onDispatch(manifest.name, callId, status, durationMs);
+  events.onDispatch(manifest.name, callId, status, durationMs, resultText);
   // Writable-layer versioning: a successful mutation inside the tracked
   // trees (modules/, spaces/) becomes a git commit — fire-and-forget.
   if (status === 'ok' && (manifest.name === 'file_write' || manifest.name === 'file_delete') && typeof args.path === 'string') {
