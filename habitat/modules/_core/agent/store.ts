@@ -17,6 +17,7 @@ interface ChatMsg {
   tool_call_id?: string;
   attachments?: AttachmentRef[];
   imageRef?: { path: string; mime: string };
+  reasoning?: string;
 }
 interface Hold { callId: string; name: string; args: Record<string, unknown>; reason?: string }
 
@@ -103,6 +104,16 @@ function usageLine(u: SessionUsage, fallbackModel: string): string {
     parts.push(`${(((c.ttftMs ?? 0) + (c.generationMs ?? 0)) / 1000).toFixed(1)} s`);
   }
   return parts.join(' · ');
+}
+
+/** Reasoning capture (0.94.0): the model's thinking, collapsed above the
+ *  answer. A <details> so it is one click away, never in the way. */
+function thinkingBlock(text: string): HTMLElement {
+  const details = el('details', 'thinking-block') as HTMLDetailsElement;
+  const summary = el('summary', 'thinking-summary', 'Thinking');
+  const body = el('div', 'thinking-text', text);
+  details.append(summary, body);
+  return details;
 }
 
 function executionCard(name: string, argsText: string, resultText: string | null, status: 'running' | 'ok' | 'error' | 'held', summaryHint?: string): HTMLElement {
@@ -386,6 +397,7 @@ class ChatSurface {
         stack.appendChild(bubble);
         if (msg.attachments?.length) stack.appendChild(attachmentCards(msg.attachments));
       } else {
+        if (msg.reasoning) stack.appendChild(thinkingBlock(msg.reasoning));
         if (msg.content) {
           stack.appendChild(this.host.markdown.render(msg.content));
           this.lastAssistantText = msg.content;
@@ -605,6 +617,8 @@ class ChatSurface {
     let textSeg: HTMLElement | null = null;
     let textBuf = '';
     let rafPending = false;
+    let thinkingSeg: HTMLElement | null = null;
+    let thinkingBuf = '';
     const cardByCall = new Map<string, HTMLElement>();
     let turnSessionId: string | null = this.currentId;
     let errorShown = '';
@@ -655,8 +669,20 @@ class ChatSurface {
             openTextSeg();
             textBuf += evt.text;
             if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
+          } else if (evt.type === 'assistant-reasoning-delta' && typeof evt.text === 'string') {
+            // Reasoning capture (0.94.0): thinking streams into a collapsed
+            // block above the answer; the answer row arrives after it.
+            if (!thinkingSeg) {
+              thinkingSeg = thinkingBlock('');
+              live.appendChild(thinkingSeg);
+            }
+            thinkingBuf += evt.text;
+            const body = thinkingSeg.querySelector('.thinking-text');
+            if (body) body.textContent = thinkingBuf;
+            scroll.scrollTop = scroll.scrollHeight;
           } else if (evt.type === 'dispatch-start') {
             textSeg = null; textBuf = '';
+            thinkingSeg = null; thinkingBuf = '';
             const card = executionCard(evt.tool ?? 'tool', '', null, 'running', typeof evt.argsSummary === 'string' ? evt.argsSummary : undefined);
             live.appendChild(card);
             if (evt.callId) cardByCall.set(evt.callId, card);

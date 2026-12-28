@@ -2,6 +2,7 @@
 // backend service, never writable by agent code and never visible to the sandbox.
 import * as fs from 'fs';
 import * as path from 'path';
+import type { ReplayReasoning } from './prefix';
 
 export interface CaConfig {
   port: number;
@@ -49,6 +50,11 @@ export interface CaConfig {
   /** Compaction trigger (0.90.0): compact when the estimated prompt
    *  crosses this share of contextWindow (D-C-2: default 0.85). */
   compactionThresholdRatio: number;
+  /** Reasoning replay (0.94.0): whether stored assistant thinking traces
+   *  are echoed back to the provider on later calls. 'auto' (default)
+   *  echoes them only on tool_calls turns; 'always' on every stored
+   *  trace; 'never' sends none. */
+  replayReasoning: ReplayReasoning;
 }
 
 export const CONFIG_DEFAULTS: CaConfig = {
@@ -69,6 +75,7 @@ export const CONFIG_DEFAULTS: CaConfig = {
   temperature: null,
   maxToolResultChars: 60_000,
   compactionThresholdRatio: 0.85,
+  replayReasoning: 'auto',
 };
 
 /** Load config from <dataDir>/config.json, falling back to defaults per field.
@@ -101,6 +108,7 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) cfg.temperature = Math.min(2, Math.max(-2, raw.temperature));
   if (typeof raw.maxToolResultChars === 'number' && raw.maxToolResultChars >= 0) cfg.maxToolResultChars = Math.floor(raw.maxToolResultChars);
   if (typeof raw.compactionThresholdRatio === 'number' && raw.compactionThresholdRatio > 0 && raw.compactionThresholdRatio < 1) cfg.compactionThresholdRatio = Math.min(0.99, Math.max(0.05, raw.compactionThresholdRatio));
+  if (raw.replayReasoning === 'auto' || raw.replayReasoning === 'always' || raw.replayReasoning === 'never') cfg.replayReasoning = raw.replayReasoning;
   return cfg;
 }
 

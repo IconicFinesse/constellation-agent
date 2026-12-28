@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { TrailStore } from './trail';
 import { TrailRecord, TrailStep, TurnEvent, TurnOutcome, ModelCallFacts } from './types';
-import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall } from './prefix';
+import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall, replayReasoningFor } from './prefix';
 import { streamChat, CallResult } from './provider';
 import { materializeMessages } from './vision';
 import { DIGEST_INSTRUCTION, PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, calibratedEstimate, digestBoundary, elideLargestInTail, elideToolResults, serializeForDigest, splitForDigest, wireTokens } from './compaction';
@@ -459,10 +459,22 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
           });
         } catch { /* inspection is a lens, not a load-bearing wall */ }
       }
+      // Reasoning replay (0.94.0): assistant messages carry their stored
+      // reasoning trace back to the provider when the policy says so
+      // ('auto' = tool_calls turns only). materializeMessages maps one
+      // wire message per assembled message, so indices line up.
+      const callMessages = materializeMessages(deps.dataDir, messages, cfg.vision);
+      for (let i = 0; i < callMessages.length && i < messages.length; i++) {
+        const src = messages[i];
+        if (src.role !== 'assistant') continue;
+        const trace = replayReasoningFor(src, cfg.replayReasoning);
+        if (trace) callMessages[i].reasoning = trace;
+      }
       const result: CallResult = await chatFn({
-        url: cfg.providerUrl, model: cfg.model, messages: materializeMessages(deps.dataDir, messages, cfg.vision), dataDir: deps.dataDir, signal: req.signal,
+        url: cfg.providerUrl, model: cfg.model, messages: callMessages, dataDir: deps.dataDir, signal: req.signal,
         tools: toolsPayload(),
         onDelta: (text) => req.emit({ type: 'assistant-delta', turnId, ts: Date.now(), text }),
+        onReasoning: (text) => req.emit({ type: 'assistant-reasoning-delta', turnId, ts: Date.now(), text }),
         maxOutputTokens: cfg.maxOutputTokens, temperature: cfg.temperature,
         stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
         retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
@@ -484,7 +496,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
 
       if (result.toolCalls.length === 0) {
         reply = result.content;
-        session.history.push({ role: 'assistant', content: reply });
+        session.history.push({ role: 'assistant', content: reply, ...(result.reasoning ? { reasoning: result.reasoning } : {}) });
         saveSession(deps.dataDir, session);
         break;
       }
@@ -492,6 +504,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       session.history.push({
         role: 'assistant',
         content: result.content,
+        ...(result.reasoning ? { reasoning: result.reasoning } : {}),
         tool_calls: result.toolCalls.map((tc) => ({ id: tc.id, type: 'function' as const, function: { name: tc.name, arguments: tc.arguments } })),
       });
       saveSession(deps.dataDir, session);

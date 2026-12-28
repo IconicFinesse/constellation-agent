@@ -51,6 +51,11 @@ export interface CallResult {
   content: string;
   facts: ModelCallFacts;
   toolCalls: import('./prefix').ToolCall[];
+  /** Reasoning capture (0.94.0): the model's thinking deltas, when the
+   *  provider sends them (`delta.reasoning_content` / `delta.reasoning`
+   *  / `delta.thinking` — the dialect is sniffed per delta). Absent when
+   *  the provider sends no reasoning. */
+  reasoning?: string;
 }
 
 /** The wire shape (0.83.0): what actually goes to the provider. A
@@ -67,6 +72,9 @@ export interface WireMessage {
   content: string | WirePart[];
   tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
   tool_call_id?: string;
+  /** Reasoning replay (0.94.0): a stored assistant reasoning trace
+   *  echoed back when the replay policy says so. */
+  reasoning?: string;
 }
 
 type FetchFn = typeof fetch;
@@ -98,6 +106,8 @@ export interface StreamChatOpts {
   dataDir: string;
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
+  /** 0.94.0: reasoning/thinking deltas, streamed beside the answer. */
+  onReasoning?: (text: string) => void;
   tools?: unknown[];
   /** 0.88.0 transport knobs — each defaults to its CONFIG_DEFAULTS value. */
   maxOutputTokens?: number;
@@ -222,6 +232,7 @@ export async function streamChat(
       const decoder = new TextDecoder();
       let buffer = '';
       let content = '';
+      let reasoningText = '';
       interface Usage { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }
       let usage: Usage | null = null;
       let finishReason: string | null = null;
@@ -259,7 +270,7 @@ export async function streamChat(
               if (!t.startsWith('data:')) continue;
               const data = t.slice(5).trim();
               if (data === '[DONE]') continue;
-              let parsed: { choices?: { delta?: { content?: string; tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string | null }[]; usage?: Usage };
+              let parsed: { choices?: { delta?: { content?: string; reasoning_content?: string; reasoning?: string; thinking?: string; tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string | null }[]; usage?: Usage };
               try { parsed = JSON.parse(data); } catch { continue; /* malformed frame: skip, never fatal */ }
               const choice = parsed.choices?.[0];
               const delta = choice?.delta?.content;
@@ -268,6 +279,23 @@ export async function streamChat(
                 partial = true;
                 content += delta;
                 if (opts.onDelta) opts.onDelta(delta);
+              }
+              // Reasoning capture (0.94.0): Synthetic's DeepSeek dialect sends
+              // `delta.reasoning`; DeepSeek proper sends `reasoning_content`;
+              // some send `thinking`. All three are read, never dropped.
+              const rawDelta = choice?.delta;
+              const rDelta = typeof rawDelta?.reasoning_content === 'string' && rawDelta.reasoning_content.length > 0
+                ? rawDelta.reasoning_content
+                : typeof rawDelta?.reasoning === 'string' && rawDelta.reasoning.length > 0
+                  ? rawDelta.reasoning
+                  : typeof rawDelta?.thinking === 'string' && rawDelta.thinking.length > 0
+                    ? rawDelta.thinking
+                    : '';
+              if (rDelta) {
+                if (firstTokenAt === null) firstTokenAt = Date.now();
+                partial = true; // shown live — a retry would duplicate the trace
+                reasoningText += rDelta;
+                if (opts.onReasoning) opts.onReasoning(rDelta);
               }
               for (const tc of choice?.delta?.tool_calls ?? []) {
                 const acc = toolAcc.get(tc.index) ?? { id: '', name: '', args: '' };
@@ -288,6 +316,7 @@ export async function streamChat(
       const ended = Date.now();
       return {
         content,
+        ...(reasoningText ? { reasoning: reasoningText } : {}),
         toolCalls: [...toolAcc.values()].filter((t) => t.name.length > 0).map((t) => ({ id: t.id || `call-${t.name}`, name: t.name, arguments: t.args })),
         facts: {
           ttftMs: firstTokenAt !== null ? firstTokenAt - started : null,

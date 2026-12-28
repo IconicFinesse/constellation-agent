@@ -56,6 +56,25 @@ export interface ChatMessage {
    *  mime); materialization reads the bytes per call, history stays
    *  reference-only. */
   imageRef?: { path: string; mime: string };
+  /** Reasoning capture (0.94.0): the model's thinking trace for this
+   *  assistant message, when the provider sent one. Stored with the
+   *  message (earlier messages' traces compact away like any other
+   *  content), shown collapsed in the window, and echoed back to the
+   *  provider per the replayReasoning policy. */
+  reasoning?: string;
+}
+
+/** Reasoning replay policy (0.94.0): which stored assistant traces go
+ *  back to the provider on the next call. 'auto' (default) echoes only
+ *  tool_calls turns — the case strict reasoning providers check mid-loop;
+ *  'always' echoes every stored trace; 'never' sends none. Synthetic's
+ *  DeepSeek endpoint accepts either (probed 2026-12-27). */
+export type ReplayReasoning = 'auto' | 'always' | 'never';
+
+export function replayReasoningFor(m: ChatMessage, policy: ReplayReasoning): string | undefined {
+  if (policy === 'never' || !m.reasoning) return undefined;
+  if (policy === 'always') return m.reasoning;
+  return m.tool_calls && m.tool_calls.length > 0 ? m.reasoning : undefined;
 }
 
 /** Assemble wire messages: stable prefix first, then history as-is.

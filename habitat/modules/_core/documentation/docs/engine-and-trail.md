@@ -54,6 +54,27 @@ The live view now tells the same truth as the settled one:
   configured window: `model · 42k/512k ctx (8%) · cache 87% · 1.2 s`.
   Best-effort: a failed fetch leaves the old estimate in place.
 
+## Reasoning capture (0.94.0)
+
+Probed 2026-12-27 against Synthetic (`hf:deepseek-ai/DeepSeek-V4.1-Flash-1214`):
+the stream carries `delta.reasoning` on plain answers and tool-call turns alike
+(DeepSeek proper says `reasoning_content`; some say `thinking`), `delta.content`
+is the answer, and replaying an assistant `tool_calls` turn WITHOUT the trace is
+accepted — echoing it back with `reasoning` is accepted too.
+
+- `provider.ts` reads all three dialect fields per delta and streams them
+  through `onReasoning`; the engine emits `assistant-reasoning-delta` beside
+  `assistant-delta`. Reasoning deltas count as partial output — a mid-stream
+  failure never retries and duplicates the trace.
+- `CallResult.reasoning` is stored on the assistant message in session history
+  (`ChatMessage.reasoning`); it compacts with the conversation like any other
+  content.
+- The window shows it collapsed above the answer: a `Thinking` `<details>`
+  block, live (`.thinking-text`) and settled (from `msg.reasoning`).
+- Replay: `provider.replayReasoning` — `auto` (default: echo stored traces only
+  on `tool_calls` turns), `always` (every stored trace), `never` (none). The
+  trace rides the wire message's `reasoning` field when the policy says so.
+
 ## Error surfacing (0.91.0)
 
 When a turn fails, the `turn-end` event carries an `error` string
