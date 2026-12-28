@@ -82,6 +82,13 @@ sessions, and trail stay core.
   `Thinking` block above the answer (settled from the message, live from
   `assistant-reasoning-delta` into `.thinking-text`); the answer row
   follows it.
+- Scroll follows the book, not the stream (0.99.1): live updates
+  (`follow()`) only scroll while the reader is pinned to the bottom
+  (within 32 px) — scrolling up mid-turn un-pins, returning to the
+  bottom re-pins, and a reader who scrolled away keeps their place
+  across the settle re-render (`readerAway`). Reasoning deltas and the
+  turn-end used to force the scroll unconditionally and locked the
+  thread to the bottom while the model worked.
 - Holds decide through the core endpoint with `{ approved: boolean }`.
 - Citizen positioning is AVATAR-anchored (checkpoint fix, 2026-12-17):
   the cluster box changes width when the dock flips or the panel opens,

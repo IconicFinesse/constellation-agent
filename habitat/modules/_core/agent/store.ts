@@ -729,6 +729,14 @@ class ChatSurface {
     const progressLabel = el('span', '', 'Thinking…');
     progress.append(spin, progressLabel);
     live.appendChild(progress);
+    // Follow new content only while the reader is pinned to the bottom:
+    // scrolling up mid-turn un-pins; coming back to the bottom re-pins
+    // (2026-12-27 — the live run used to yank the reader back down).
+    let pinned = true;
+    const nearBottom = (): boolean => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 32;
+    const follow = (): void => { if (pinned) scroll.scrollTop = scroll.scrollHeight; };
+    const onScroll = (): void => { pinned = nearBottom(); };
+    scroll.addEventListener('scroll', onScroll, { passive: true });
     scroll.scrollTop = scroll.scrollHeight;
 
     let textSeg: HTMLElement | null = null;
@@ -750,7 +758,7 @@ class ChatSurface {
         try { textSeg.replaceChildren(this.host.markdown.render(textBuf || ' ')); }
         catch { textSeg.textContent = textBuf; }
       }
-      scroll.scrollTop = scroll.scrollHeight;
+      follow();
     };
     const openTextSeg = (): HTMLElement => {
       if (!textSeg) {
@@ -801,7 +809,7 @@ class ChatSurface {
             thinkingBuf += evt.text;
             const body = thinkingSeg.querySelector('.thinking-text');
             if (body) body.textContent = thinkingBuf;
-            scroll.scrollTop = scroll.scrollHeight;
+            follow(); // pinned-gated: reasoning no longer yanks the reader down
           } else if (evt.type === 'dispatch-start') {
             textSeg = null; textBuf = '';
             thinkingSeg = null; thinkingBuf = '';
@@ -823,7 +831,7 @@ class ChatSurface {
             }
             progressLabel.textContent = `Running ${evt.tool ?? 'tool'}…`;
             if (!progress.parentElement) live.appendChild(progress);
-            scroll.scrollTop = scroll.scrollHeight;
+            follow();
           } else if (evt.type === 'dispatch') {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
             if (card) {
@@ -851,6 +859,10 @@ class ChatSurface {
       if ((err as Error).name !== 'AbortError') errorShown = 'The stream broke — check the trail for the record.';
     }
     this.abortCtl = null;
+    // A reader who scrolled away mid-turn keeps their place across the
+    // settle re-render.
+    const readerAway = pinned ? null : scroll.scrollTop;
+    scroll.removeEventListener('scroll', onScroll);
     progress.remove();
 
     this.sending = false;
@@ -858,6 +870,7 @@ class ChatSurface {
     if (turnSessionId) {
       this.setSession(turnSessionId);
       await this.renderHistory(turnSessionId);
+      if (readerAway !== null) scroll.scrollTop = readerAway;
       await this.refreshSessions(turnSessionId);
     } else {
       live.remove();
@@ -880,7 +893,8 @@ class ChatSurface {
       }
       thread.appendChild(box);
     }
-    scroll.scrollTop = scroll.scrollHeight;
+    // Pin-gated: a reader who scrolled away is not yanked back at settle.
+    follow();
     this.onSettled?.();
     const next = this.queue.shift();
     if (next) await this.send(next.text, next.files);
