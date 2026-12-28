@@ -6,6 +6,8 @@
 // v1) — timeouts live in per-tool manifests, the consent gate can hold a
 // dispatch, and a turn ends when it answers, errors, or is stopped.
 import { CaConfig } from './config';
+import * as fs from 'fs';
+import * as path from 'path';
 import { TrailStore } from './trail';
 import { TrailRecord, TrailStep, TurnEvent, TurnOutcome } from './types';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall } from './prefix';
@@ -66,6 +68,10 @@ export interface TurnRequest {
    *  history entry and announced in the transient context. */
   attachments?: { name: string; path: string; size: number }[];
 }
+
+/** Global tool-result cap (0.89.0): how much of a spilled result stays in
+ *  the stored message (the rest lives in the spill file). */
+const SPILL_PREVIEW_CHARS = 20_000;
 
 export interface TurnResult {
   turnId: string;
@@ -503,7 +509,27 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
           const dispatchStatus = outcomeDispatch.steps.find((s) => s.kind === 'dispatch')?.status ?? 'ok';
           const postHooks = await runDispatchHooks('dispatch:post', { tool: p.manifest.name, args: p.args, resultText: outcomeDispatch.resultText, status: dispatchStatus });
           steps.push(...postHooks.steps);
-          const finalText = postHooks.appended.length ? `${outcomeDispatch.resultText}\n${postHooks.appended.join('\n')}` : outcomeDispatch.resultText;
+          let finalText = postHooks.appended.length ? `${outcomeDispatch.resultText}\n${postHooks.appended.join('\n')}` : outcomeDispatch.resultText;
+          // Global tool-result cap (0.89.0): one oversized result no longer
+          // rides in history whole. The full text spills to
+          // L1/workspaces/spill/<turnId>-<callId>-<tool>.txt; the message
+          // keeps the first 20k chars plus a pointer the model can follow.
+          if (cfg.maxToolResultChars > 0 && finalText.length > cfg.maxToolResultChars) {
+            const full = finalText;
+            const preview = full.slice(0, SPILL_PREVIEW_CHARS);
+            const more = full.length - preview.length;
+            const safeCall = p.tc.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'call';
+            const spillName = `${turnId}-${safeCall}-${p.manifest.name}.txt`;
+            try {
+              fs.mkdirSync(path.join(deps.dataDir, 'workspaces', 'spill'), { recursive: true });
+              fs.writeFileSync(path.join(deps.dataDir, 'workspaces', 'spill', spillName), full, 'utf8');
+              finalText = `${preview}\n[…] tool result truncated: ${more} more chars — full output saved to L1/workspaces/spill/${spillName} (read it with file_read)`;
+              steps.push({ kind: 'hook', ts: Date.now(), module: 'core/results', hook: 'spill', status: 'ok', durationMs: 0, note: `${p.manifest.name} result ${full.length} chars → L1/workspaces/spill/${spillName}` });
+            } catch (err) {
+              finalText = `${preview}\n[…] tool result truncated: ${more} more chars (the full output could not be saved: ${err instanceof Error ? err.message : 'unknown'})`;
+              steps.push({ kind: 'hook', ts: Date.now(), module: 'core/results', hook: 'spill', status: 'error', durationMs: 0, note: err instanceof Error ? err.message : 'spill failed' });
+            }
+          }
           session.history.push({ role: 'tool', tool_call_id: p.tc.id, content: finalText, ...(outcomeDispatch.image ? { imageRef: outcomeDispatch.image } : {}) });
         }
         saveSession(deps.dataDir, session);

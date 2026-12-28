@@ -139,6 +139,36 @@ export function readFileText(dataDir: string, rel: string): FileContent | { path
   return out ? { ...out, path: rel } : null;
 }
 
+/** Line-sliced text read (0.89.0): backs file_read's offset/limit so a
+ *  spill file bigger than MAX_READ stays readable in slices. offset is a
+ *  1-based line number; limit a line count (null = to the end). Same
+ *  confinement and binary rules as readTextConfined; the returned slice
+ *  is itself capped at MAX_READ chars with `truncated` set. */
+export interface FileLineContent extends FileContent { startLine: number; endLine: number; totalLines: number }
+export function readTextLinesConfined(rootDir: string, rel: string, offset: number, limit: number | null): FileLineContent | { path: string; binary: true } | null {
+  const target = confined(rootDir, rel);
+  if (target === null || !fs.existsSync(target) || !fs.statSync(target).isFile()) return null;
+  if (BINARY_EXT.has(path.extname(target).toLowerCase())) return { path: rel, binary: true };
+  const buf = fs.readFileSync(target);
+  if (buf.includes(0)) return { path: rel, binary: true };
+  const all = buf.toString('utf8').split('\n');
+  const totalLines = all.length;
+  const start = Math.min(Math.max(1, Math.floor(offset)), totalLines);
+  const count = limit === null ? totalLines - start + 1 : Math.max(0, Math.floor(limit));
+  const slice = all.slice(start - 1, start - 1 + count);
+  let content = slice.join('\n');
+  const truncated = content.length > MAX_READ;
+  if (truncated) content = content.slice(0, MAX_READ);
+  return { path: rel, content, size: buf.length, truncated, startLine: start, endLine: start + Math.max(0, slice.length) - 1, totalLines };
+}
+
+export function readFileTextLines(dataDir: string, rel: string, offset: number, limit: number | null): FileLineContent | { path: string; binary: true } | null {
+  const lay = layered(dataDir, rel);
+  if (!lay) return null;
+  const out = readTextLinesConfined(lay.root, lay.inner, offset, limit);
+  return out ? { ...out, path: rel } : null;
+}
+
 /**
  * A bounded sketch of the writable layer's top levels (Fidelity 5B,
  * situated context): names only, directories first, children capped

@@ -32,6 +32,23 @@ order afterwards, and the session is saved once per run. Every
 dispatch still goes through the same lifecycle — manifest timeout,
 events, trail step, gate hold.
 
+## Tool results (0.89.0)
+
+Tool results are capped globally: a result longer than
+`maxToolResultChars` (default 60,000; 0 disables) is stored as its
+first 20,000 characters plus a pointer line — "tool result truncated:
+N more chars — full output saved to L1/workspaces/spill/<turnId>-
+<callId>-<tool>.txt (read it with file_read)". The full text is
+written to that file under `L1/workspaces/spill/`, one new file per
+spill, and the turn's trail records a `core/results` spill step.
+Smaller results and gated denials are stored untouched.
+
+`file_read` takes optional `offset` (1-based line number) and `limit`
+(line count) so a big file or a spilled result reads in slices; the
+reply ends with `[lines A–B of N]`. Without them it behaves exactly
+as before — whole file, capped at 200,000 characters with
+`[truncated]`.
+
 ## The consent gate
 
 Tools carry a risk class. Safe tools dispatch immediately; gated

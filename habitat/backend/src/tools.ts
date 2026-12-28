@@ -10,7 +10,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { readLayout, writeLayout, currentTileRegistry, type TilePlacement } from './dashboard';
 import { scaffoldModule, forkModule } from './scaffold';
-import { readFileText, listFiles, readBinaryLayered, L0_READONLY_ERROR } from './files';
+import { readFileText, readFileTextLines, listFiles, readBinaryLayered, L0_READONLY_ERROR } from './files';
 import { imageMimeForPath, MAX_IMAGE_BYTES } from './vision';
 import { issueToken } from './auth';
 
@@ -82,15 +82,26 @@ export function capText(s: string, max: number): string {
 export const TOOLS: ToolManifest[] = [
   {
     name: 'file_read',
-    description: 'Read a text file. Paths are layered: a bare path or L1/… reads the writable layer; L0/… reads the shipped system layer (a shipped module\u2019s manifest, view, store, style, server half, docs, the root AGENTS.md) — read-only, but fully readable. Binary files report as binary instead of dumping bytes.',
-    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    description: 'Read a text file. Paths are layered: a bare path or L1/… reads the writable layer; L0/… reads the shipped system layer (a shipped module\u2019s manifest, view, store, style, server half, docs, the root AGENTS.md) — read-only, but fully readable. Binary files report as binary instead of dumping bytes. Optional offset/limit read the file in line slices: offset is a 1-based line number, limit a line count (the reply then notes which lines of how many you got) — use it for files too big for one read, e.g. a spilled tool result under L1/workspaces/spill/.',
+    parameters: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] },
     risk: 'safe',
     parallel: true,
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
-      const out = readFileText(ctx.dataDir, str(args.path));
-      if (!out) return `file_read: not found (or not a readable file): ${str(args.path)}`;
-      if ('binary' in out) return `file_read: ${str(args.path)} is a binary file — its bytes are not text.`;
+      const rel = str(args.path);
+      const wantSlice = typeof args.offset === 'number' || typeof args.limit === 'number';
+      if (wantSlice) {
+        const offset = typeof args.offset === 'number' && Number.isFinite(args.offset) ? Math.max(1, Math.floor(args.offset)) : 1;
+        const limit = typeof args.limit === 'number' && Number.isFinite(args.limit) && args.limit > 0 ? Math.floor(args.limit) : null;
+        const slice = readFileTextLines(ctx.dataDir, rel, offset, limit);
+        if (!slice) return `file_read: not found (or not a readable file): ${rel}`;
+        if ('binary' in slice) return `file_read: ${rel} is a binary file — its bytes are not text.`;
+        const body = slice.truncated ? `${slice.content}\n[truncated]` : slice.content;
+        return `${body}\n[lines ${slice.startLine}–${slice.endLine} of ${slice.totalLines}]`;
+      }
+      const out = readFileText(ctx.dataDir, rel);
+      if (!out) return `file_read: not found (or not a readable file): ${rel}`;
+      if ('binary' in out) return `file_read: ${rel} is a binary file — its bytes are not text.`;
       return out.truncated ? `${out.content}\n[truncated]` : out.content;
     },
   },

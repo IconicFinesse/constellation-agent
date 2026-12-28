@@ -42,6 +42,10 @@ export interface CaConfig {
   maxOutputTokens: number;
   /** `temperature` on the request body; null omits the field entirely. */
   temperature: number | null;
+  /** Global tool-result cap (0.89.0): a tool result longer than this is
+   *  stored as a 20k preview + pointer, with the full text spilled to
+   *  L1/workspaces/spill/. 0 disables the cap. */
+  maxToolResultChars: number;
 }
 
 export const CONFIG_DEFAULTS: CaConfig = {
@@ -60,6 +64,7 @@ export const CONFIG_DEFAULTS: CaConfig = {
   providerRetryMaxMs: 15_000,
   maxOutputTokens: 8_192,
   temperature: null,
+  maxToolResultChars: 60_000,
 };
 
 /** Load config from <dataDir>/config.json, falling back to defaults per field.
@@ -90,6 +95,7 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.providerRetryMaxMs === 'number' && raw.providerRetryMaxMs >= 0) cfg.providerRetryMaxMs = Math.floor(raw.providerRetryMaxMs);
   if (typeof raw.maxOutputTokens === 'number' && raw.maxOutputTokens >= 0) cfg.maxOutputTokens = Math.floor(raw.maxOutputTokens);
   if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) cfg.temperature = Math.min(2, Math.max(-2, raw.temperature));
+  if (typeof raw.maxToolResultChars === 'number' && raw.maxToolResultChars >= 0) cfg.maxToolResultChars = Math.floor(raw.maxToolResultChars);
   return cfg;
 }
 
