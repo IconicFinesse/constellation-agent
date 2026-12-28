@@ -53,7 +53,18 @@ services:
     build:
       context: ./sandbox
       dockerfile: Dockerfile
-    image: ca2-sandbox:0.1.0
+    image: ca2-sandbox:0.2.0
+    profiles: ["build-only"]
+    command: ["true"]
+
+  # Browser image builder (0.84.0): builds ca2-browser (what screenshot
+  # captures run in — the runner spawns it per capture on sandbox-ctrl).
+  # Never runs as a service — `docker compose build browser-image` only.
+  browser-image:
+    build:
+      context: ./browser
+      dockerfile: Dockerfile
+    image: ca2-browser:0.1.0
     profiles: ["build-only"]
     command: ["true"]
 

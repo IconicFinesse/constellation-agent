@@ -44,14 +44,24 @@ sessions, and trail stay core.
   Fidelity Step 3 — the settled re-render masked it), outcomes as
   `turn-end`. Execution cards pair settled calls with their results by
   `tool_call_id`; live cards carry status only and fill in at settle.
-- Markdown renders through markdown.ts ONLY: sentinel-escape before
-  `marked`, restore after, unsafe link targets stripped. Never assign
-  model text to innerHTML by another path.
+- Markdown renders through `host.markdown.render` ONLY (the host's
+  one renderer since 0.78.0; the module-local markdown.ts is retired):
+  sentinel-escape before `marked`, restore after, unsafe link targets
+  stripped. Never assign model text to innerHTML by another path.
 - Holds render in the consent bar (the action named, from /api/holds'
   args), never as anonymous chips.
 - Attachments: files upload via POST /api/uploads (the admin's hands),
   ride the chat payload as refs, and are recorded on the user history
-  entry; the agent reads them with its own gated tools.
+  entry; the agent reads them with its own gated tools. Three ways
+  in, one pending row: the attach button, drag-and-drop onto the
+  thread, and paste into the composer (0.85.1 — only file-carrying
+  pastes are intercepted; generic clipboard names like `image.png`
+  are renamed `pasted-<timestamp>`).
+- Images render in the thread (0.85.0): a tool result's `imageRef`
+  (screenshots, view_image) and image attachments show as pictures
+  under their card/chip via `GET /api/image/<path>` — the login
+  cookie authenticates the `<img>`. What the model sees, the user
+  sees; never reduce an image result to text-only in the thread.
 - Sends during a running turn QUEUE (v1 behavior) and fire in order at
   settle; they never preempt and never vanish.
 - Holds decide through the core endpoint with `{ approved: boolean }`.

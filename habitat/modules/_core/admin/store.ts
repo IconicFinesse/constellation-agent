@@ -38,7 +38,7 @@ function relTime(ts: number): string {
 
 interface Health { ok: boolean; image: string; phase: number; phaseLabel?: string; step: number; authConfigured: boolean }
 interface Provider { configured: boolean; host: string; model: string }
-interface ModInfo { id: string; author: string; name: string; title: string; status: string; layers: string[]; loadError: string | null; warnings: string[]; tools: { name: string; handled: boolean }[]; hooks: string[] }
+interface ModInfo { id: string; author: string; name: string; title: string; status: string; layers: string[]; forkedFrom: string | null; loadError: string | null; warnings: string[]; tools: { name: string; handled: boolean }[]; hooks: string[] }
 interface ChatMsg { role: string; content: string; tool_calls?: { function: { name: string } }[] }
 interface TrailRecord { turnId: string; sessionId: string; state: string; startedTs: number; endedTs: number | null; outcome: string | null; model: string; iterations: number; prefixDigest: string; tokens?: number | null; steps: { kind: string; tool?: string; status?: string; module?: string; hook?: string }[] }
 interface VersionEntry { hash: string; ts: number; subject: string }
@@ -259,6 +259,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const ctx = h('div', 'admin-module-ctx');
     for (const layer of m.layers) ctx.appendChild(h('span', 'admin-chip', layer === 'writable' ? 'Writable layer' : 'Image layer'));
     if (m.layers.includes('writable') && m.layers.includes('image')) ctx.appendChild(h('span', 'muted', 'the writable copy shadows the image copy'));
+    if (m.forkedFrom) ctx.appendChild(h('span', 'muted', `forked from ${m.forkedFrom} — a whole-module copy that no longer tracks the shipped version`));
     box.appendChild(ctx);
     // Git line for writable modules: the layer record's last touch.
     if (m.layers.includes('writable')) {

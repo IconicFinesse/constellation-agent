@@ -207,35 +207,19 @@ a { color: var(--color-accent-primary); }
 .signin form { display: flex; flex-direction: column; gap: 10px; }
 .signin .err { color: var(--color-status-danger); min-height: 1.2em; }
 
-/* shell — the floating frame (Fidelity Pass Step 2; v1 onscreen_menu +
-   router). The header is a fixed, centered glass pill the content scrolls
-   beneath; the document scrolls; the stage is a centered 84rem column. */
-:root { --router-shell-start-clearance: calc(env(safe-area-inset-top) + clamp(34px, 4.2vw, 43px)); }
+/* shell — the frame. The header is a fixed full-width mount point;
+   the bar itself (markup, styling, behavior) belongs to the
+   _core/topbar module (0.82.0). The document scrolls; the stage is a
+   centered 84rem column. The clearance variable is load-bearing
+   beyond the shell — the L1 dashboard fork's layout math reads it —
+   so its name stays even as its value tracks the bar's height. */
+:root { --router-shell-start-clearance: calc(env(safe-area-inset-top) + 50px); }
 .badge { background: var(--color-status-warning); color: var(--color-accent-ink); border-radius: 999px; padding: 0 7px; margin-left: 7px; font-size: 12px; font-weight: 700; }
 .panel-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .15em; color: var(--color-text-secondary); display: flex; align-items: center; gap: 12px; max-width: 760px; margin: 0 auto 12px; }
 .panel-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(121, 194, 255, 0.42), transparent); }
 
-.onscreen-menu { position: fixed; inset: 0 0 auto 0; z-index: 300; pointer-events: none; display: flex; justify-content: center; }
-.menu-bar { pointer-events: auto; position: relative; width: min(100%, 56rem); height: calc(env(safe-area-inset-top) + 42px); padding: env(safe-area-inset-top) 10px 0; display: flex; align-items: center; gap: 4px; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; background: linear-gradient(180deg, rgba(9, 19, 32, 0.34), rgba(12, 23, 39, 0.26) 58%, rgba(14, 26, 43, 0.22)); backdrop-filter: blur(10px) saturate(1.02); -webkit-backdrop-filter: blur(10px) saturate(1.02); }
-.menu-bar::before { content: ""; position: absolute; left: 24px; right: 24px; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(126, 203, 255, 0.82), rgba(181, 236, 255, 0.94), rgba(126, 203, 255, 0.82), transparent); }
-/* A space is open: the pill's left side belongs to the space header
-   cluster (v1) — the dashboard's bar_start fragments stand down. */
-.menu-bar.space-open .bar-start x-extension > *:not(.spaces-header-cluster) { display: none; }
-@media (max-width: 860px) { .menu-bar { width: min(100%, 48rem); } }
-.menu-wordmark { font-weight: 650; letter-spacing: .02em; font-size: 14px; padding: 0 8px; white-space: nowrap; }
-.menu-spacer { flex: 1; }
-.menu-btn { position: relative; background: transparent; border: none; min-height: 36px; min-width: 36px; padding: 6px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--color-text-primary); cursor: pointer; }
-.menu-btn:hover { background: #142238; }
-.menu-btn x-icon { font-size: 22px; }
-.menu-badge { position: absolute; top: 1px; right: 1px; background: var(--color-status-warning); color: var(--color-accent-ink); border-radius: 999px; padding: 0 6px; font-size: 11px; font-weight: 700; line-height: 1.5; }
-.onscreen-menu-panel { position: absolute; top: calc(100% + 8px); right: 8px; min-width: 220px; border-radius: 18px; border: 1px solid var(--color-border-soft); background: radial-gradient(circle at top left, rgba(138, 206, 255, 0.14), transparent 42%), linear-gradient(180deg, rgba(6, 15, 28, 0.98), rgba(10, 21, 36, 0.95)); padding: 8px; opacity: 0; transform: scale(0.96); transform-origin: top right; pointer-events: none; transition: opacity 160ms ease, transform 160ms ease; }
-.onscreen-menu-panel.open { opacity: 1; transform: scale(1); pointer-events: auto; }
-.onscreen-menu-panel .frame-link { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; border-radius: 12px; color: var(--color-text-primary); text-decoration: none; font-size: 0.92rem; font-weight: 600; }
-.onscreen-menu-panel .frame-link:hover { background: rgba(24, 37, 64, 0.6); }
-.onscreen-menu-panel .frame-link x-icon { font-size: 20px; color: var(--color-accent-primary); }
-.onscreen-menu-panel x-extension { display: flex; flex-direction: column; }
-.menu-panel-sep { height: 1px; background: var(--color-border-soft); margin: 6px 4px; }
-.menu-identity { padding: 4px 12px 2px; color: var(--color-text-tertiary); font-size: 12px; }
+.onscreen-menu { position: fixed; inset: 0 0 auto 0; z-index: 300; pointer-events: none; }
+.onscreen-menu > x-extension { display: block; }
 
 .citizen-root { position: fixed; inset: 0; z-index: 400; pointer-events: none; }
 .router-stage { position: relative; z-index: 1; overflow-x: clip; }
@@ -246,6 +230,11 @@ a { color: var(--color-accent-primary); }
 .space-toast-stack { position: fixed; right: 1rem; bottom: 1rem; z-index: 1400; width: min(24rem, calc(100vw - 2rem)); display: flex; flex-direction: column; gap: 8px; }
 .space-toast { border-radius: 1rem; background: var(--color-surface-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--color-border-soft); padding: 12px 14px; font-size: 14px; color: var(--color-text-primary); animation: toast-in 140ms ease; }
 .space-toast.success { border-color: rgba(124, 228, 176, 0.45); }
+.host-confirm-overlay { position: fixed; inset: 0; z-index: 1500; background: rgba(4, 8, 16, 0.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.host-confirm-card { width: min(26rem, 100%); border-radius: 18px; background: var(--color-surface-glass); border: 1px solid var(--color-border-soft); padding: 20px; color: var(--color-text-primary); }
+.host-confirm-message { margin: 0 0 16px; font-size: 15px; line-height: 1.55; }
+.host-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.host-confirm-ok { border-color: var(--color-accent-primary-strong); color: var(--color-accent-primary-strong); }
 .space-toast.error { border-color: rgba(255, 141, 152, 0.45); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 

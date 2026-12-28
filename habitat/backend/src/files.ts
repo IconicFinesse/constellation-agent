@@ -86,6 +86,19 @@ export function listFiles(dataDir: string, rel: string): FileListing | null {
 
 const BINARY_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf', '.zip', '.gz', '.tgz', '.woff', '.woff2', '.mp3', '.mp4', '.wasm', '.node']);
 
+/** Confined binary read through the layered door (0.83.0, for
+ *  vision): the file's bytes, or null when the path escapes, is
+ *  missing, is not a file, or exceeds maxBytes. The caller decides
+ *  what the bytes mean (mime by extension, in vision.ts). */
+export function readBinaryLayered(dataDir: string, rel: string, maxBytes: number): Buffer | null {
+  const lay = layered(dataDir, rel);
+  if (!lay) return null;
+  const target = confined(lay.root, lay.inner);
+  if (target === null || !fs.existsSync(target) || !fs.statSync(target).isFile()) return null;
+  if (fs.statSync(target).size > maxBytes) return null;
+  return fs.readFileSync(target);
+}
+
 /** Raw confined text read under an arbitrary root (no layer routing). */
 export function readTextConfined(rootDir: string, rel: string): FileContent | { path: string; binary: true } | null {
   const target = confined(rootDir, rel);
@@ -95,6 +108,28 @@ export function readTextConfined(rootDir: string, rel: string): FileContent | { 
   if (buf.includes(0)) return { path: rel, binary: true };
   const truncated = buf.length > MAX_READ;
   return { path: rel, content: buf.subarray(0, MAX_READ).toString('utf8'), size: buf.length, truncated };
+}
+
+/** Raw confined write under an arbitrary root (the module KV store's
+ *  write path, 0.78.0): the same confinement as the reads, atomic via
+ *  a sibling temp file + rename. False when the path escapes. */
+export function writeTextConfined(rootDir: string, rel: string, content: string): boolean {
+  const target = confined(rootDir, rel);
+  if (target === null) return false;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmp = `${target}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, content, 'utf8');
+  fs.renameSync(tmp, target);
+  return true;
+}
+
+/** Raw confined delete under an arbitrary root (0.78.0). False when
+ *  the path escapes; a missing file is a successful no-op. */
+export function deleteConfined(rootDir: string, rel: string): boolean {
+  const target = confined(rootDir, rel);
+  if (target === null) return false;
+  try { fs.unlinkSync(target); } catch { /* already gone */ }
+  return true;
 }
 
 export function readFileText(dataDir: string, rel: string): FileContent | { path: string; binary: true } | null {

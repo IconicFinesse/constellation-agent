@@ -9,10 +9,21 @@ export interface CaConfig {
   providerUrl: string;
   providerHost: string;
   model: string;
+  /** Vision (0.83.0): the configured model accepts images. An explicit
+   *  flag — the engine never probes the provider's catalog; it follows
+   *  the model Brauk picks. Off = the pipeline is text-only, exactly
+   *  as before. */
+  vision: boolean;
   /** Trail retention: the v1 product default (P1-D4, settled 2026-12-15). */
   trailRingSize: number;
-  /** History compaction threshold, in tokens — a named config value, never a magic number in code (F5). */
-  compactionThresholdTokens: number;
+  /** Compaction (0.86.0, D-C-1): the configured model's true context
+   *  window in tokens. The engine manages the prompt's approach to it
+   *  (compaction.ts); 0 disables compaction. Seeded with the default
+   *  model's verified window on Synthetic (512k, checked against the
+   *  provider's models page 2026-12-20) — changing the model means
+   *  checking this number, exactly like the model field itself. The
+   *  engine never guesses it and never probes a catalog for it. */
+  contextWindow: number;
   /** Sandbox runner sidecar URL (Step 5). The backend never holds the Docker socket; the runner does. */
   runnerUrl: string;
 }
@@ -22,8 +33,9 @@ export const CONFIG_DEFAULTS: CaConfig = {
   providerUrl: 'https://api.synthetic.new/v1/chat/completions',
   providerHost: 'api.synthetic.new',
   model: 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
+  vision: false,
   trailRingSize: 500,
-  compactionThresholdTokens: 200000,
+  contextWindow: 512000,
   runnerUrl: 'http://runner:3300',
 };
 
@@ -45,10 +57,9 @@ export function loadConfig(dataDir: string): CaConfig {
     try { cfg.providerHost = new URL(raw.providerUrl).host; } catch { /* keep default host label */ }
   }
   if (typeof raw.model === 'string' && raw.model.length > 0) cfg.model = raw.model;
+  if (typeof raw.vision === 'boolean') cfg.vision = raw.vision;
   if (typeof raw.trailRingSize === 'number' && raw.trailRingSize > 0) cfg.trailRingSize = Math.floor(raw.trailRingSize);
-  if (typeof raw.compactionThresholdTokens === 'number' && raw.compactionThresholdTokens > 0) {
-    cfg.compactionThresholdTokens = Math.floor(raw.compactionThresholdTokens);
-  }
+  if (typeof raw.contextWindow === 'number' && raw.contextWindow >= 0) cfg.contextWindow = Math.floor(raw.contextWindow);
   return cfg;
 }
 
@@ -60,19 +71,21 @@ function providerOverridePath(dataDir: string): string {
   return path.join(dataDir, '.service', 'provider-config.json');
 }
 
-export function readProviderOverride(dataDir: string): { providerUrl?: string; model?: string } {
+export function readProviderOverride(dataDir: string): { providerUrl?: string; model?: string; vision?: boolean; contextWindow?: number } {
   try {
     const raw = JSON.parse(fs.readFileSync(providerOverridePath(dataDir), 'utf8')) as Record<string, unknown>;
-    const out: { providerUrl?: string; model?: string } = {};
+    const out: { providerUrl?: string; model?: string; vision?: boolean; contextWindow?: number } = {};
     if (typeof raw.providerUrl === 'string' && raw.providerUrl.length > 0) out.providerUrl = raw.providerUrl;
     if (typeof raw.model === 'string' && raw.model.length > 0) out.model = raw.model;
+    if (typeof raw.vision === 'boolean') out.vision = raw.vision;
+    if (typeof raw.contextWindow === 'number' && raw.contextWindow >= 0) out.contextWindow = Math.floor(raw.contextWindow);
     return out;
   } catch {
     return {};
   }
 }
 
-export function saveProviderOverride(dataDir: string, patch: { providerUrl?: string; model?: string }): void {
+export function saveProviderOverride(dataDir: string, patch: { providerUrl?: string; model?: string; vision?: boolean; contextWindow?: number }): void {
   const current = readProviderOverride(dataDir);
   const next = { ...current, ...patch };
   const file = providerOverridePath(dataDir);
@@ -88,5 +101,7 @@ export function applyProviderOverride(cfg: CaConfig, dataDir: string): CaConfig 
     try { cfg.providerHost = new URL(o.providerUrl).host; } catch { /* keep the loaded host label */ }
   }
   if (o.model) cfg.model = o.model;
+  if (o.vision !== undefined) cfg.vision = o.vision;
+  if (o.contextWindow !== undefined) cfg.contextWindow = o.contextWindow;
   return cfg;
 }

@@ -7,10 +7,26 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { ChatMessage } from './prefix';
 
+/** Compaction (0.86.0): a stored digest covering the first
+ *  `coversUntil` history messages. The full history stays in the
+ *  record beneath it — the marker is an overlay the materialization
+ *  applies when assembling a call, never a deletion. */
+export interface CompactionMarker {
+  digest: string;
+  coversUntil: number;
+  createdAt: number;
+}
+
 export interface Session {
   id: string;
   createdTs: number;
   history: ChatMessage[];
+  /** Compaction calibration: the provider's reported prompt tokens
+   *  for the most recent call, and the engine's own estimate for that
+   *  same call — their ratio calibrates the next estimate. */
+  lastPromptTokens?: number | null;
+  lastPromptEstimate?: number | null;
+  compactions?: CompactionMarker[];
 }
 
 function sessionsDir(dataDir: string): string {

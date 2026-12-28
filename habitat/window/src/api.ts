@@ -26,7 +26,7 @@ export interface Health { ok: boolean; authConfigured: boolean; phase: number; p
 export interface ModuleContribution { seam: string; path: string }
 export interface ModuleInfo {
   id: string; author: string; name: string; title: string; description: string; icon: string; color: string;
-  layers: string[]; status: string; loadError: string | null; warnings: string[];
+  layers: string[]; forkedFrom: string | null; status: string; loadError: string | null; warnings: string[];
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
   tiles: { id: string; title: string; icon: string; spans: number[] }[];
   hooks: string[]; surfaces: string[]; seams: string[];

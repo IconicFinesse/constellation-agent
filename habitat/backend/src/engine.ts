@@ -10,6 +10,8 @@ import { TrailStore } from './trail';
 import { TrailRecord, TrailStep, TurnEvent, TurnOutcome } from './types';
 import { buildPrefix, assembleMessages, IDENTITY_V1 } from './prefix';
 import { streamChat, CallResult } from './provider';
+import { materializeMessages } from './vision';
+import { COMPACTION_TRIGGER_RATIO, DIGEST_INSTRUCTION, applyCompactionMarker, calibratedEstimate, capExcerpt, digestBoundary, elideToolResults, serializeForDigest, wireTokens } from './compaction';
 import { loadSession, saveSession, newSessionId, savePromptSnapshot } from './sessions';
 import { toolByName, toolsPayload, toolManifestDigest } from './tools';
 import { dispatchTool } from './dispatch';
@@ -249,11 +251,23 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   // Attachments (Fidelity Pass Step 3): the files ride the user entry as
   // metadata; the transient context tells the agent where they live so
   // it can read them with its own tools. Trail-noted, names only.
+  // Vision (0.83.0): with a vision-capable model the note says image
+  // attachments are shown directly — materialization puts them in
+  // front of the model with the message itself.
   if (req.attachments?.length) {
     const lines = req.attachments.map((a) => `- ${a.name} at ${a.path} (${a.size} bytes)`);
-    hookContext.push(`[attachments]\nThe user attached files to this message. Read them with file_read when they matter:\n${lines.join('\n')}`);
+    hookContext.push(cfg.vision
+      ? `[attachments]\nThe user attached files to this message. Image attachments are shown to you directly, with the message itself. Read the others with file_read when they matter:\n${lines.join('\n')}`
+      : `[attachments]\nThe user attached files to this message. Read them with file_read when they matter:\n${lines.join('\n')}`);
     steps.push({ kind: 'hook', ts: Date.now(), module: 'core/chat', hook: 'attachments', status: 'ok', durationMs: 0, note: req.attachments.map((a) => a.name).join(', ') });
   }
+
+  // Compaction (0.86.0): the fixed part of every prompt this turn —
+  // prefix, transient context, tool schemas — estimated once; the
+  // history part is re-estimated per iteration in the loop.
+  const fixedEstimate = estimateTokens(systemText)
+    + hookContext.reduce((n, c) => n + estimateTokens(c), 0)
+    + estimateTokens(JSON.stringify(toolsPayload()));
 
   let outcome: TurnOutcome = 'answered';
   let reply = '';
@@ -270,7 +284,54 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       if (!detached && req.signal?.aborted) throw new Error('turn aborted');
       iterations++;
       req.emit({ type: 'assistant-turn', turnId, ts: Date.now(), iteration: iterations });
-      const messages = assembleMessages(systemText, session.history);
+      // Compaction (0.86.0): shape the history this call carries.
+      // The stored history is never rewritten — a digest marker
+      // overlays it, elision rewrites only this wire copy. Every
+      // action is a trail step; a compaction failure never breaks
+      // the turn (the call proceeds with what it has).
+      let marker = session.compactions?.length ? session.compactions[session.compactions.length - 1] : null;
+      let wire = applyCompactionMarker(session.history, marker);
+      let est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+      if (cfg.contextWindow > 0 && est > COMPACTION_TRIGGER_RATIO * cfg.contextWindow) {
+        const el = elideToolResults(wire);
+        if (el.elided > 0) {
+          wire = el.messages;
+          steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'elide', status: 'ok', durationMs: 0, note: `elided ${el.elided} tool result${el.elided === 1 ? '' : 's'} · ~${el.freedTokens} tokens` });
+          est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+        }
+        if (est > COMPACTION_TRIGGER_RATIO * cfg.contextWindow) {
+          const k = digestBoundary(wire);
+          const headCount = marker ? 1 : 0; // the applied digest message itself
+          const newCoverage = (marker?.coversUntil ?? 0) + (k - headCount);
+          if (k > headCount && newCoverage > (marker?.coversUntil ?? 0)) {
+            const digestStart = Date.now();
+            try {
+              const excerpt = capExcerpt(serializeForDigest(wire.slice(0, k)), cfg.contextWindow * 3);
+              const digestResult = await chatFn({
+                url: cfg.providerUrl, model: cfg.model, messages: [
+                  { role: 'system', content: DIGEST_INSTRUCTION },
+                  { role: 'user', content: excerpt },
+                ], dataDir: deps.dataDir, signal: detached ? undefined : req.signal, tools: [],
+                onDelta: () => { /* a digest is machinery, not conversation */ },
+              });
+              const digestText = digestResult.content.trim();
+              if (digestText) {
+                const nm = { digest: digestText, coversUntil: newCoverage, createdAt: Date.now() };
+                (session.compactions ??= []).push(nm);
+                saveSession(deps.dataDir, session);
+                steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'ok', durationMs: Date.now() - digestStart, note: `compacted ${newCoverage - (marker?.coversUntil ?? 0)} messages → digest` });
+                marker = nm;
+                wire = applyCompactionMarker(session.history, marker);
+                est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+              }
+            } catch (err) {
+              steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'error', durationMs: Date.now() - digestStart, note: err instanceof Error ? err.message : 'digest failed' });
+            }
+          }
+        }
+      }
+      session.lastPromptEstimate = est;
+      const messages = assembleMessages(systemText, wire);
       if (hookContext.length) {
         messages.splice(1, 0, ...hookContext.map((content) => ({ role: 'system' as const, content })));
       }
@@ -288,10 +349,12 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
               return { name: tag ?? 'Module context', chars: content.length, tokens: estimateTokens(content), text: cap(content, 60_000) };
             }),
             {
-              name: `Conversation history (${session.history.length} messages, incl. this turn's)`,
-              chars: session.history.reduce((n, m) => n + m.content.length, 0),
-              tokens: session.history.reduce((n, m) => n + estimateTokens(m.content), 0),
-              text: cap(session.history.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n'), 120_000),
+              name: wire.length !== session.history.length
+                ? `Conversation history as sent (${wire.length} of ${session.history.length} stored messages — compaction applied)`
+                : `Conversation history (${session.history.length} messages, incl. this turn's)`,
+              chars: wire.reduce((n, m) => n + m.content.length, 0),
+              tokens: wire.reduce((n, m) => n + estimateTokens(m.content), 0),
+              text: cap(wire.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n'), 120_000),
             },
           ];
           savePromptSnapshot(deps.dataDir, sessionId, {
@@ -301,11 +364,16 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         } catch { /* inspection is a lens, not a load-bearing wall */ }
       }
       const result: CallResult = await chatFn({
-        url: cfg.providerUrl, model: cfg.model, messages, dataDir: deps.dataDir, signal: detached ? undefined : req.signal,
+        url: cfg.providerUrl, model: cfg.model, messages: materializeMessages(deps.dataDir, messages, cfg.vision), dataDir: deps.dataDir, signal: detached ? undefined : req.signal,
         tools: toolsPayload(),
         onDelta: (text) => req.emit({ type: 'assistant-delta', turnId, ts: Date.now(), text }),
       });
       steps.push({ kind: 'assistant-turn', ts: Date.now(), call: result.facts });
+      // Compaction calibration (0.86.0): pair the provider's real
+      // figure with the estimate recorded for this call (set above),
+      // so the next estimate is calibrated, not folklore. Persisted
+      // by the saveSession calls below, on both branches.
+      if (result.facts.promptTokens !== null) session.lastPromptTokens = result.facts.promptTokens;
       if (result.facts.promptTokens !== null || result.facts.completionTokens !== null) {
         turnTokens = (turnTokens ?? 0) + (result.facts.promptTokens ?? 0) + (result.facts.completionTokens ?? 0);
       }
@@ -334,7 +402,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         }
         const preHooks = await runDispatchHooks('dispatch:pre', { tool: manifest.name, args });
         steps.push(...preHooks.steps);
-        const outcomeDispatch = await dispatchTool(manifest, tc.id, turnId, sessionId, args, { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl }, gate, {
+        const outcomeDispatch = await dispatchTool(manifest, tc.id, turnId, sessionId, args, { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision }, gate, {
           onDispatchStart: (tool, callId) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId }),
           onHold: (tool, callId, reason) => { detached = true; req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
           onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
@@ -345,7 +413,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         const postHooks = await runDispatchHooks('dispatch:post', { tool: manifest.name, args, resultText: outcomeDispatch.resultText, status: dispatchStatus });
         steps.push(...postHooks.steps);
         const finalText = postHooks.appended.length ? `${outcomeDispatch.resultText}\n${postHooks.appended.join('\n')}` : outcomeDispatch.resultText;
-        session.history.push({ role: 'tool', tool_call_id: tc.id, content: finalText });
+        session.history.push({ role: 'tool', tool_call_id: tc.id, content: finalText, ...(outcomeDispatch.image ? { imageRef: outcomeDispatch.image } : {}) });
         saveSession(deps.dataDir, session);
       }
     }

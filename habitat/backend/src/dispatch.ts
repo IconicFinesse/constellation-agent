@@ -17,6 +17,10 @@ export interface DispatchEvents {
 export interface DispatchOutcome {
   resultText: string;
   steps: TrailStep[];
+  /** Vision (0.83.0): an image the tool marked for the model
+   *  (view_image); the engine records it as the tool message's
+   *  imageRef. Null for every other outcome, denials included. */
+  image?: { path: string; mime: string } | null;
 }
 
 export async function dispatchTool(
@@ -52,6 +56,7 @@ export async function dispatchTool(
   let resultText: string;
   let sandboxTaskId: string | null = null;
   let sandboxExitCode: number | null = null;
+  let image: { path: string; mime: string } | null = null;
   try {
     const raw = await Promise.race([
       manifest.execute(args, ctx),
@@ -63,6 +68,7 @@ export async function dispatchTool(
       resultText = raw.text;
       sandboxTaskId = raw.sandboxTaskId ?? null;
       sandboxExitCode = raw.sandboxExitCode ?? null;
+      image = raw.image ?? null;
     }
   } catch (err) {
     status = err instanceof Error && /timed out/.test(err.message) ? 'timeout' : 'error';
@@ -76,5 +82,5 @@ export async function dispatchTool(
   if (status === 'ok' && (manifest.name === 'file_write' || manifest.name === 'file_delete') && typeof args.path === 'string') {
     noteChange(ctx.dataDir, args.path, manifest.name);
   }
-  return { resultText, steps };
+  return { resultText, steps, image };
 }

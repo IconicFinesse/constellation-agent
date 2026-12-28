@@ -26,13 +26,22 @@ test('file_list lists a folder with types and sizes, and stays inside the worksp
   fs.writeFileSync(path.join(l2, 'top.md'), '# hi');
   const list = toolByName('file_list');
   assert.ok(list);
+  // 0.81.0 contract: no path lists the layered root (L0 + L1); the
+  // writable layer's own root is 'L1'. Escapes are refused with a
+  // plain not-found rather than a throw — the confinement is the
+  // same, the envelope changed when the tools went layered.
   const root = await list.execute({}, { dataDir: l2 });
   const rootText = typeof root === 'string' ? root : root.text;
-  assert.match(rootText, /docs\//);
-  assert.match(rootText, /top\.md \(4 bytes\)/);
+  assert.match(rootText, /L0\//);
+  assert.match(rootText, /L1\//);
+  const l1root = await list.execute({ path: 'L1' }, { dataDir: l2 });
+  const l1Text = typeof l1root === 'string' ? l1root : l1root.text;
+  assert.match(l1Text, /docs\//);
+  assert.match(l1Text, /top\.md \(4 bytes\)/);
   const docs = await list.execute({ path: 'docs' }, { dataDir: l2 });
   assert.match(typeof docs === 'string' ? docs : docs.text, /a\.txt \(5 bytes\)/);
-  await assert.rejects(() => list.execute({ path: '../outside' }, { dataDir: l2 }), /escapes the workspace/);
+  const escaped = await list.execute({ path: '../outside' }, { dataDir: l2 });
+  assert.match(typeof escaped === 'string' ? escaped : escaped.text, /not found/);
 });
 
 test('versioning: changes inside modules/ and spaces/ become commits; other paths do not', async () => {

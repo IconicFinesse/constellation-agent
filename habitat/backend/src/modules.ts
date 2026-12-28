@@ -164,6 +164,10 @@ export interface ModuleInfo {
   icon: string;
   color: string;
   layers: string[];
+  /** When a shipped module has been forked into the writable layer
+   *  (module_fork, 0.81.0), the image version the copy was taken
+   *  from, read from its .forked.json provenance record. */
+  forkedFrom: string | null;
   status: 'loaded' | 'error' | 'no-manifest';
   loadError: string | null;
   warnings: string[];
@@ -256,9 +260,19 @@ export class ModuleHost {
     const id = `${author}/${name}`;
     const info: ModuleInfo = {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
+      forkedFrom: null,
       status: 'loaded', loadError: null, warnings: [], tools: [], tiles: [], hooks: [],
       surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null, contributions: [],
     };
+    // Fork provenance (0.81.0): a writable copy of a shipped module
+    // carries .forked.json; surfacing its origin here is what lets
+    // the Admin tab (and the agent) tell a takeover from a shadow.
+    if (layers.includes('image') && layers.includes('writable')) {
+      try {
+        const rec = JSON.parse(fs.readFileSync(path.join(this.opts.writableRoot, author, name, '.forked.json'), 'utf8')) as { fromImage?: unknown };
+        if (typeof rec.fromImage === 'string' && rec.fromImage) info.forkedFrom = rec.fromImage;
+      } catch { /* no provenance record — an ordinary module */ }
+    }
     const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
     const toolManifests: ToolManifest[] = [];
     const empty: LoadedModule = { info, manifest: null, toolManifests, hooks };

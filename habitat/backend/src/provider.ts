@@ -8,7 +8,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { ModelCallFacts } from './types';
-import { ChatMessage } from './prefix';
 
 function keyPath(dataDir: string): string {
   return path.join(dataDir, '.service', 'provider.json');
@@ -43,12 +42,28 @@ export interface CallResult {
   toolCalls: import('./prefix').ToolCall[];
 }
 
+/** The wire shape (0.83.0): what actually goes to the provider. A
+ *  stored ChatMessage is text-only; materialization (vision.ts) may
+ *  widen a message's content into parts when vision is on — text plus
+ *  image_url parts carrying data URIs. ChatMessage stays assignable:
+ *  a plain string is a valid wire content. */
+export type WirePart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+export interface WireMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | WirePart[];
+  tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+}
+
 type FetchFn = typeof fetch;
 
 /** One streaming chat-completions call. Measures the TTFT split inside the
  *  one parser everything funnels through (bundle 1's instrumentation spec). */
 export async function streamChat(
-  opts: { url: string; model: string; messages: ChatMessage[]; dataDir: string; signal?: AbortSignal; onDelta?: (text: string) => void; tools?: unknown[] },
+  opts: { url: string; model: string; messages: WireMessage[]; dataDir: string; signal?: AbortSignal; onDelta?: (text: string) => void; tools?: unknown[] },
   fetchFn: FetchFn = fetch,
 ): Promise<CallResult> {
   const key = readKey(opts.dataDir);
@@ -75,8 +90,13 @@ export async function streamChat(
   httpStatus = res.status;
   if (!res.ok || !res.body) {
     // A non-SSE error body is surfaced as a clean error, never dumped as
-    // content (v1's raw-524-page-in-chat defect, designed out).
-    throw new Error(`provider returned HTTP ${res.status}`);
+    // content (v1's raw-524-page-in-chat defect, designed out). Since
+    // 0.86.0 the body rides the ERROR (truncated): a bare "HTTP 400"
+    // hid a context-length rejection behind a mystery for a night —
+    // the provider's own words belong in the record.
+    let detail = '';
+    try { detail = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 500); } catch { /* body unreadable */ }
+    throw new Error(detail ? `provider returned HTTP ${res.status}: ${detail}` : `provider returned HTTP ${res.status}`);
   }
 
   const reader = res.body.getReader();

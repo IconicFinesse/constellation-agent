@@ -24,8 +24,10 @@ work belongs to:
 The rules that matter most:
 
 - Your own modules live in the writable layer (`modules/<you>/<name>/`)
-  and load without an image rebuild. User modules shadow image modules
-  file by file.
+  and load without an image rebuild. To change a SHIPPED module, fork
+  it whole with `module_fork` — never shadow its files one by one.
+  A fork stops tracking the shipped version; its `.forked.json`
+  records where it came from, and `L0/` paths are readable for diffs.
 - Module code reaches the core only through the broker (`ca:broker`).
   No filesystem, no process, no network except what a tool declares.
 - Writes to the layer are versioned automatically — every change you

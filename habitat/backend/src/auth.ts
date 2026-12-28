@@ -61,11 +61,14 @@ export function verifyPassword(dataDir: string, password: string): boolean {
   return crypto.timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(expected, 'hex'));
 }
 
-/** Issue a signed session token: base64url(payload).base64url(hmac). */
-export function issueToken(dataDir: string): string | null {
+/** Issue a signed session token: base64url(payload).base64url(hmac).
+ *  The TTL parameter exists for the screenshot tool (0.84.0), which
+ *  mints a five-minute token for a disposable capture container;
+ *  ordinary sign-ins keep the 30-day default. */
+export function issueToken(dataDir: string, ttlMs: number = TOKEN_TTL_MS): string | null {
   const auth = readAuth(dataDir);
   if (!auth) return null;
-  const payload = Buffer.from(JSON.stringify({ sub: 'admin', exp: Date.now() + TOKEN_TTL_MS })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ sub: 'admin', exp: Date.now() + ttlMs })).toString('base64url');
   const sig = crypto.createHmac('sha256', Buffer.from(auth.tokenSecret, 'hex')).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }

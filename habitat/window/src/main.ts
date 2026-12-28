@@ -1,6 +1,6 @@
 // CA 2.0 window — the thin shell. Sign-in, the floating frame, and the
 // module host's stage; every surface the user touches is a module.
-import { getToken, setToken, getHealth, setBuildVersion, listSessions, setup, login, getModules, listHolds } from './api.js';
+import { getToken, setToken, getHealth, setBuildVersion, listSessions, setup, login, getModules } from './api.js';
 import { WindowHost, showToast } from './host.js';
 
 const app = document.getElementById('app') as HTMLDivElement;
@@ -10,12 +10,6 @@ function el(tag: string, cls: string, text?: string): HTMLElement {
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
-}
-
-function icon(name: string): HTMLElement {
-  const i = document.createElement('x-icon');
-  i.textContent = name;
-  return i;
 }
 
 /* ---------------- sign-in (Step 1) ---------------- */
@@ -99,11 +93,13 @@ function startTrails(): void {
   window.setTimeout(spawn, 3500);
 }
 
-/* ---------------- the shell (Fidelity Pass Step 2) ----------------
-   The frame is v1's: a floating centered glass pill (Home + the page
-   menu), content scrolling beneath it in a centered column, and the
-   module stage. Developer furniture (the module index, the engine line)
-   lives in the Admin module, not the shell (D-F-7). */
+/* ---------------- the shell ----------------
+   The shell is a mount point and a stage. The top bar belongs to the
+   _core/topbar module (0.82.0): the shell offers it one seam
+   (shell-bar) and the module owns the bar's markup, styling, menus,
+   holds badge, and the seams it hosts for everyone else. Developer
+   furniture (the module index, the engine line) lives in the Admin
+   module, not the shell (D-F-7). */
 
 async function renderShell(): Promise<void> {
   // Learn the running build before any module compiles are requested,
@@ -114,58 +110,14 @@ async function renderShell(): Promise<void> {
   startTrails();
 
   const header = el('header', 'onscreen-menu');
-  const bar = el('div', 'menu-bar');
-  const barStart = el('span', 'bar-start');
-  // The header control cluster (Fidelity Step 4, v1's bar_start seam):
-  // modules contribute route furniture here — Spaces' New Space button
-  // (topbar_primary) and the Welcome restore toggle (topbar_secondary).
-  barStart.innerHTML = '<x-extension seam="bar_start"></x-extension>';
-  bar.appendChild(barStart);
-  bar.appendChild(el('span', 'menu-spacer'));
-
-  const homeBtn = el('button', 'menu-btn') as HTMLButtonElement;
-  homeBtn.title = 'Home';
-  homeBtn.appendChild(icon('home'));
-  homeBtn.addEventListener('click', () => { location.hash = '#/'; });
-  bar.appendChild(homeBtn);
-
-  const menuBtn = el('button', 'menu-btn') as HTMLButtonElement;
-  menuBtn.title = 'Menu';
-  menuBtn.appendChild(icon('menu'));
-  const badge = el('span', 'menu-badge hidden', '0');
-  menuBtn.appendChild(badge);
-  bar.appendChild(menuBtn);
-
-  const panel = el('nav', 'onscreen-menu-panel');
-  const seamHost = el('div', 'frame-menu-seam');
-  seamHost.innerHTML = '<x-extension seam="frame-menu"></x-extension>';
-  panel.appendChild(seamHost);
-  const outRow = document.createElement('a');
-  outRow.className = 'frame-link';
-  outRow.href = '#';
-  outRow.appendChild(icon('logout'));
-  outRow.appendChild(document.createTextNode(' Logout'));
-  outRow.addEventListener('click', (ev) => {
-    ev.preventDefault();
-    setToken(null);
-    void renderSignIn();
-  });
-  panel.appendChild(outRow);
-  bar.appendChild(panel);
-  header.appendChild(bar);
+  header.innerHTML = '<x-extension seam="shell-bar"></x-extension>';
   app.appendChild(header);
 
-  const closePanel = (): void => panel.classList.remove('open');
-  menuBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    panel.classList.toggle('open');
-  });
-  document.addEventListener('click', (ev) => {
-    if (!panel.contains(ev.target as Node) && ev.target !== menuBtn) closePanel();
-  });
-  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closePanel(); });
-  panel.addEventListener('click', (ev) => {
-    if ((ev.target as HTMLElement).closest('a')) closePanel();
+  // Sign-out is the shell's one retained bar duty: the token and the
+  // sign-in screen live here, so the topbar module asks via event.
+  document.addEventListener('ca:sign-out', () => {
+    setToken(null);
+    void renderSignIn();
   });
 
   const stage = el('main', 'router-stage');
@@ -176,20 +128,7 @@ async function renderShell(): Promise<void> {
   app.appendChild(stage);
 
   const moduleHost = new WindowHost(moduleStage as HTMLDivElement);
-  void moduleHost.composeInto(panel as HTMLElement);
   void moduleHost.composeInto(header as HTMLElement);
-
-  // The holds badge: pending consent decisions announce themselves on
-  // the menu button (the approvals module owns the queue itself).
-  const pollBadge = async (): Promise<void> => {
-    try {
-      const { holds } = await listHolds();
-      badge.textContent = String(holds.length);
-      badge.classList.toggle('hidden', holds.length === 0);
-    } catch { /* signed out or offline — the badge just stays as it was */ }
-  };
-  void pollBadge();
-  window.setInterval(() => { void pollBadge(); }, 2500);
 
   // The citizen (the agent) is simply PRESENT, as in v1 — it mounts
   // with the shell and rests on every page; there is no launcher step.

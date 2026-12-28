@@ -47,8 +47,15 @@ export interface ChatMessage {
   tool_call_id?: string;
   /** Fidelity Pass Step 3: files the user attached to this message
    *  (uploaded through /api/uploads into L1 `uploads/`). The record is
-   *  metadata only — the agent reads the files with its own tools. */
+   *  metadata only in storage; when vision is on, image attachments
+   *  are materialized into wire image parts at call time (vision.ts)
+   *  — the bytes never enter history. */
   attachments?: { name: string; path: string; size: number }[];
+  /** Vision (0.83.0): an image this message shows the model — set on
+   *  a tool message by view_image. A reference only (layered path +
+   *  mime); materialization reads the bytes per call, history stays
+   *  reference-only. */
+  imageRef?: { path: string; mime: string };
 }
 
 /** Assemble wire messages: stable prefix first, then history as-is.

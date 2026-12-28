@@ -66,16 +66,35 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     read-only: no argument lists it, a file path reads it (text only;
     binary comes back flagged, never as bytes). This is how a view
     shows state your tools maintain. It is confined to YOUR storage —
-    there is no way to name another module's, and no write verb:
-    window writes to storage do not exist; state changes ride your
-    tools (agent side) or the core's APIs.
+    there is no way to name another module's, and no write verb: this
+    door reads what your tools maintain; the window half's own
+    key-value persistence is `host.storage` (below).
   - `host.api.modules()` — the module index.
   - `host.navigate('#/m/<author>/<name>')` — route the window.
   - `host.toast(message, kind?)` — a transient notification
     (`'info' | 'success' | 'error'`); the window's voice for outcomes
     that have no surface of their own. Navigation is the shell's page
     menu (your `frame-menu` seam contributions, written as
-    `<x-icon>ligature</x-icon> Label` rows) — there is no sidebar.
+    `<x-icon>ligature</x-icon> Label` entries in the top bar's menu
+    row) — there is no sidebar.
+  - `host.markdown.render(text, variant?)` — THE markdown renderer:
+    sentinel-discipline, returns an element you `appendChild` (never
+    assign rendered HTML yourself). Default variant `'message'`; pass
+    `'widget'` for YAML-widget-body styling. Do not copy a renderer
+    into your module — this is the one.
+  - `host.ui.confirm(message)` — a promise-based modal: resolves
+    `true` only when the user picks Confirm. Use it before
+    destructive actions in your surface.
+  - `host.storage.get(key)` / `.set(key, value)` / `.remove(key)` —
+    your module's own key-value state, persisted server-side under
+    your module-data. Keys are `^[a-z0-9][a-z0-9._-]*$` (≤128 chars);
+    values are JSON up to 64 KB serialized. `get` resolves `null`
+    for a missing key.
+  - `host.events.emit(name, detail?)` / `host.events.on(name, handler)` —
+    coordination signals between modules; `on` returns the
+    unsubscribe function (call it in `unmount`). Name cross-module
+    events `<author>.<module>.<event>`. Signals carry small details —
+    never data or state; re-read the record instead.
 - Relative imports of your own `.ts` files work (the host compiles your
   store's whole graph) — write them **with the `.js` extension**
   (`from './queue.js'`): the browser resolves exactly what you wrote.
@@ -107,11 +126,15 @@ store entry and mounts it against the fragment root with your module's
 brokered API (the approvals panel and this kit's reference module both
 work this way). A fragment without the attribute is static HTML.
 
-**Standing seams** (the ones the shipped shell and dashboard open):
-`frame-menu` — your row in the shell's page menu (an anchor with an
-`<x-icon>` ligature and a label); `bar_start` — the shell header's
-control cluster, for small route furniture like a create button or a
-restore toggle (keep it tiny; it rides every screen); the dashboard's
+**Standing seams** (the ones the shipped modules open): the top bar
+is a module (`_core/topbar`) and hosts the bar's seams — `frame-menu`
+— your entry in the bar's menu row (an anchor with an `<x-icon>`
+ligature and a label); `bar_start` — the bar's left control cluster,
+for small route furniture like a create button or a restore toggle
+(keep it tiny; it rides every screen); `topbar-left`,
+`topbar-center`, and `topbar-right` — the bar's general slots, left
+cluster, center, and the right status cluster, for any small
+contribution of your own; the dashboard's
 `dashboard-start` (the head of the landing), `dashboard-spaces`,
 `dashboard-panels`, and `dashboard-main` (panels stacked below the
 landing's three sections).
