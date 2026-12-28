@@ -8,13 +8,13 @@
 import { CaConfig } from './config';
 import { TrailStore } from './trail';
 import { TrailRecord, TrailStep, TurnEvent, TurnOutcome } from './types';
-import { buildPrefix, assembleMessages, IDENTITY_V1 } from './prefix';
+import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall } from './prefix';
 import { streamChat, CallResult } from './provider';
 import { materializeMessages } from './vision';
 import { COMPACTION_TRIGGER_RATIO, DIGEST_INSTRUCTION, applyCompactionMarker, calibratedEstimate, capExcerpt, digestBoundary, elideToolResults, serializeForDigest, wireTokens } from './compaction';
 import { loadSession, saveSession, newSessionId, savePromptSnapshot } from './sessions';
-import { toolByName, toolsPayload, toolManifestDigest } from './tools';
-import { dispatchTool } from './dispatch';
+import { ToolManifest, toolByName, toolsPayload, toolManifestDigest } from './tools';
+import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
 import { GateBroker } from './gate';
 import { runPromptHooks, runDispatchHooks } from './modules';
 import { parseMemoryEntries, estimateTokens } from './memory';
@@ -72,6 +72,60 @@ export interface TurnResult {
   sessionId: string;
   outcome: TurnOutcome;
   reply: string;
+}
+
+/** Parallel safe-tool dispatch (0.87.0): one model tool call after its
+ *  args are parsed and dispatch:pre hooks have run — the unit the
+ *  scheduler partitions. `manifest` is null for unknown tool names. */
+export interface PreparedToolCall {
+  tc: ToolCall;
+  manifest: ToolManifest | null;
+  args: Record<string, unknown>;
+}
+
+export interface ToolRun {
+  parallel: boolean;
+  calls: PreparedToolCall[];
+}
+
+/** Partition prepared calls into execution runs. A maximal stretch of 2+
+ *  consecutive calls whose manifest is marked `parallel` and not gated
+ *  becomes ONE parallel run; everything else — unknown tools, gated
+ *  tools, writers, singletons — stays in sequential runs in model
+ *  order. Pure function: the engine's only scheduler. */
+export function planToolRuns(prepared: PreparedToolCall[]): ToolRun[] {
+  const eligible = (p: PreparedToolCall): boolean => !!p.manifest && p.manifest.parallel === true && p.manifest.risk !== 'gated';
+  const runs: ToolRun[] = [];
+  let pending: PreparedToolCall[] = [];
+  const flush = () => {
+    if (pending.length) { runs.push({ parallel: false, calls: pending }); pending = []; }
+  };
+  let i = 0;
+  while (i < prepared.length) {
+    if (!eligible(prepared[i])) { pending.push(prepared[i]); i++; continue; }
+    const stretch: PreparedToolCall[] = [];
+    while (i < prepared.length && eligible(prepared[i])) { stretch.push(prepared[i]); i++; }
+    if (stretch.length > 1) { flush(); runs.push({ parallel: true, calls: stretch }); }
+    else pending.push(...stretch);
+  }
+  flush();
+  return runs;
+}
+
+/** Bounded worker pool: at most `max` workers drain `items`; results come
+ *  back index-aligned with the input regardless of completion order. */
+async function runPool<T, R>(items: T[], max: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const lanes = Math.max(1, Math.min(max, items.length));
+  await Promise.all(Array.from({ length: lanes }, async () => {
+    for (;;) {
+      const idx = next++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx]);
+    }
+  }));
+  return results;
 }
 
 export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnResult> {
@@ -392,28 +446,55 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       });
       saveSession(deps.dataDir, session);
 
+      // Parallel safe-tool dispatch (0.87.0). Prepare in model order (parse
+      // args, run dispatch:pre hooks — they may rewrite args and must stay
+      // ordered), then let planToolRuns split the batch: consecutive runs of
+      // `parallel`-marked non-gated calls go through a bounded pool
+      // (cfg.toolParallelMax), everything else runs serially exactly as
+      // before. Steps, events and tool messages still commit in model order;
+      // the batch saves the session once per run.
+      const prepared: PreparedToolCall[] = [];
       for (const tc of result.toolCalls) {
         const manifest = toolByName(tc.name);
         let args: Record<string, unknown> = {};
         try { args = JSON.parse(tc.arguments || '{}') as Record<string, unknown>; } catch { /* malformed args become an error result below */ }
-        if (!manifest) {
-          session.history.push({ role: 'tool', tool_call_id: tc.id, content: `Unknown tool: ${tc.name}` });
-          continue;
+        if (manifest) {
+          const preHooks = await runDispatchHooks('dispatch:pre', { tool: manifest.name, args });
+          steps.push(...preHooks.steps);
         }
-        const preHooks = await runDispatchHooks('dispatch:pre', { tool: manifest.name, args });
-        steps.push(...preHooks.steps);
-        const outcomeDispatch = await dispatchTool(manifest, tc.id, turnId, sessionId, args, { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision }, gate, {
-          onDispatchStart: (tool, callId) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId }),
-          onHold: (tool, callId, reason) => { detached = true; req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
-          onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
-          onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status: status as 'ok' | 'error' | 'held', durationMs }),
-        });
-        steps.push(...outcomeDispatch.steps);
-        const dispatchStatus = outcomeDispatch.steps.find((s) => s.kind === 'dispatch')?.status ?? 'ok';
-        const postHooks = await runDispatchHooks('dispatch:post', { tool: manifest.name, args, resultText: outcomeDispatch.resultText, status: dispatchStatus });
-        steps.push(...postHooks.steps);
-        const finalText = postHooks.appended.length ? `${outcomeDispatch.resultText}\n${postHooks.appended.join('\n')}` : outcomeDispatch.resultText;
-        session.history.push({ role: 'tool', tool_call_id: tc.id, content: finalText, ...(outcomeDispatch.image ? { imageRef: outcomeDispatch.image } : {}) });
+        prepared.push({ tc, manifest: manifest ?? null, args });
+      }
+      const toolCtx = { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision };
+      const dispatchEvents: DispatchEvents = {
+        onDispatchStart: (tool, callId) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId }),
+        onHold: (tool, callId, reason) => { detached = true; req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
+        onHoldReleased: (tool, callId, actor, waitMs, approved) => req.emit({ type: 'hold-released', turnId, ts: Date.now(), tool, callId, actor, waitMs, approved }),
+        onDispatch: (tool, callId, status, durationMs) => req.emit({ type: 'dispatch', turnId, ts: Date.now(), tool, callId, status: status as 'ok' | 'error' | 'held', durationMs }),
+      };
+      for (const run of planToolRuns(prepared)) {
+        const outcomes: (DispatchOutcome | null)[] = [];
+        if (run.parallel) {
+          outcomes.push(...await runPool(run.calls, cfg.toolParallelMax, (p) => dispatchTool(p.manifest!, p.tc.id, turnId, sessionId, p.args, toolCtx, gate, dispatchEvents)));
+        } else {
+          for (const p of run.calls) {
+            outcomes.push(p.manifest ? await dispatchTool(p.manifest, p.tc.id, turnId, sessionId, p.args, toolCtx, gate, dispatchEvents) : null);
+          }
+        }
+        // Commit in model order: steps, post hooks, the tool message.
+        for (let i = 0; i < run.calls.length; i++) {
+          const p = run.calls[i];
+          const outcomeDispatch = outcomes[i];
+          if (!p.manifest || !outcomeDispatch) {
+            session.history.push({ role: 'tool', tool_call_id: p.tc.id, content: `Unknown tool: ${p.tc.name}` });
+            continue;
+          }
+          steps.push(...outcomeDispatch.steps);
+          const dispatchStatus = outcomeDispatch.steps.find((s) => s.kind === 'dispatch')?.status ?? 'ok';
+          const postHooks = await runDispatchHooks('dispatch:post', { tool: p.manifest.name, args: p.args, resultText: outcomeDispatch.resultText, status: dispatchStatus });
+          steps.push(...postHooks.steps);
+          const finalText = postHooks.appended.length ? `${outcomeDispatch.resultText}\n${postHooks.appended.join('\n')}` : outcomeDispatch.resultText;
+          session.history.push({ role: 'tool', tool_call_id: p.tc.id, content: finalText, ...(outcomeDispatch.image ? { imageRef: outcomeDispatch.image } : {}) });
+        }
         saveSession(deps.dataDir, session);
       }
     }

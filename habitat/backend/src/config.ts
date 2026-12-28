@@ -26,6 +26,10 @@ export interface CaConfig {
   contextWindow: number;
   /** Sandbox runner sidecar URL (Step 5). The backend never holds the Docker socket; the runner does. */
   runnerUrl: string;
+  /** Parallel safe-tool dispatch (0.87.0): the most parallel-marked
+   *  tool calls the engine runs at once inside one model batch. Default
+   *  4 (Hermes runs 8, but its tool set is lighter); clamped 1–16. */
+  toolParallelMax: number;
 }
 
 export const CONFIG_DEFAULTS: CaConfig = {
@@ -37,6 +41,7 @@ export const CONFIG_DEFAULTS: CaConfig = {
   trailRingSize: 500,
   contextWindow: 512000,
   runnerUrl: 'http://runner:3300',
+  toolParallelMax: 4,
 };
 
 /** Load config from <dataDir>/config.json, falling back to defaults per field.
@@ -60,6 +65,7 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.vision === 'boolean') cfg.vision = raw.vision;
   if (typeof raw.trailRingSize === 'number' && raw.trailRingSize > 0) cfg.trailRingSize = Math.floor(raw.trailRingSize);
   if (typeof raw.contextWindow === 'number' && raw.contextWindow >= 0) cfg.contextWindow = Math.floor(raw.contextWindow);
+  if (typeof raw.toolParallelMax === 'number' && raw.toolParallelMax > 0) cfg.toolParallelMax = Math.min(16, Math.max(1, Math.floor(raw.toolParallelMax)));
   return cfg;
 }
 

@@ -38,6 +38,12 @@ export interface ToolManifest {
   parameters: Record<string, unknown>;
   risk: 'safe' | 'gated';
   timeoutMs: number;
+  /** Parallel dispatch (0.87.0): this tool carries no side effects a
+   *  sibling call could observe, so the engine may run it alongside the
+   *  other `parallel` tools of the same model batch. Only read-only
+   *  tools set this — writers (file_write is `safe` too) and every gated
+   *  tool stay serial. */
+  parallel?: boolean;
   execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<string | ToolResult>;
 }
 
@@ -79,6 +85,7 @@ export const TOOLS: ToolManifest[] = [
     description: 'Read a text file. Paths are layered: a bare path or L1/… reads the writable layer; L0/… reads the shipped system layer (a shipped module\u2019s manifest, view, store, style, server half, docs, the root AGENTS.md) — read-only, but fully readable. Binary files report as binary instead of dumping bytes.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
       const out = readFileText(ctx.dataDir, str(args.path));
@@ -92,6 +99,7 @@ export const TOOLS: ToolManifest[] = [
     description: 'Look at an image yourself: <path> in the layered vocabulary (L0/… or L1/…), PNG, JPEG, or WebP up to 5 MB. The image is placed in front of the model together with this result — you actually see it, so you can judge a chart, a screenshot, or a photo and act on what it shows. Works only when the configured model supports images (the vision toggle in Settings); with a text-only model it returns a refusal instead of pretending.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 15_000,
     execute: async (args, ctx) => {
       const p = str(args.path);
@@ -108,6 +116,7 @@ export const TOOLS: ToolManifest[] = [
     description: 'See your own WebUI the way the user does: capture a screenshot of a window route (a hash route like #/ for the dashboard, or #/m/_core/spaces) at a desktop viewport. The PNG is saved under screenshots/ in L1 and, with vision on, shown to you with this result — use it to check how a module, space, or the dashboard actually renders before calling it done. Viewing only; it cannot click or type.',
     parameters: { type: 'object', properties: { route: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' } }, required: [] },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 180_000,
     execute: async (args, ctx) => {
       if (!ctx.runnerUrl) return 'screenshot unavailable: no runner is configured.';
@@ -153,6 +162,7 @@ export const TOOLS: ToolManifest[] = [
     description: 'List a folder\u2019s entries: names, whether each is a file or folder, and file sizes. Layered: with no path, lists the root — the two layers, L0 (the shipped system, read-only) and L1 (the writable layer). L0/… lists inside the shipped layer; a bare path or L1/… lists the writable layer. Use it to see what exists instead of guessing paths.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [] },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
       const rel = typeof args.path === 'string' ? args.path : '';
@@ -215,6 +225,7 @@ export const TOOLS: ToolManifest[] = [
       required: ['url'],
     },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 30_000,
     execute: async (args, ctx) => {
       if (!ctx.runnerUrl) return 'web_read unavailable: no runner is configured.';

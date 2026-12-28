@@ -6,13 +6,31 @@ A turn is one state model, end to end:
 
 1. The session history is saved **before** the model call.
 2. Prompt hooks fire (once per turn); space instructions splice in.
-3. The model streams; tool calls dispatch as they complete.
+3. The model streams; tool calls dispatch in model order once the call settles — parallel-marked read-only runs may overlap (0.87.0).
 4. The reply settles; history is saved again.
 
 There is **no watchdog and no iteration cap**. Turns end by
 answering, erroring, being stopped, or holding at the consent gate.
 A hold detaches from the client's connection — closing the tab is
 not a decision, and the turn completes when the decision arrives.
+
+## Parallel tool dispatch (0.87.0)
+
+Read-only core tools marked `parallel` in their manifest
+(`file_read`, `file_list`, `web_read`, `view_image`, `screenshot`)
+run together. Inside one model batch the engine groups consecutive
+parallel-marked, non-gated calls into a run and executes it on a
+bounded pool — `toolParallelMax` in `config.json`, default 4,
+clamped 1–16. Everything else stays serial exactly as before:
+writers (`file_write` is safe, not parallel), gated tools, unknown
+tools, singletons.
+
+Preparation and hooks stay in model order. `dispatch:pre` hooks fire
+in model order before the batch executes; trail steps,
+`dispatch:post` hooks and the `role:'tool'` messages commit in model
+order afterwards, and the session is saved once per run. Every
+dispatch still goes through the same lifecycle — manifest timeout,
+events, trail step, gate hold.
 
 ## The consent gate
 
