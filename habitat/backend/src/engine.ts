@@ -165,6 +165,16 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   // untouched, and every firing is a trail step (the record never lies by
   // omission about what shaped a proposal).
   const hookContext: string[] = [];
+  // Context hygiene (0.95.0): each transient block fills its own slot and
+  // the slots are appended in stability order after the blocks are built.
+  let hookMemory = '';
+  let hookSkills = '';
+  let hookDox = '';
+  let hookSpaces = '';
+  let hookSpace = '';
+  let hookSketch = '';
+  let hookBench = '';
+  let hookAttachments = '';
   for (const point of ['prompt:start', 'prompt:end'] as const) {
     const fired = await runPromptHooks(point, { sessionId, userText: req.userText, model: cfg.model });
     hookContext.push(...fired.appended);
@@ -182,7 +192,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       const roster = deps.spacesRoster();
       if (roster.length) {
         const lines = roster.map((s) => `- ${s.id} — "${s.title}" (icon: ${s.icon}, ${s.widgetCount} widget${s.widgetCount === 1 ? '' : 's'})`);
-        hookContext.push(`[spaces]\nThe spaces that exist in this habitat:\n${lines.join('\n')}`);
+        hookSpaces = `[spaces]\nThe spaces that exist in this habitat:\n${lines.join('\n')}`;
         steps.push({ kind: 'hook', ts: Date.now(), module: 'core/spaces', hook: 'spaces-roster', status: 'ok', durationMs: Date.now() - rosterStart, note: `${roster.length} spaces` });
       }
     } catch (err) {
@@ -211,7 +221,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         }
       }
       if (parts.length) {
-        hookContext.push(`[space: ${req.spaceId}]\n${parts.join('\n')}`);
+        hookSpace = `[space: ${req.spaceId}]\n${parts.join('\n')}`;
         steps.push({ kind: 'hook', ts: Date.now(), module: 'core/spaces', hook: 'space-instructions', status: 'ok', durationMs: Date.now() - spaceStart, note: widgetCount ? `${req.spaceId} · ${widgetCount} widgets` : req.spaceId });
       }
     } catch (err) {
@@ -231,12 +241,31 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       if (files.length) {
         let entries = 0;
         let tokens = 0;
+        let truncated = false;
+        const cap = cfg.memoryInjectMaxChars;
+        let used = 0;
         for (const f of files) {
-          hookContext.push(`[memory: ${f.name}]\n${f.content.replace(/\s+$/, '')}`);
+          const block = `[memory: ${f.name}]\n${f.content.replace(/\s+$/, '')}`;
+          // Context hygiene (0.95.0): the cap is enforced at the file
+          // boundary — a file that would cross it is clipped to what
+          // remains and the cut is announced, never silent.
+          if (cap > 0 && used + block.length > cap) {
+            const room = Math.max(0, cap - used);
+            if (room > 0) {
+              hookMemory += (hookMemory ? '\n\n' : '') + block.slice(0, room) + `\n(memory truncated at ${cap} chars)`;
+              used = cap;
+            } else if (hookMemory) {
+              hookMemory += `\n(memory truncated at ${cap} chars)`;
+            }
+            truncated = true;
+            break;
+          }
+          hookMemory += (hookMemory ? '\n\n' : '') + block;
+          used += block.length;
           entries += parseMemoryEntries(f.content).length;
           tokens += estimateTokens(f.content);
         }
-        steps.push({ kind: 'hook', ts: Date.now(), module: 'core/memory', hook: 'memory-inject', status: 'ok', durationMs: Date.now() - memStart, note: `${files.map((f) => f.name).join(', ')} · ${entries} entries · ~${tokens} tokens` });
+        steps.push({ kind: 'hook', ts: Date.now(), module: 'core/memory', hook: 'memory-inject', status: 'ok', durationMs: Date.now() - memStart, note: `${files.map((f) => f.name).join(', ')} · ${entries} entries · ~${tokens} tokens${truncated ? ` · truncated at ${cap}` : ''}` });
       }
     } catch (err) {
       steps.push({ kind: 'hook', ts: Date.now(), module: 'core/memory', hook: 'memory-inject', status: 'error', durationMs: Date.now() - memStart, note: err instanceof Error ? err.message : 'memory read failed' });
@@ -252,8 +281,12 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     try {
       const catalog = deps.skillCatalog();
       if (catalog.length) {
-        const lines = catalog.map((s) => `- ${s.name} (${s.id}): ${s.description}`);
-        hookContext.push(`[skills catalog]\nSkills are know-how files. When a task matches one, read its full text with file_read at skills/<id>/SKILL.md before applying it.\n${lines.join('\n')}`);
+        // Context hygiene (0.95.0): descriptions clip to 60 chars (the
+        // Hermes skill_utils convention) — the catalog is an index, the
+        // skill file carries the rest.
+        const clip = (s: string): string => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
+        const lines = catalog.map((s) => `- ${s.name} (${s.id}): ${clip(s.description)}`);
+        hookSkills = `[skills catalog]\nSkills are know-how files. When a task matches one, read its full text with file_read at skills/<id>/SKILL.md before applying it.\n${lines.join('\n')}`;
         steps.push({ kind: 'hook', ts: Date.now(), module: 'core/skills', hook: 'skills-catalog', status: 'ok', durationMs: Date.now() - skillStart, note: `${catalog.length} skill${catalog.length === 1 ? '' : 's'}: ${catalog.map((s) => s.id).join(', ')}` });
       }
     } catch (err) {
@@ -269,7 +302,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     try {
       const sketch = deps.homeSketch();
       if (sketch && sketch.text) {
-        hookContext.push(`[files]\n${sketch.text}`);
+        hookSketch = `[files]\n${sketch.text}`;
         steps.push({ kind: 'hook', ts: Date.now(), module: 'core/files', hook: 'home-sketch', status: 'ok', durationMs: Date.now() - sketchStart, note: `${sketch.entries} entries` });
       }
     } catch (err) {
@@ -287,7 +320,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     try {
       const dox = deps.doxChain({ spaceId: req.spaceId, benchId: req.benchId });
       if (dox) {
-        hookContext.push(`[dox]\n${dox.text}`);
+        hookDox = `[dox]\n${dox.text}`;
         steps.push({ kind: 'hook', ts: Date.now(), module: 'core/dox', hook: 'dox-chain', status: 'ok', durationMs: Date.now() - doxStart, note: dox.note });
       }
     } catch (err) {
@@ -303,7 +336,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     try {
       const priming = deps.benchPriming(req.benchId);
       if (priming) {
-        hookContext.push(priming.text);
+        hookBench = priming.text;
         steps.push({ kind: 'hook', ts: Date.now(), module: 'core/starforge', hook: 'bench-priming', status: 'ok', durationMs: Date.now() - benchStart, note: priming.note });
       }
     } catch (err) {
@@ -319,10 +352,21 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   // front of the model with the message itself.
   if (req.attachments?.length) {
     const lines = req.attachments.map((a) => `- ${a.name} at ${a.path} (${a.size} bytes)`);
-    hookContext.push(cfg.vision
+    hookAttachments = cfg.vision
       ? `[attachments]\nThe user attached files to this message. Image attachments are shown to you directly, with the message itself. Read the others with file_read when they matter:\n${lines.join('\n')}`
-      : `[attachments]\nThe user attached files to this message. Read them with file_read when they matter:\n${lines.join('\n')}`);
+      : `[attachments]\nThe user attached files to this message. Read them with file_read when they matter:\n${lines.join('\n')}`;
     steps.push({ kind: 'hook', ts: Date.now(), module: 'core/chat', hook: 'attachments', status: 'ok', durationMs: 0, note: req.attachments.map((a) => a.name).join(', ') });
+  }
+
+  // Hook order (0.95.0): transient blocks land most-stable → most-volatile
+  // so the prompt's cacheable front survives longest: module prompt hooks
+  // (already in hookContext), memory, skills, DOX, spaces roster, the open
+  // space, home sketch, bench priming, today's date, attachments.
+  const todayNow = new Date();
+  const todayYmd = `${todayNow.getFullYear()}-${String(todayNow.getMonth() + 1).padStart(2, '0')}-${String(todayNow.getDate()).padStart(2, '0')}`;
+  steps.push({ kind: 'hook', ts: Date.now(), module: 'core/chat', hook: 'now', status: 'ok', durationMs: 0, note: todayYmd });
+  for (const block of [hookMemory, hookSkills, hookDox, hookSpaces, hookSpace, hookSketch, hookBench, `[now] ${todayYmd}`, hookAttachments]) {
+    if (block) hookContext.push(block);
   }
 
   // Compaction (0.86.0): the fixed part of every prompt this turn —
@@ -463,7 +507,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       // reasoning trace back to the provider when the policy says so
       // ('auto' = tool_calls turns only). materializeMessages maps one
       // wire message per assembled message, so indices line up.
-      const callMessages = materializeMessages(deps.dataDir, messages, cfg.vision);
+      const callMessages = materializeMessages(deps.dataDir, messages, cfg.vision, cfg.visionMaxAgeMessages);
       for (let i = 0; i < callMessages.length && i < messages.length; i++) {
         const src = messages[i];
         if (src.role !== 'assistant') continue;
@@ -483,7 +527,12 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       // cap is recorded, never silently completed — the trail note is the
       // signal; the reply itself is left exactly as the model produced it.
       const turnStep: TrailStep = { kind: 'assistant-turn', ts: Date.now(), call: result.facts };
-      if (result.facts.finishReason === 'length') turnStep.note = 'finish_reason=length';
+      const callNotes: string[] = [];
+      if (result.facts.finishReason === 'length') callNotes.push('finish_reason=length');
+      // Cache warmth (0.95.0): free observability — a real prompt (over
+      // 10k tokens) that cached nothing says so in the trail.
+      if (result.facts.promptTokens !== null && result.facts.promptTokens > 10_000 && (result.facts.cachedTokens ?? 0) === 0) callNotes.push('cache: cold');
+      if (callNotes.length) turnStep.note = callNotes.join('; ');
       steps.push(turnStep);
       // Compaction calibration (0.86.0): pair the provider's real
       // figure with the estimate recorded for this call (set above),

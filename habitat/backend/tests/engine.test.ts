@@ -42,7 +42,7 @@ test('a turn streams events, persists history, and writes a started/finished tra
   const trail = new TrailStore(l2, 500).readAll().filter((r) => r.turnId === result.turnId);
   assert.deepEqual(trail.map((r) => r.state), ['started', 'finished']);
   assert.equal(trail[1].outcome, 'answered');
-  assert.equal(trail[1].steps[0].call?.promptTokens, 50);
+  assert.equal(trail[1].steps.find((s) => s.kind === 'assistant-turn')?.call?.promptTokens, 50);
   assert.ok(trail[1].prefixDigest);
 });
 
@@ -56,8 +56,8 @@ test('a second turn in the same session carries history and keeps the same prefi
   }) as never;
   const first = await runTurn({ cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn }, { userText: 'one', emit: () => {} });
   const second = await runTurn({ cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn }, { sessionId: first.sessionId, userText: 'two', emit: () => {} });
-  // system + user + assistant + user — history grew, prefix stayed the prefix
-  assert.equal(seenMessages.length, 4);
+  // system + [now] hook + user + assistant + user (0.95.0 adds the date hook) — history grew, prefix stayed the prefix
+  assert.equal(seenMessages.length, 5);
   const trail = new TrailStore(l2, 500).readAll().filter((r) => r.state === 'finished');
   assert.equal(trail.length, 2);
   assert.equal(trail[0].prefixDigest, trail[1].prefixDigest);
@@ -76,7 +76,7 @@ test('a provider error records outcome error, keeps the user message, and invent
   assert.deepEqual(session.history.map((m) => m.role), ['user']);
   const finished = new TrailStore(l2, 500).readAll().find((r) => r.state === 'finished');
   assert.equal(finished?.outcome, 'error');
-  assert.equal(finished?.steps[0].kind, 'turn-error');
+  assert.ok(finished?.steps.some((s) => s.kind === 'turn-error'), 'the trail keeps its turn-error step');
 });
 
 test('an aborted call records outcome stopped', async () => {

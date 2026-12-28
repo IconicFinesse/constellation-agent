@@ -136,8 +136,8 @@ test('engine: when elision cannot save it, a digest is stored and reused', async
   assert.equal(stored.compactions?.length, 1, 'the marker is stored');
   assert.ok((stored.compactions?.[0].coversUntil ?? 0) > 0);
   assert.ok(stored.history.some((m) => m.content.includes('y'.repeat(20_000))), 'the full record remains beneath the marker');
-  const first = mains[0][1];
-  assert.ok(typeof first.content === 'string' && first.content.includes('[compacted history]') && first.content.includes('THE DIGEST'), 'the wire opens with the digest');
+  const first = mains[0].find((m) => typeof m.content === 'string' && m.content.includes('[compacted history]'));
+  assert.ok(first && typeof first.content === 'string' && first.content.includes('[compacted history]') && first.content.includes('THE DIGEST'), 'the wire opens with the digest');
   await runTurn({ cfg, dataDir: dir, chatFn }, { sessionId: 's-digest', userText: 'again', emit: () => {} });
   assert.equal(digestCalls, 2, 'the stored digest is reused, not rebuilt');
 });

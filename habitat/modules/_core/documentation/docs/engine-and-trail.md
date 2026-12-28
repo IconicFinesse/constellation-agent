@@ -54,6 +54,27 @@ The live view now tells the same truth as the settled one:
   configured window: `model · 42k/512k ctx (8%) · cache 87% · 1.2 s`.
   Best-effort: a failed fetch leaves the old estimate in place.
 
+## Context hygiene (0.95.0)
+
+What rides every turn is bounded and ordered on purpose:
+
+- **Memory cap** — `memoryInjectMaxChars` (default 12,000 chars; 0 disables).
+  Over budget, memory files are truncated at the file boundary and the cut is
+  announced: `(memory truncated at N chars)`. Never silent.
+- **Skills catalog** — descriptions clip to 60 chars (the Hermes
+  `skill_utils` convention); the skill file carries the rest.
+- **Images** — only images from the last `visionMaxAgeMessages` history
+  messages (default 12) are re-sent; older ones degrade to
+  `[image omitted — older than N messages]` inside their own message.
+- **Hook order** — transient blocks land most-stable → most-volatile so the
+  cacheable front survives longest: module prompt hooks, memory, skills, DOX,
+  spaces roster, the open space (instructions + widgets), home sketch, bench
+  priming, `[now] <YYYY-MM-DD>` (date only), attachments. The date block is a
+  trail step like every other injection.
+- **Cache warning** — after a call, a prompt over 10,000 tokens with zero
+  cached tokens adds `cache: cold` to the trail's `assistant-turn` step note
+  (free observability; combined with `finish_reason=length` when both apply).
+
 ## Reasoning capture (0.94.0)
 
 Probed 2026-12-27 against Synthetic (`hf:deepseek-ai/DeepSeek-V4.1-Flash-1214`):

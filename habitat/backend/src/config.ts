@@ -55,6 +55,14 @@ export interface CaConfig {
    *  echoes them only on tool_calls turns; 'always' on every stored
    *  trace; 'never' sends none. */
   replayReasoning: ReplayReasoning;
+  /** Context hygiene (0.95.0): the memory injection cap in chars. Over
+   *  budget, memory files are truncated at the file boundary with a
+   *  visible "(memory truncated at N chars)" note. 0 disables the cap. */
+  memoryInjectMaxChars: number;
+  /** Context hygiene (0.95.0): only images from the last N history
+   *  messages are re-sent to the provider; older images degrade to a
+   *  "[image omitted — older than N messages]" note. */
+  visionMaxAgeMessages: number;
 }
 
 export const CONFIG_DEFAULTS: CaConfig = {
@@ -76,6 +84,8 @@ export const CONFIG_DEFAULTS: CaConfig = {
   maxToolResultChars: 60_000,
   compactionThresholdRatio: 0.85,
   replayReasoning: 'auto',
+  memoryInjectMaxChars: 12_000,
+  visionMaxAgeMessages: 12,
 };
 
 /** Load config from <dataDir>/config.json, falling back to defaults per field.
@@ -109,6 +119,8 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.maxToolResultChars === 'number' && raw.maxToolResultChars >= 0) cfg.maxToolResultChars = Math.floor(raw.maxToolResultChars);
   if (typeof raw.compactionThresholdRatio === 'number' && raw.compactionThresholdRatio > 0 && raw.compactionThresholdRatio < 1) cfg.compactionThresholdRatio = Math.min(0.99, Math.max(0.05, raw.compactionThresholdRatio));
   if (raw.replayReasoning === 'auto' || raw.replayReasoning === 'always' || raw.replayReasoning === 'never') cfg.replayReasoning = raw.replayReasoning;
+  if (typeof raw.memoryInjectMaxChars === 'number' && raw.memoryInjectMaxChars >= 0) cfg.memoryInjectMaxChars = Math.floor(raw.memoryInjectMaxChars);
+  if (typeof raw.visionMaxAgeMessages === 'number' && raw.visionMaxAgeMessages >= 0) cfg.visionMaxAgeMessages = Math.floor(raw.visionMaxAgeMessages);
   return cfg;
 }
 
