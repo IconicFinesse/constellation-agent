@@ -82,6 +82,10 @@ sessions, and trail stay core.
   `Thinking` block above the answer (settled from the message, live from
   `assistant-reasoning-delta` into `.thinking-text`); the answer row
   follows it.
+- The copy action rides only an answer (0.99.2): `.assistant-message-actions`
+  is appended only when `msg.content` is non-empty — a tool-only step
+  (thinking + cards) renders no empty actions row, so tool groups sit
+  close together.
 - Scroll follows the book, not the stream (0.99.1): live updates
   (`follow()`) only scroll while the reader is pinned to the bottom
   (within 32 px) — scrolling up mid-turn un-pins, returning to the

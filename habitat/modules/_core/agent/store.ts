@@ -542,16 +542,21 @@ class ChatSurface {
           stack.appendChild(run);
           i = j - 1;
         }
-        const actions = el('div', 'assistant-message-actions');
-        const copy = el('button', 'assistant-message-action') as HTMLButtonElement;
-        copy.type = 'button';
-        copy.title = 'Copy message';
-        copy.appendChild(icon('content_copy'));
-        copy.addEventListener('click', () => {
-          void navigator.clipboard?.writeText(msg.content).then(() => this.host.toast('Copied', 'success')).catch(() => {});
-        });
-        actions.appendChild(copy);
-        stack.appendChild(actions);
+        // Copy belongs to an answer (0.99.2): a tool-only assistant message
+        // (thinking + cards, no text) has nothing to copy and the empty
+        // actions row just stretched the gap between tool groups.
+        if (msg.content) {
+          const actions = el('div', 'assistant-message-actions');
+          const copy = el('button', 'assistant-message-action') as HTMLButtonElement;
+          copy.type = 'button';
+          copy.title = 'Copy message';
+          copy.appendChild(icon('content_copy'));
+          copy.addEventListener('click', () => {
+            void navigator.clipboard?.writeText(msg.content).then(() => this.host.toast('Copied', 'success')).catch(() => {});
+          });
+          actions.appendChild(copy);
+          stack.appendChild(actions);
+        }
       }
       row.appendChild(stack);
       thread.appendChild(row);
