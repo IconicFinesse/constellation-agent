@@ -7,6 +7,12 @@ const RELEASE_TAG_PATTERN = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/u;
 // to the semver patch so each fork release stays distinct and monotonic for the
 // desktop updater, while upstream-shaped `vX.Y.Z` tags keep their exact meaning.
 const FORK_TAG_PATTERN = /^v?(\d+)\.(\d+)-fork\.(\d+)$/u;
+// Beta releases use `vX.Y-beta.N`, where N is the beta ordinal. It maps to
+// the semver prerelease `X.Y.0-beta.N` so the desktop updater orders each
+// beta after the previous beta and before the eventual `X.Y.0` final,
+// instead of mapping the ordinal onto the patch like a fork release (which
+// would order a beta after that final).
+const BETA_TAG_PATTERN = /^v?(\d+)\.(\d+)-beta\.(\d+)$/u;
 
 // Release titles are `vX.Y.Z — <Moniker>`. The moniker is a major-version
 // property, not a tag property: every v1.x release is "First Light" and it
@@ -45,6 +51,29 @@ function parseReleaseVersion(value) {
       patch: forkOrdinal,
       releaseVersion: `${major}.${minor}.${forkOrdinal}`,
       semver: `${major}.${minor}.${forkOrdinal}`
+    };
+  }
+
+  const betaMatch = BETA_TAG_PATTERN.exec(normalized);
+
+  if (betaMatch) {
+    const major = Number(betaMatch[1]);
+    const minor = Number(betaMatch[2]);
+    const betaOrdinal = Number(betaMatch[3]);
+
+    const betaTag = normalized.startsWith("v") ? normalized : `v${normalized}`;
+    const betaVersion = `${major}.${minor}.0-beta.${betaOrdinal}`;
+
+    return {
+      rawValue: value,
+      releaseTag: betaTag,
+      releaseName: resolveReleaseName(betaTag, major),
+      betaOrdinal,
+      major,
+      minor,
+      patch: 0,
+      releaseVersion: betaVersion,
+      semver: betaVersion
     };
   }
 
