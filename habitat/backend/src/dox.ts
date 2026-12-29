@@ -3,7 +3,7 @@
 // AGENTS.md files where the root is the project rail, child docs own
 // subtrees, the agent reads the chain root→target before editing, and
 // updates the nearest doc after meaningful changes. This module is the
-// engine's half of that discipline for the writable layer:
+// engine's half of that discipline for the private layer:
 //
 //   - seedLayerRail: L1's root AGENTS.md, written once when absent and
 //     never overwritten (the dashboard layout's seeding rule). Edits by

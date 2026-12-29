@@ -1,6 +1,6 @@
 title: Files
 icon: "folder_open"
-description: The full file manager over the writable layer — browse, create, edit, rename, copy, move, delete, and download (folders as ZIP).
+description: The full file manager over the three layers — browse, create, edit, rename, copy, move, delete, and download (folders as ZIP).
 view: view.html
 store: store.ts
 surfaces:

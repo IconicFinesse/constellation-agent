@@ -51,7 +51,7 @@ export interface TurnDeps {
    *  charter + brief + bound-module key files, assembled server-side. */
   benchPriming?: (benchId: string) => { text: string; note: string } | null;
   /** DOX integration (2026-12-17): the AGENTS.md chain for this turn —
-   *  the writable layer's rail plus the situated doc for the turn's
+   *  the private layer's rail plus the situated doc for the turn's
    *  space/bench — assembled server-side (backend/src/dox.ts). */
   doxChain?: (situated: { spaceId?: string; benchId?: string }) => { text: string; note: string } | null;
 }
@@ -547,7 +547,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     }
   }
 
-  // DOX chain (2026-12-17 integration): the writable layer's AGENTS.md
+  // DOX chain (2026-12-17 integration): the private layer's AGENTS.md
   // rail, plus the situated doc when the turn sits in a space or on a
   // bench — the contracts for where the agent is working, in front of
   // it every turn. Transient, trail-noted, fail-isolated, like every

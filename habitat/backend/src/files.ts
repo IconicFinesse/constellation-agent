@@ -197,7 +197,7 @@ export function readFileTextLines(dataDir: string, rel: string, offset: number, 
 }
 
 /**
- * A bounded sketch of the writable layer's top levels (Fidelity 5B,
+ * A bounded sketch of the private layer's top levels (Fidelity 5B,
  * situated context): names only, directories first, children capped
  * per directory, machinery directories skipped. This is the map the
  * agent gets every turn — contents still take a deliberate file_read.
@@ -266,18 +266,18 @@ function confinedParent(dataDir: string, rel: string): { dir: string; name: stri
 
 export function writeFileText(dataDir: string, rel: string, content: string): WriteResult {
   const lay = layered(dataDir, rel);
-  if (!lay) return fail('path is outside the writable layer or its folder does not exist');
+  if (!lay) return fail('path is outside the private layer or its folder does not exist');
   if (lay.readonly) return fail(L0_READONLY_ERROR);
   if (lay.layer === 'L1') return fail(L1_VALIDATED_ERROR);
   const p = confinedParent(lay.root, lay.inner);
-  if (!p) return fail('path is outside the writable layer or its folder does not exist');
+  if (!p) return fail('path is outside the private layer or its folder does not exist');
   const target = path.join(p.dir, p.name);
   if (fs.existsSync(target) && fs.statSync(target).isDirectory()) return fail('a folder with that name exists');
   if (fs.existsSync(target)) {
     // Overwriting through a symlink that escapes is a write outside.
     const real = fs.realpathSync(target);
     const root = fs.realpathSync(lay.root);
-    if (real !== root && !real.startsWith(root + path.sep)) return fail('the file resolves outside the writable layer');
+    if (real !== root && !real.startsWith(root + path.sep)) return fail('the file resolves outside the private layer');
   }
   fs.writeFileSync(target, content, 'utf8');
   return { ok: true };
@@ -285,11 +285,11 @@ export function writeFileText(dataDir: string, rel: string, content: string): Wr
 
 export function createFolder(dataDir: string, rel: string): WriteResult {
   const lay = layered(dataDir, rel);
-  if (!lay) return fail('path is outside the writable layer or its folder does not exist');
+  if (!lay) return fail('path is outside the private layer or its folder does not exist');
   if (lay.readonly) return fail(L0_READONLY_ERROR);
   if (lay.layer === 'L1') return fail(L1_VALIDATED_ERROR);
   const p = confinedParent(lay.root, lay.inner);
-  if (!p) return fail('path is outside the writable layer or its folder does not exist');
+  if (!p) return fail('path is outside the private layer or its folder does not exist');
   const target = path.join(p.dir, p.name);
   if (fs.existsSync(target)) return fail('something with that name already exists');
   fs.mkdirSync(target);
@@ -299,14 +299,14 @@ export function createFolder(dataDir: string, rel: string): WriteResult {
 export function renamePath(dataDir: string, from: string, to: string): WriteResult {
   const fromLay = layered(dataDir, from);
   const toLay = layered(dataDir, to);
-  if (!fromLay || !toLay) return fail('path is outside the writable layer');
+  if (!fromLay || !toLay) return fail('path is outside the private layer');
   if (fromLay.readonly || toLay.readonly) return fail(L0_READONLY_ERROR);
   if (fromLay.layer === 'L1' || toLay.layer === 'L1') return fail(L1_VALIDATED_ERROR);
   if (fromLay.layer !== toLay.layer) return fail('cannot move between layers — copy instead');
   const src = confined(fromLay.root, fromLay.inner);
   if (src === null || !fs.existsSync(src)) return fail('source not found');
   const p = confinedParent(toLay.root, toLay.inner);
-  if (!p) return fail('destination is outside the writable layer or its folder does not exist');
+  if (!p) return fail('destination is outside the private layer or its folder does not exist');
   const dest = path.join(p.dir, p.name);
   if (fs.existsSync(dest)) return fail('something with that name already exists at the destination');
   if (dest === src || dest.startsWith(src + path.sep)) return fail('a folder cannot move into itself');

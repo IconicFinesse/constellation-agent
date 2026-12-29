@@ -8,7 +8,7 @@ import { toolByName, capText } from '../src/tools';
 import { ensureRepo, noteChange, flushVersioning, isTrackedPath, readVersionLog, readFileHistory, readCommit } from '../src/versioning';
 
 // Phase 2B Step 1: file_list (v1 parity), marked truncation, and the
-// git-versioned writable layer (Time Travel's foundation).
+// three-layer versioning (Time Travel's foundation).
 
 test('capText cuts long payloads and marks the cut; short payloads pass through whole', () => {
   const long = 'x'.repeat(5000);

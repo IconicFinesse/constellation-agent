@@ -183,7 +183,7 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
   // created by its owning store, and brauk/ is created here so a fresh
   // or wiped layer always has it — never left to be invented ad hoc.
   try { fs.mkdirSync(path.join(dataDir, 'brauk'), { recursive: true }); } catch { /* a broken root surfaces through the stores below */ }
-  // DOX integration (2026-12-17): the writable layer's root AGENTS.md
+  // DOX integration (2026-12-17): the private layer's root AGENTS.md
   // rail, seeded once when absent and never overwritten (dox.ts).
   try { seedLayerRail(dataDir); } catch { /* the chain injection reports a missing rail honestly */ }
   const cfg = applyProviderOverride(loadConfig(dataDir), dataDir);
