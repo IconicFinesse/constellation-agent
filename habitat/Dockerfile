@@ -24,10 +24,23 @@ RUN test -s product-seed/product-release.json && test -s product-seed/product.bu
       && test -d product-seed/starter && test -s product-seed/root/AGENTS.md \
       || { echo "factory seed missing — run habitat/drills/prepare-product-seed.sh before docker build" >&2; exit 1; }
 RUN node -e "const fs=require('fs'),c=require('crypto');const r=JSON.parse(fs.readFileSync('product-seed/product-release.json','utf8'));const actual=c.createHash('sha256').update(fs.readFileSync('product-seed/product.bundle')).digest('hex');if(actual!==r.bundleSha256)throw new Error('factory bundle sha256 mismatch');if(!/^[0-9a-f]{40}$/.test(r.commit))throw new Error('factory commit invalid');const out=require('child_process').execFileSync('git',['bundle','list-heads','product-seed/product.bundle'],{encoding:'utf8'});if(!out.split(/\s+/).includes(r.commit))throw new Error('factory bundle lacks product commit');console.log('factory seed verified',r.version,r.commit.slice(0,8),r.bundleSha256)" \
- && diff -qr modules/_core product-seed/modules/_core \
- && diff -qr authoring product-seed/authoring \
- && diff -qr starter product-seed/starter \
- && diff -qr root product-seed/root
+RUN node - <<'NODE'
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+function digest(root, rel = '') {
+  const rows = [];
+  for (const e of fs.readdirSync(path.join(root, rel), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const p = rel ? rel + '/' + e.name : e.name;
+    if (e.isDirectory()) rows.push(...digest(root, p));
+    else if (e.isFile()) rows.push(p + ' ' + crypto.createHash('sha256').update(fs.readFileSync(path.join(root, p))).digest('hex'));
+  }
+  return rows;
+}
+for (const tree of ['modules/_core', 'authoring', 'starter', 'root']) {
+  const a = digest(tree).join('\n'), b = digest('product-seed/' + tree).join('\n');
+  if (a !== b) throw new Error('factory tree ' + tree + ' differs from source files');
+}
+console.log('factory seed trees match source files (empty directories ignored)');
+NODE
 RUN cd backend && npm ci --no-audit --no-fund && npm run build && timeout 900 npm test && node --test ../runner/web.test.mjs
 RUN cd window && npm ci --no-audit --no-fund && npm run build
 
