@@ -3,6 +3,26 @@
 - DOX is highly performant AGENTS.md hierarchy installed here
 - Agent must follow DOX instructions across any edits
 
+## Repository layout and GitHub workflow
+
+- `habitat/` is CA 2.0, the living program (beta, daily driver). The repo
+  root is CA v1, frozen at v1.6.1 — do not develop it. `packaging/` and
+  `.github/` are shared release machinery.
+- `main` is the single source of record. Every branch PRs into `main`
+  directly; there is no integration branch. The old `ca2` branch is retired.
+- Branch names: `<agent>/<number>-<slug>` (e.g. `iris/22-editable-system-layer`,
+  `nell/release-version-beta`).
+- PR title states what lands and its version. PR body states what changed,
+  how it was verified (actual suite counts), and what is not done or needs
+  the owner. No empty descriptions.
+- Build record entry in `habitat/AGENTS.md` and the Dockerfile version bump
+  land in the same PR as the build they describe.
+- Tags are cut only from commits already merged to `main`, never from branch
+  heads. Beta tags use the `vX.Y-beta.N` shape.
+- Merging is the owner's call. Agents open PRs; the owner merges.
+- After merging, verify: PR state, main head, and (for deploys) the live
+  health endpoint version matches the record.
+
 ## Core Contract
 
 - AGENTS.md files are binding work contracts for their subtrees
