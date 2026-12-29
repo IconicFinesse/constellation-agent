@@ -13,10 +13,10 @@ import { TrailRecord, TurnEvent, ModelCallFacts, TrailStep } from './types';
 import { runTurn, compactHistory, fixedPromptEstimate } from './engine';
 import { CORE_COMMANDS, commandForChat } from './commands';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
-import { readLayout, writeLayout, tileRegistry, STARTER_LAYOUT, setTileRegistrySource } from './dashboard';
+import { readLayout, writeLayout, tileRegistry, starterLayout, setTileRegistrySource } from './dashboard';
 import { setScaffoldHost } from './scaffold';
 import { seedLayerRail, buildDoxContext } from './dox';
-import { listFiles, readFileText, listDirConfined, readTextConfined, writeTextConfined, deleteConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root, readBinaryLayered } from './files';
+import { listFiles, readFileText, listDirConfined, readTextConfined, writeTextConfined, deleteConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root, readBinaryLayered, getL0Root } from './files';
 import { imageMimeForPath } from './vision';
 import { createZip, readZip } from './zip';
 import { readProfile, writeProfile } from './profile';
@@ -25,9 +25,10 @@ import { SkillsStore } from './skills';
 import { BenchesStore } from './starforge';
 import { listSessions, loadSession, loadPromptSnapshot } from './sessions';
 import { GateBroker } from './gate';
-import { ensureRepo, readVersionLog, readFileHistory, readCommit, noteChange, readVersionLogDetailed, previewTravel, previewRevert, travelTo, revertCommit } from './versioning';
-import { seedAuthoring } from './authoring';
+import { ensureRepo, readVersionLog, readFileHistory, readCommit, noteChange, readVersionLogDetailed, readAllVersionLog, previewTravel, previewRevert, travelTo, revertCommit, type VersionScope } from './versioning';
+import { kitRoot, seedSkills } from './authoring';
 import { ModuleHost, setActiveHost, moduleStorageRoot } from './modules';
+import { SystemLayer, normalizeProductPath, isProductChangePath } from './system-layer';
 
 const GATE = new GateBroker();
 /** Per-session turn lock (0.92.0): sessionId → token while a turn runs.
@@ -36,9 +37,8 @@ const GATE = new GateBroker();
 const ACTIVE_TURNS = new Map<string, string>();
 const BUSY_TURN_ERROR = 'a turn is already running on this session';
 
-// One writable layer (Filesystem Layout Fix, 2026-12-17): L1 is the
-// only data root — config, the .service corner, and every working
-// tree live under it. L2 was retired; there is no second root.
+// The data root holds private L2 state — config, the .service corner,
+// and its working trees. The product checkout lives at <dataDir>/system.
 const DATA_DIR = process.env.DATA_DIR || '/l1';
 
 function versionMarker(): string {
@@ -175,7 +175,9 @@ const MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
 };
 
-export function createServer(dataDir = DATA_DIR): http.Server {
+export interface ServerOptions { system?: SystemLayer }
+
+export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): http.Server {
   // The user's home folder is part of the layer's guaranteed shape
   // (Filesystem Layout Fix follow-up, 2026-12-17): every other tree is
   // created by its owning store, and brauk/ is created here so a fresh
@@ -194,9 +196,15 @@ export function createServer(dataDir = DATA_DIR): http.Server {
   // tools and hooks. Scan is background (the server never waits on module
   // code); the writable root is watched so a dropped-in module lights up
   // without a restart.
+  const system = options.system ?? null;
+  const recovery = system?.recovery === true;
+  const productRoot = system && !recovery && system.hasRepo() ? system.modulesRoot : undefined;
+  const imageModuleRoot = process.env.CA_MODULES_DIR || path.join(getL0Root(), 'modules');
+  const privateModuleRoot = path.join(dataDir, 'modules');
   const host = new ModuleHost({
-    imageRoot: process.env.CA_MODULES_DIR || '/opt/ca/modules',
-    writableRoot: path.join(dataDir, 'modules'),
+    imageRoot: imageModuleRoot,
+    ...(productRoot ? { productRoot } : {}),
+    writableRoot: recovery ? path.join(dataDir, '.system-state', 'recovery-disabled') : privateModuleRoot,
     dataDir,
     cacheDir: path.join(dataDir, '.module-cache'),
   });
@@ -205,16 +213,29 @@ export function createServer(dataDir = DATA_DIR): http.Server {
   setScaffoldHost(host);
   void host.scan().catch((e) => console.error('module scan failed:', e));
   let watcher: fs.FSWatcher | null = null;
-  try {
-    fs.mkdirSync(path.join(dataDir, 'modules'), { recursive: true });
-    let watchTimer: NodeJS.Timeout | null = null;
-    watcher = fs.watch(path.join(dataDir, 'modules'), { recursive: true }, () => {
-      if (watchTimer) clearTimeout(watchTimer);
-      watchTimer = setTimeout(() => { void host.scan().catch((e) => console.error('module rescan failed:', e)); }, 400);
-      watchTimer.unref?.();
+  let watchTimer: NodeJS.Timeout | null = null;
+  let suppressWatch = false;
+  if (system) {
+    system.setActivatedHook(async () => {
+      suppressWatch = true;
+      if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
+      await host.scan().catch((e) => console.error('post-system-activation scan failed:', e));
+      const t = setTimeout(() => { suppressWatch = false; }, 600);
+      t.unref?.();
     });
-    watcher.unref(); // never hold the process open for the watch (tests!)
-  } catch (e) { console.error('module watch unavailable:', e); }
+  }
+  if (!recovery) {
+    try {
+      fs.mkdirSync(privateModuleRoot, { recursive: true });
+      watcher = fs.watch(privateModuleRoot, { recursive: true }, () => {
+        if (suppressWatch) return;
+        if (watchTimer) clearTimeout(watchTimer);
+        watchTimer = setTimeout(() => { if (!suppressWatch) void host.scan().catch((e) => console.error('module rescan failed:', e)); }, 400);
+        watchTimer.unref?.();
+      });
+      watcher.unref(); // never hold the process open for the watch (tests!)
+    } catch (e) { console.error('module watch unavailable:', e); }
+  }
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const json = (code: number, obj: unknown, headers: Record<string, string> = {}) => {
@@ -223,7 +244,8 @@ export function createServer(dataDir = DATA_DIR): http.Server {
     };
     try {
       if (url.pathname === '/health') {
-        return json(200, { ok: true, service: 'constellation-agent-2', phase: 5, phaseLabel: '5', step: 8, image: versionMarker(), authConfigured: isConfigured(dataDir) });
+        const systemStatus = system ? await system.status().catch(() => null) : null;
+        return json(200, { ok: true, service: 'constellation-agent-2', phase: 5, phaseLabel: '5', step: 8, image: versionMarker(), authConfigured: isConfigured(dataDir), recovery, system: systemStatus ? { state: systemStatus.state, version: systemStatus.version, liveCommit: systemStatus.liveCommit, seededCommit: systemStatus.seededCommit, targetCommit: systemStatus.targetCommit, localCommits: systemStatus.localCommits } : null });
       }
       if (url.pathname === '/' && req.method === 'GET') {
         // The window (Phase 2) is the front door. The Phase 1 harness stays
@@ -275,14 +297,14 @@ export function createServer(dataDir = DATA_DIR): http.Server {
         // Fidelity Step 6: remove a writable-layer module (v1 admin's
         // Remove action). Admin hands only — the segments are single
         // path components by the charset, the directory must exist in
-        // the writable layer, and the removal is itself a versioned
+        // the private layer, and the removal is itself a versioned
         // change in the layer record. Image-layer modules are not
         // removable from here (they ship in the image).
         const moduleDeleteMatch = /^\/api\/admin\/modules\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
         if (moduleDeleteMatch && req.method === 'DELETE') {
           const [, author, name] = moduleDeleteMatch;
           const dir = path.join(dataDir, 'modules', author, name);
-          if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return json(404, { ok: false, error: 'module not found in the writable layer' });
+          if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return json(404, { ok: false, error: 'module not found in the private layer' });
           await fs.promises.rm(dir, { recursive: true, force: true });
           noteChange(dataDir, `modules/${author}/${name}`, 'module removed via admin');
           const modules = await host.scan();
@@ -646,6 +668,14 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           const body = JSON.parse(await readBody(req)) as { path?: string; content?: string };
           if (!body.path || typeof body.content !== 'string') return json(400, { ok: false, error: 'path and content are required' });
           if (Buffer.byteLength(body.content, 'utf8') > EDIT_MAX) return json(400, { ok: false, error: 'file is over the 1 MB editing limit' });
+          const productPath = normalizeProductPath(body.path);
+          if (productPath) {
+            if (!system || system.recovery) return json(400, { ok: false, error: 'editable system layer unavailable' });
+            try {
+              const out = await system.editChangeset([{ path: productPath, content: body.content }], `files: save ${productPath}`);
+              return json(200, { ok: true, commit: out.commit });
+            } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'system edit refused' }); }
+          }
           const r = writeFileText(dataDir, body.path, body.content);
           if (!r.ok) return json(400, { ok: false, error: r.error });
           noteChange(dataDir, body.path, 'files: save');
@@ -679,9 +709,23 @@ export function createServer(dataDir = DATA_DIR): http.Server {
         if (url.pathname === '/api/files/delete' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { paths?: string[] };
           if (!Array.isArray(body.paths) || !body.paths.length) return json(400, { ok: false, error: 'paths[] is required' });
-          const r = deletePaths(dataDir, body.paths);
-          if (!r.ok) return json(400, { ok: false, error: r.error });
-          for (const p of body.paths) noteChange(dataDir, p, 'files: delete');
+          const productChanges: { path: string; content: null }[] = [];
+          const privatePaths: string[] = [];
+          for (const p of body.paths) {
+            const productPath = normalizeProductPath(p);
+            if (productPath) productChanges.push({ path: productPath, content: null });
+            else privatePaths.push(p);
+          }
+          if (productChanges.length) {
+            if (!system || system.recovery) return json(400, { ok: false, error: 'editable system layer unavailable' });
+            try { await system.editChangeset(productChanges, `files: delete ${productChanges.map((c) => c.path).join(', ')}`); }
+            catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'system delete refused' }); }
+          }
+          if (privatePaths.length) {
+            const r = deletePaths(dataDir, privatePaths);
+            if (!r.ok) return json(400, { ok: false, error: r.error });
+            for (const p of privatePaths) noteChange(dataDir, p, 'files: delete');
+          }
           return json(200, { ok: true });
         }
         if (url.pathname === '/api/files/download' && req.method === 'GET') {
@@ -699,12 +743,60 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name.replace(/"/g, '')}.zip"`, 'Cache-Control': 'no-cache' });
           return res.end(createZip(entries));
         }
+        if (url.pathname === '/api/system/status' && req.method === 'GET') {
+          if (!system) return json(503, { ok: false, error: 'editable system layer unavailable' });
+          return json(200, { ok: true, status: await system.status() });
+        }
+        if (url.pathname === '/api/system/diff' && req.method === 'GET') {
+          if (!system) return json(503, { ok: false, error: 'editable system layer unavailable' });
+          const scope = url.searchParams.get('scope') === 'local' ? 'local' : 'release';
+          const diff = await system.diff(scope, url.searchParams.get('module') ?? undefined);
+          return diff ? json(200, { ok: true, ...diff }) : json(404, { ok: false, error: 'diff unavailable' });
+        }
+        if (url.pathname === '/api/system/request-update' && req.method === 'POST') {
+          if (!system || system.recovery) return json(503, { ok: false, error: 'editable system layer unavailable' });
+          try { return json(200, { ok: true, status: await system.requestUpdate() }); }
+          catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'request failed' }); }
+        }
+        if (url.pathname === '/api/system/defer-update' && req.method === 'POST') {
+          if (!system || system.recovery) return json(503, { ok: false, error: 'editable system layer unavailable' });
+          try { return json(200, { ok: true, status: await system.deferUpdate() }); }
+          catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'defer failed' }); }
+        }
+        if (url.pathname === '/api/system/take-shipped' && req.method === 'POST') {
+          if (!system || system.recovery) return json(503, { ok: false, error: 'editable system layer unavailable' });
+          const body = JSON.parse(await readBody(req)) as { path?: string };
+          try { return json(200, { ok: true, result: await system.takeShippedModule(body.path) }); }
+          catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'take shipped failed' }); }
+        }
+        if (url.pathname === '/api/system/reset-module' && req.method === 'POST') {
+          if (!system) return json(503, { ok: false, error: 'editable system layer unavailable' });
+          const body = JSON.parse(await readBody(req)) as { path?: string };
+          try { return json(200, { ok: true, result: await system.resetModule(body.path) }); }
+          catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'reset failed' }); }
+        }
+        if (url.pathname === '/api/system/reset-all' && req.method === 'POST') {
+          if (!system) return json(503, { ok: false, error: 'editable system layer unavailable' });
+          try { return json(200, { ok: true, result: await system.resetAllProduct() }); }
+          catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'reset failed' }); }
+        }
+        if (url.pathname === '/api/system/export' && req.method === 'GET') {
+          if (!system) return json(503, { ok: false, error: 'editable system layer unavailable' });
+          try {
+            const bundle = await system.exportBundle();
+            res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="ca2-product.bundle"', 'Cache-Control': 'no-cache' });
+            return res.end(bundle);
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'export refused' }); }
+        }
         if (url.pathname === '/api/versioning/log' && req.method === 'GET') {
           const limit = Math.min(Number(url.searchParams.get('limit') ?? 20) || 20, 200);
+          const scopeParam = url.searchParams.get('scope');
+          const scope: VersionScope | null = scopeParam === 'system' || scopeParam === 'private' ? scopeParam : null;
           if (url.searchParams.get('detailed') === '1') {
-            return json(200, { ok: true, entries: await readVersionLogDetailed(dataDir, limit) });
+            if (scopeParam === 'all') return json(200, { ok: true, entries: await readAllVersionLog(dataDir, limit) });
+            return json(200, { ok: true, entries: await readVersionLogDetailed(dataDir, limit, scope ?? 'private') });
           }
-          return json(200, { ok: true, entries: await readVersionLog(dataDir, limit) });
+          return json(200, { ok: true, entries: await readVersionLog(dataDir, limit, scope ?? 'private') });
         }
         // Time Travel operations (Fidelity Step 7, D-F-2): previews are
         // reads; travel and revert are admin actions executed here —
@@ -712,36 +804,53 @@ export function createServer(dataDir = DATA_DIR): http.Server {
         // as a new commit. Both rescan modules afterwards: the world
         // they describe may have changed under the window.
         if (url.pathname === '/api/versioning/preview-travel' && req.method === 'GET') {
-          const preview = await previewTravel(dataDir, url.searchParams.get('hash') ?? '');
+          const scope: VersionScope = url.searchParams.get('scope') === 'system' ? 'system' : 'private';
+          const preview = await previewTravel(dataDir, url.searchParams.get('hash') ?? '', scope);
           return preview ? json(200, { ok: true, preview }) : json(404, { ok: false, error: 'commit not found' });
         }
         if (url.pathname === '/api/versioning/preview-revert' && req.method === 'GET') {
-          const preview = await previewRevert(dataDir, url.searchParams.get('hash') ?? '');
+          const scope: VersionScope = url.searchParams.get('scope') === 'system' ? 'system' : 'private';
+          const preview = await previewRevert(dataDir, url.searchParams.get('hash') ?? '', scope);
           return preview ? json(200, { ok: true, preview }) : json(404, { ok: false, error: 'commit not found' });
         }
         if (url.pathname === '/api/versioning/travel' && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { hash?: string };
-          const r = await travelTo(dataDir, body.hash ?? '');
+          const body = JSON.parse(await readBody(req)) as { hash?: string; scope?: string };
+          const scope: VersionScope = body.scope === 'system' ? 'system' : 'private';
+          let r: { ok: boolean; head?: string; preservedHead?: string | null; error?: string };
+          if (scope === 'system') {
+            if (!system) return json(503, { ok: false, error: 'editable system layer unavailable' });
+            try { const out = await system.timeTravelProduct(body.hash ?? ''); r = { ok: true, ...out }; }
+            catch (err) { r = { ok: false, error: err instanceof Error ? err.message : 'travel refused' }; }
+          } else r = await travelTo(dataDir, body.hash ?? '', scope);
           if (!r.ok) return json(400, { ok: false, error: r.error });
           await host.scan().catch(() => undefined);
           return json(200, { ok: true, head: r.head, preservedHead: r.preservedHead });
         }
         if (url.pathname === '/api/versioning/revert' && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { hash?: string };
-          const r = await revertCommit(dataDir, body.hash ?? '');
+          const body = JSON.parse(await readBody(req)) as { hash?: string; scope?: string };
+          const scope: VersionScope = body.scope === 'system' ? 'system' : 'private';
+          let r: { ok: boolean; head?: string; error?: string };
+          if (scope === 'system') {
+            if (!system) return json(503, { ok: false, error: 'editable system layer unavailable' });
+            try { r = { ok: true, ...(await system.revertProductCommit(body.hash ?? '')) }; }
+            catch (err) { r = { ok: false, error: err instanceof Error ? err.message : 'revert refused' }; }
+          } else r = await revertCommit(dataDir, body.hash ?? '', scope);
           if (!r.ok) return json(400, { ok: false, error: r.error });
           await host.scan().catch(() => undefined);
           return json(200, { ok: true, head: r.head });
         }
         if (url.pathname === '/api/versioning/file' && req.method === 'GET') {
           const rel = url.searchParams.get('path') ?? '';
-          return json(200, { ok: true, entries: await readFileHistory(dataDir, rel) });
+          const scopeParam = url.searchParams.get('scope');
+          const scope: VersionScope | undefined = scopeParam === 'system' || scopeParam === 'private' ? scopeParam : undefined;
+          return json(200, { ok: true, entries: await readFileHistory(dataDir, rel, 50, scope) });
         }
         if (url.pathname.startsWith('/api/versioning/commit/') && req.method === 'GET') {
-          const detail = await readCommit(dataDir, url.pathname.slice('/api/versioning/commit/'.length));
+          const scope: VersionScope = url.searchParams.get('scope') === 'system' ? 'system' : 'private';
+          const detail = await readCommit(dataDir, url.pathname.slice('/api/versioning/commit/'.length), scope);
           return detail ? json(200, { ok: true, commit: detail }) : json(404, { ok: false, error: 'commit not found' });
         }
-        // Spaces (Phase 3 Step 1): folders in the writable layer, CRUD over
+        // Spaces (Phase 3 Step 1): folders in the private layer, CRUD over
         // the same auth as everything else. Writes version via noteChange.
         // The Dashboard layout (Makeover Step 2): the homepage's own
         // record — read (seeding the starter layout on first read of
@@ -755,7 +864,7 @@ export function createServer(dataDir = DATA_DIR): http.Server {
         }
         if (url.pathname === '/api/dashboard/layout/restore-starter' && req.method === 'POST') {
           try {
-            const saved = writeLayout(dataDir, structuredClone(STARTER_LAYOUT), tileRegistry(host.listModules()));
+            const saved = writeLayout(dataDir, structuredClone(starterLayout(dataDir)), tileRegistry(host.listModules()));
             return json(200, { ok: true, layout: saved });
           } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'restore failed' }); }
         }
@@ -973,7 +1082,7 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           if (lockKey) ACTIVE_TURNS.set(lockKey, Date.now().toString(36));
           try {
             const result = await runTurn(
-            { cfg, dataDir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
+            { cfg, dataDir, system: system ?? undefined, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
             { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments, ...(commandName ? { command: commandName } : {}) },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);
@@ -999,13 +1108,38 @@ export function createServer(dataDir = DATA_DIR): http.Server {
 }
 
 if (require.main === module) {
-  const cfg = loadConfig(DATA_DIR);
-  void ensureRepo(DATA_DIR); // writable-layer versioning (Phase 2B Step 1) — background, fail-isolated
-  try { seedAuthoring(DATA_DIR, process.env.CA_MODULES_DIR || '/opt/ca/modules'); } catch (e) { console.error('authoring kit seed failed:', e); }
-  try { ensureStarterSpace(DATA_DIR); } catch (e) { console.error('starter space seed failed:', e); }
-  setL0Root(process.env.CA_L0_DIR || '/opt/ca');
-  const server = createServer(DATA_DIR);
-  server.listen(cfg.port, '0.0.0.0', () => {
-    console.log(`ca2 backend listening on ${cfg.port} (${versionMarker()}), l1=${DATA_DIR} l2=${DATA_DIR}`);
-  });
+  const main = async (): Promise<void> => {
+    const caRoot = process.env.CA_L0_DIR || '/opt/ca';
+    const factoryRoot = process.env.CA_FACTORY_DIR || path.join(caRoot, 'factory');
+    setL0Root(factoryRoot);
+    const recovery = process.env.CA_RECOVERY === '1';
+    const imageRoot = process.env.CA_MODULES_DIR || path.join(factoryRoot, 'modules');
+    const system = new SystemLayer({ dataDir: DATA_DIR, factoryRoot, recovery });
+    system.setValidator(async (candidateRoot: string) => {
+      const candidate = new ModuleHost({
+        imageRoot,
+        productRoot: path.join(candidateRoot, 'modules'),
+        writableRoot: recovery ? path.join(DATA_DIR, '.system-state', 'recovery-disabled') : path.join(DATA_DIR, 'modules'),
+        dataDir: DATA_DIR,
+        cacheDir: path.join(DATA_DIR, '.module-cache'),
+      });
+      await candidate.validateAll();
+    });
+    const boot = await system.bootstrap();
+    if (boot.available) {
+      const settled = await system.prepareBoot();
+      console.log(`system layer: ${settled.state}${settled.action ? ` (${settled.action})` : ''}${settled.message ? ` — ${settled.message}` : ''}`);
+    } else {
+      console.log(`system layer unavailable: ${boot.message ?? 'no factory release seed'}`);
+    }
+    const cfg = loadConfig(DATA_DIR);
+    void ensureRepo(DATA_DIR);
+    try { seedSkills(DATA_DIR, kitRoot(DATA_DIR, factoryRoot)); } catch (e) { console.error('skill seed failed:', e); }
+    try { ensureStarterSpace(DATA_DIR); } catch (e) { console.error('starter space seed failed:', e); }
+    const server = createServer(DATA_DIR, { system });
+    server.listen(cfg.port, '0.0.0.0', () => {
+      console.log(`ca2 backend listening on ${cfg.port} (${versionMarker()}), l2=${DATA_DIR}${recovery ? ' RECOVERY' : ''}`);
+    });
+  };
+  void main().catch((e) => { console.error('ca2 startup failed:', e); process.exitCode = 1; });
 }

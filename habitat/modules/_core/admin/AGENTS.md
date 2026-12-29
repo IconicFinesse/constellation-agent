@@ -3,12 +3,13 @@
 ## Purpose
 
 The deliberately stable troubleshooting interface, in v1's spirit: when
-something is wrong, this is the surface that still works. Shipped in the
-image (`_core`), read-only from the agent's layer, no server half, no
-tools, no hooks. It reads the record and writes exactly one thing —
-**module removal** (Fidelity Step 6) — through the core's admin
-endpoint, two-stepped in the UI. (Provider key and test calls live in
-Settings since Phase 3.)
+something is wrong, this surface still works. It is editable product
+source under `L1/modules/_core/admin`, with no server half, no tools,
+and no hooks. It reads the record and writes module removal plus the
+System layer controls: status, release/local diffs, Apply on next
+start, defer, per-module Take shipped, Reset to accepted, whole-product
+restore, and product bundle export. Recovery mode labels itself here.
+(Provider key and test calls live in Settings since Phase 3.)
 
 ## Surfaces
 
@@ -20,7 +21,9 @@ Settings since Phase 3.)
   trail records), **Modules** (search, layer filter, refresh; per-module
   layer chips, the layer record's last-commit line for writable
   modules, load errors/warnings/tools/hooks, fork provenance for
-  forked modules (0.81.0), and Remove for writable-layer modules), **Diagnostics** (v1's diagnostics page
+  forked modules (0.81.0), and Remove for writable-layer modules), **System** (L1 product release state, diffs, Apply on next start, defer,
+per-module Take shipped/reset, whole-product restore, export; the
+factory banner appears in explicit recovery), **Diagnostics** (v1's diagnostics page
   over the trail: stat cards — turns in view / stalled / holds / log
   records — an outcome filter, a tool/model search, a record-count
   selector, and per-turn rows with outcome badges, duration,

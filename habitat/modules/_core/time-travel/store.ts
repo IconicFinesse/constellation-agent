@@ -9,7 +9,8 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // actions. All record content renders via textContent.
 
 interface FileChange { status: 'A' | 'M' | 'D'; path: string }
-interface Entry { hash: string; ts: number; subject: string; files: FileChange[] }
+interface Entry { hash: string; ts: number; subject: string; files: FileChange[]; scope?: 'private' | 'system'; layerLabel?: string }
+type TimeScope = 'private' | 'system' | 'all';
 interface CommitDetail { hash: string; subject: string; files: string[]; diff: string }
 interface Preview { files: FileChange[]; diff: string; diffTruncated: boolean }
 
@@ -44,6 +45,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let page = 0;
   let filter = '';
   let selectedHash = '';
+  let scope: TimeScope = 'private';
+  const selectedScope = (e: Entry): 'private' | 'system' => e.scope ?? (scope === 'system' ? 'system' : 'private');
 
   const $ = <T extends Element = HTMLElement>(sel: string): T | null => root?.querySelector(sel) as T | null;
 
@@ -77,6 +80,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       timeRow.appendChild(h('span', 'tt-date', new Date(e.ts).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })));
       main.appendChild(timeRow);
       main.appendChild(h('span', 'tt-row-subject', e.subject));
+      main.appendChild(h('span', 'tt-pill more', e.layerLabel ?? (selectedScope(e) === 'system' ? 'System' : 'Private')));
       const pills = h('span', 'tt-pills');
       for (const f of e.files.slice(0, 6)) pills.appendChild(h('span', `tt-pill st-${f.status}`, f.path.split('/').pop() || f.path));
       if (e.files.length > 6) pills.appendChild(h('span', 'tt-pill more', `+${e.files.length - 6} more`));
@@ -185,7 +189,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const { card, close } = modal(`${e.hash} — ${e.subject}`);
     card.appendChild(h('p', 'muted', 'Loading the diff…'));
     try {
-      const res = await host.api.get<{ commit: CommitDetail }>(`/api/versioning/commit/${e.hash}`);
+      const res = await host.api.get<{ commit: CommitDetail }>(`/api/versioning/commit/${e.hash}?scope=${selectedScope(e)}`);
       card.querySelector('p')?.remove();
       card.appendChild(diffPre(res.commit.diff));
     } catch (err) {
@@ -210,9 +214,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
   async function openTravel(e: Entry): Promise<void> {
     const { card, close } = modal(`Travel to ${e.hash}?`);
-    card.appendChild(h('p', '', 'This hard-resets the writable layer to this commit. The head you leave behind is preserved, so you can travel forward again. Uncommitted changes are committed first, never silently eaten.'));
+    const chosen = selectedScope(e);
+    card.appendChild(h('p', '', `This hard-resets the ${chosen === 'system' ? 'editable product layer (L1)' : 'private L2 layer'} to this commit. The head you leave behind is preserved, so you can travel forward again. The other layer is never touched.`));
     try {
-      const res = await host.api.get<{ preview: Preview }>(`/api/versioning/preview-travel?hash=${e.hash}`);
+      const res = await host.api.get<{ preview: Preview }>(`/api/versioning/preview-travel?hash=${e.hash}&scope=${chosen}`);
       previewFiles(card, res.preview);
     } catch (err) {
       card.appendChild(h('p', 'tt-err', err instanceof Error ? err.message : 'preview failed'));
@@ -221,8 +226,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     modalButtons(card, 'Travel In Time', () => {
       void (async () => {
         try {
-          const r = await host.api.post<{ head: string; preservedHead: string | null }>('/api/versioning/travel', { hash: e.hash });
-          if (r.preservedHead) localStorage.setItem('ca2-tt-preserved', r.preservedHead);
+          const r = await host.api.post<{ head: string; preservedHead: string | null }>('/api/versioning/travel', { hash: e.hash, scope: chosen });
+          if (r.preservedHead) { localStorage.setItem('ca2-tt-preserved', r.preservedHead); localStorage.setItem('ca2-tt-preserved-scope', chosen); }
           host.toast(`Travelled to ${r.head}.`, 'success');
           close();
           await load();
@@ -237,9 +242,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
   async function openRevert(e: Entry): Promise<void> {
     const { card, close } = modal(`Revert ${e.hash}?`);
+    const chosen = selectedScope(e);
     card.appendChild(h('p', '', 'This creates a new history point that undoes this commit’s changes. The original commit stays in the record.'));
     try {
-      const res = await host.api.get<{ preview: Preview }>(`/api/versioning/preview-revert?hash=${e.hash}`);
+      const res = await host.api.get<{ preview: Preview }>(`/api/versioning/preview-revert?hash=${e.hash}&scope=${chosen}`);
       previewFiles(card, res.preview);
     } catch (err) {
       card.appendChild(h('p', 'tt-err', err instanceof Error ? err.message : 'preview failed'));
@@ -248,7 +254,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     modalButtons(card, 'Revert Changes', () => {
       void (async () => {
         try {
-          const r = await host.api.post<{ head: string }>('/api/versioning/revert', { hash: e.hash });
+          const r = await host.api.post<{ head: string }>('/api/versioning/revert', { hash: e.hash, scope: chosen });
           host.toast(`Reverted as ${r.head}.`, 'success');
           close();
           await load();
@@ -271,19 +277,21 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const banner = $('[data-role="banner"]');
     if (!banner) return;
     const preserved = localStorage.getItem('ca2-tt-preserved');
+    const preservedScope = localStorage.getItem('ca2-tt-preserved-scope') === 'system' ? 'system' : 'private';
     banner.innerHTML = '';
     if (!preserved) { banner.hidden = true; return; }
     banner.hidden = false;
     banner.append(
       icon('history'),
-      h('span', '', `You have travelled. The head you left is preserved at ${preserved}.`),
+      h('span', '', `You have travelled. The ${preservedScope === 'system' ? 'System' : 'Private'} head you left is preserved at ${preserved}.`),
     );
     const back = h('button', 'tt-btn primary', 'Return to the preserved head') as HTMLButtonElement;
     back.addEventListener('click', () => {
       void (async () => {
         try {
-          await host.api.post('/api/versioning/travel', { hash: preserved });
+          await host.api.post('/api/versioning/travel', { hash: preserved, scope: preservedScope });
           localStorage.removeItem('ca2-tt-preserved');
+          localStorage.removeItem('ca2-tt-preserved-scope');
           host.toast('Returned to the preserved head.', 'success');
           await load();
           paintBanner();
@@ -293,7 +301,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       })();
     });
     const dismiss = h('button', 'tt-btn', 'Dismiss') as HTMLButtonElement;
-    dismiss.addEventListener('click', () => { localStorage.removeItem('ca2-tt-preserved'); paintBanner(); });
+    dismiss.addEventListener('click', () => { localStorage.removeItem('ca2-tt-preserved'); localStorage.removeItem('ca2-tt-preserved-scope'); paintBanner(); });
     banner.append(back, dismiss);
   }
 
@@ -317,7 +325,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   }
 
   async function load(): Promise<void> {
-    const res = await host.api.get<{ entries: Entry[] }>('/api/versioning/log?detailed=1&limit=200');
+    const res = await host.api.get<{ entries: Entry[] }>(`/api/versioning/log?detailed=1&limit=200&scope=${scope}`);
     entries = res.entries;
     page = 0;
     if (selectedHash && !entries.some((e) => e.hash === selectedHash)) selectedHash = '';
@@ -329,6 +337,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       root = el;
       const filterInput = $<HTMLInputElement>('[data-role="filter"]');
       filterInput?.addEventListener('input', () => { filter = filterInput.value.trim(); page = 0; paintList(); });
+      const scopeSelect = $<HTMLSelectElement>('[data-role="scope"]');
+      scopeSelect?.addEventListener('change', () => { scope = scopeSelect.value as TimeScope; selectedHash = ''; filter = ''; void load(); });
       $('[data-role="refresh"]')?.addEventListener('click', () => void load());
       paintBanner();
       void load();

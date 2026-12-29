@@ -235,9 +235,11 @@ test('window wiring: the palette, the interception and the notes live in the shi
   for (let i = 0; i < 6; i++) {
     const mod = path.join(dir, 'modules', '_core', 'agent');
     if (fs.existsSync(path.join(mod, 'store.ts'))) {
-      const store = fs.readFileSync(path.join(mod, 'store.ts'), 'utf8');
+      const tsFiles = fs.readdirSync(mod).filter((f) => f.endsWith('.ts')).map((f) => fs.readFileSync(path.join(mod, f), 'utf8')).join('\n');
+      const store = tsFiles;
       const css = fs.readFileSync(path.join(mod, 'style.css'), 'utf8');
       assert.ok(store.includes('function attachCommandPalette('), 'palette function');
+      assert.ok(store.includes('.command-palette') || css.includes('.command-palette'), 'palette styles');
       assert.ok(store.includes('attachCommandPalette(this, input)') && store.includes('attachCommandPalette(surface, pillInput)'), 'attached to both composer inputs');
       assert.ok(store.includes("'/api/commands'"), 'catalog fetch');
       assert.ok(store.includes("if (command) payload.command = command;"), 'the command rides the chat payload');

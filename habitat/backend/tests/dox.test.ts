@@ -25,7 +25,7 @@ test('readChain walks root to target, nearest last, skipping gaps', () => {
   fs.mkdirSync(path.join(dir, 'spaces', 'den'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'spaces', 'den', 'AGENTS.md'), '# den rules\n');
   const chain = readChain(dir, ['spaces', 'den']);
-  assert.deepEqual(chain.map((d) => d.display), ['L1/AGENTS.md', 'L1/spaces/den/AGENTS.md']);
+  assert.deepEqual(chain.map((d) => d.display), ['L2/AGENTS.md', 'L2/spaces/den/AGENTS.md']);
   assert.match(chain[1].content, /den rules/);
   assert.deepEqual(readChain(tmp(), []), []);
 });
@@ -36,7 +36,7 @@ test('buildDoxContext carries the rail, adds situated docs, and stays bounded', 
   const plain = buildDoxContext({ dataDir: dir });
   assert.ok(plain);
   assert.match(plain!.text, /runs on DOX/);
-  assert.match(plain!.text, /L1\/AGENTS\.md/);
+  assert.match(plain!.text, /L2\/AGENTS\.md/);
 
   fs.mkdirSync(path.join(dir, 'spaces', 'den'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'spaces', 'den', 'AGENTS.md'), '# den rules\n');

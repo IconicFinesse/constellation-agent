@@ -1,6 +1,6 @@
 # Spaces and Widgets
 
-A **space** is a folder in the writable layer: `spaces/<id>/` holding
+A **space** is a folder in the private layer (L2): `spaces/<id>/` holding
 a `space.yaml` and a `widgets/` folder. Spaces are data, not modules —
 the Spaces module renders them; any module can contribute to them
 only through the spaces API.

@@ -1,0 +1,140 @@
+// One-shot L1/L2 boundary migration. Runs in a one-off container from the
+// NEW image against a STOPPED habitat volume; production never re-seeds
+// automatically on every boot. Creates the verified sparse product checkout,
+// preserves any live fork delta as a product commit, and only then detaches
+// the legacy modules/_core tree from the private layer.
+import * as fs from 'fs';
+import * as path from 'path';
+import { execFileSync } from 'child_process';
+import { SystemLayer, type SystemChange } from './system-layer';
+
+export interface MigrationResult {
+  already: boolean;
+  productCommit: string | null;
+  migratedModules: string[];
+  detachedPrivatePaths: number;
+}
+
+function walkFiles(root: string, rel = ''): string[] {
+  const out: string[] = [];
+  for (const e of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+    const p = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isSymbolicLink()) throw new Error(`legacy module contains a symlink; refusing migration: ${p}`);
+    if (e.isDirectory()) out.push(...walkFiles(root, p));
+    else if (e.isFile()) out.push(p);
+    else throw new Error(`legacy module contains an unsupported entry: ${p}`);
+  }
+  return out.sort();
+}
+
+function asText(buf: Buffer, rel: string): string {
+  const text = buf.toString('utf8');
+  if (!Buffer.from(text, 'utf8').equals(buf)) throw new Error(`legacy product file is not UTF-8 text: ${rel}`);
+  return text;
+}
+
+export async function migrateLayered(opts: {
+  dataDir: string;
+  factoryRoot: string;
+  validator?: (candidateRoot: string) => Promise<void>;
+  recovery?: boolean;
+}): Promise<MigrationResult> {
+  const { dataDir, factoryRoot } = opts;
+  const legacyRoot = path.join(dataDir, 'modules', '_core');
+  const systemRoot = path.join(dataDir, 'system');
+  if (fs.existsSync(systemRoot)) return { already: true, productCommit: null, migratedModules: [], detachedPrivatePaths: 0 };
+
+  const layer = new SystemLayer({ dataDir, factoryRoot, validator: opts.validator, recovery: opts.recovery });
+  let bootstrapped = false;
+  let detached = false;
+  let localCommit: string | null = null;
+  const migrated: string[] = [];
+  try {
+    const boot = await layer.bootstrap();
+    if (!boot.available || boot.state === 'error') throw new Error(boot.message ?? 'product bootstrap failed');
+    bootstrapped = true;
+    if (!layer.hasRepo()) throw new Error('product bootstrap did not create the system checkout');
+
+    const hasLegacy = fs.existsSync(legacyRoot);
+    if (hasLegacy) {
+      const legacyDirs = fs.readdirSync(legacyRoot, { withFileTypes: true });
+      if (legacyDirs.some((e) => !e.isDirectory())) throw new Error('unexpected non-directory entry inside legacy modules/_core; refusing migration');
+      for (const dir of legacyDirs.sort((a, b) => a.name.localeCompare(b.name))) {
+        const name = dir.name;
+        const oldDir = path.join(legacyRoot, name);
+        const productDir = path.join(layer.modulesRoot, '_core', name);
+        const oldFiles = walkFiles(oldDir).filter((p) => p !== '.forked.json');
+        const productFiles = fs.existsSync(productDir) ? walkFiles(productDir).filter((p) => p !== '.forked.json') : [];
+        const changes: SystemChange[] = [];
+        const oldSet = new Set(oldFiles);
+        const productSet = new Set(productFiles);
+        for (const rel of oldFiles) {
+          const oldBytes = fs.readFileSync(path.join(oldDir, rel));
+          const target = path.join(productDir, rel);
+          const current = productSet.has(rel) ? fs.readFileSync(target) : null;
+          if (!current || !current.equals(oldBytes)) {
+            changes.push({ path: `modules/_core/${name}/${rel}`, content: asText(oldBytes, `modules/_core/${name}/${rel}`) });
+          }
+        }
+        for (const rel of productFiles) {
+          if (!oldSet.has(rel)) changes.push({ path: `modules/_core/${name}/${rel}`, content: null });
+        }
+        if (changes.length) {
+          const out = await layer.editChangeset(changes, `layer migration: preserve local modules/_core/${name} content`);
+          localCommit = out.commit;
+        }
+        migrated.push(name);
+      }
+
+      // Only after every product commit is validated and live. The private
+      // repository keeps its ancestry and all private files untouched; its
+      // index drops product paths without creating a private commit.
+      let detachedCount = 0;
+      if (fs.existsSync(path.join(dataDir, '.git'))) {
+        const tracked = execFileSync('git', ['-C', dataDir, 'ls-files', '-z', '--', 'modules/_core'], { encoding: 'utf8' })
+          .split('\0').filter(Boolean);
+        detachedCount = tracked.length;
+        if (tracked.length) execFileSync('git', ['-C', dataDir, 'rm', '--cached', '--ignore-unmatch', '-q', '-r', '--', 'modules/_core']);
+      }
+      fs.rmSync(legacyRoot, { recursive: true, force: true });
+      detached = true;
+      return { already: false, productCommit: localCommit, migratedModules: migrated, detachedPrivatePaths: detachedCount };
+    }
+    return { already: false, productCommit: null, migratedModules: [], detachedPrivatePaths: 0 };
+  } catch (err) {
+    // Before touching the private layer, a failed migration removes only its
+    // own newly-created product checkout so a corrected retry starts clean.
+    if (bootstrapped && !detached) {
+      try { fs.rmSync(systemRoot, { recursive: true, force: true }); } catch { /* snapshot remains the recovery floor */ }
+    }
+    throw err;
+  }
+}
+
+if (require.main === module) {
+  const dataDir = process.env.DATA_DIR || '/l1';
+  const caRoot = process.env.CA_L0_DIR || '/opt/ca';
+  const factoryRoot = process.env.CA_FACTORY_DIR || path.join(caRoot, 'factory');
+  if (!fs.existsSync(path.join(factoryRoot, 'product-release.json'))) {
+    console.error(`migrate-layered: no factory release at ${factoryRoot}`);
+    process.exitCode = 1;
+  } else {
+    void (async () => {
+      const { ModuleHost } = await import('./modules');
+      const layer = new SystemLayer({ dataDir, factoryRoot });
+      const validator = async (candidateRoot: string): Promise<void> => {
+        const candidate = new ModuleHost({
+          imageRoot: path.join(factoryRoot, 'modules'),
+          productRoot: path.join(candidateRoot, 'modules'),
+          writableRoot: path.join(dataDir, 'modules'),
+          dataDir,
+          cacheDir: path.join(dataDir, '.module-cache'),
+        });
+        await candidate.validateAll();
+      };
+      const result = await migrateLayered({ dataDir, factoryRoot, validator });
+      if (result.already) console.log('layer migration: already migrated (/l1/system exists); nothing changed');
+      else console.log(`layer migration: complete — modules=${result.migratedModules.join(', ') || 'none'}, local_product_commit=${result.productCommit ?? 'none'}, private_index_paths_detached=${result.detachedPrivatePaths}`);
+    })().catch((err) => { console.error(`layer migration failed: ${err instanceof Error ? err.message : String(err)}`); process.exitCode = 1; });
+  }
+}

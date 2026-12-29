@@ -9,8 +9,9 @@ don't have:
 
 - There is **no delete verb for it anywhere** — not in the UI, not in
   the agent tools, not in the API.
-- Its layout lives in its own home, `dashboard/layout.json` in the
-  writable layer (a versioned tree), never inside the spaces tree.
+- Its layout lives in its own private home, `L2/dashboard/layout.json`
+  (a versioned tree), never inside the spaces tree. Defaults come from
+  product source `L1/starter/dashboard/layout.json`.
   Deleting every space leaves the homepage untouched.
 - Agent edits are **gated**; the user's edits happen in an explicit
   edit mode. Nothing rearranges the homepage casually.
@@ -22,8 +23,8 @@ module offers: declared in the module's manifest (`tiles:` — id,
 title, icon, and the spans it allows: 1, 2, or 4 grid columns) with
 its fragment at `ext/tiles/<id>.html` in the module. The fragment's
 root may carry `data-panel-store`, exactly like a seam panel, and its
-store mounts with the module's brokered API. Any module — image or
-writable layer — can offer tiles; a user module's tile is a peer of
+store mounts with the module's brokered API. Any module — shipped L1
+product source or private L2 — can offer tiles; a user module's tile is a peer of
 a core module's.
 
 The canvas packs tiles into a four-column grid with dense flow.
@@ -41,13 +42,15 @@ declares, instance ids are unique, and a type may be placed **at
 most once**. A tile whose module disappears renders as a named
 placeholder — never a hole — and its placement stays in the record.
 
-The **starter layout** (the pre-makeover dashboard re-expressed as
-tiles) is seeded once, when a habitat has no layout yet. After that
-the record belongs to the user: no upgrade ever rewrites it. Every
-write — the user's Save, an agent tool, a restore — is a versioning
-commit, so Time Travel holds the homepage's whole history, and the
-edit mode's *Restore starter* is itself just a write that Time
-Travel can undo.
+The **starter layout** lives in product source at
+`L1/starter/dashboard/layout.json`. It is seeded once, when a habitat
+has no private layout yet. After that the record belongs to the user:
+no upgrade ever rewrites it. Editing the product starter changes the
+default for future private layouts, never an existing one. The
+dashboard's *Restore starter* copies the active product starter into
+the private record as an ordinary versioned write. Every write — the
+user's Save, an agent tool, a restore — is a private versioning commit,
+so Time Travel holds the homepage's whole history and can undo it.
 
 ## Editing
 

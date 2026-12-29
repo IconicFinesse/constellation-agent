@@ -7,11 +7,11 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // renders what the surface returns and sends mutations back through
 // it. File contents render via textContent only.
 //
-// Two layers (Filesystem Layout Fix, 2026-12-17): paths are display
-// paths — '' is the virtual root (L0 + L1), 'L1…' is the writable
-// layer (the manager's home), 'L0…' is the system layer, browsable
-// and readable but READ-ONLY here: no create/rename/cut/delete/paste
-// affordances, and the editor opens read-only with a marker.
+// Three layers: paths are display paths — '' is the virtual root, L2 is
+// the private writable home (the manager's default), L1 is editable
+// product source (single-file save/delete route through validation;
+// structural operations stay in the private layer), and L0 is the
+// read-only factory seed, browsable but never written.
 
 interface FileEntry { name: string; dir: boolean; size: number }
 interface Listing { path: string; entries: FileEntry[] }
@@ -47,6 +47,8 @@ function iconFor(e: FileEntry): string {
 function join(dir: string, name: string): string { return dir ? `${dir}/${name}` : name; }
 function parentOf(p: string): string { const i = p.lastIndexOf('/'); return i >= 0 ? p.slice(0, i) : ''; }
 function inL0(p: string): boolean { return p === 'L0' || p.startsWith('L0/'); }
+function inL1(p: string): boolean { return p === 'L1' || p.startsWith('L1/'); }
+function inL2(p: string): boolean { return p === 'L2' || p.startsWith('L2/'); }
 function displayPath(p: string): string { return p === '' ? '/' : `${p}/`; }
 
 interface Clipboard { mode: 'copy' | 'cut'; paths: string[] }
@@ -61,7 +63,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let noticeEl: El | null = null;
   let dialogBack: El | null = null;
 
-  let cwd = 'L1';
+  let cwd = 'L2';
   let entries: FileEntry[] = [];
   let selected = new Set<string>();
   let clipboard: Clipboard | null = null;
@@ -84,7 +86,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (listEl) {
       listEl.innerHTML = '';
       const loading = h('div', 'files-state');
-      loading.append(h('div', 'files-state-tile', ''), h('p', 'files-state-title', 'Loading folder…'), h('p', 'muted', dir === '' ? 'Reading the layers.' : inL0(dir) ? 'Reading the system layer.' : 'Reading the writable layer.'));
+      loading.append(h('div', 'files-state-tile', ''), h('p', 'files-state-title', 'Loading folder…'), h('p', 'muted', dir === '' ? 'Reading the layers.' : inL0(dir) ? 'Reading the factory seed.' : inL1(dir) ? 'Reading editable product source.' : 'Reading the private layer.'));
       loading.querySelector('.files-state-tile')!.appendChild(icon('folder_open'));
       listEl.appendChild(loading);
     }
@@ -110,12 +112,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     paintChrome();
   }
 
-  // Create affordances exist only inside L1 — never at the virtual
-  // root, never in read-only L0.
+  // Create affordances exist only inside private L2.
   let newFileBtn: El | null = null;
   let newFolderBtn: El | null = null;
   function paintChrome(): void {
-    const canCreate = cwd !== '' && !inL0(cwd);
+    const canCreate = inL2(cwd);
     if (newFileBtn) (newFileBtn as HTMLElement).hidden = !canCreate;
     if (newFolderBtn) (newFolderBtn as HTMLElement).hidden = !canCreate;
   }
@@ -203,9 +204,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     item('Open', 'open_in_new', () => void activate(e));
     if (cwd === '') { anchor.parentElement?.appendChild(menu); openMenuEl = menu; setTimeout(() => document.addEventListener('click', closeMenu, { once: true }), 0); return; }
     if (!e.dir) item(inL0(rel) ? 'View' : 'Edit', 'edit', () => void openEditor(rel));
-    if (!inL0(rel)) item('Rename', 'drive_file_rename_outline', () => openRename(e));
+    if (inL2(rel)) item('Rename', 'drive_file_rename_outline', () => openRename(e));
     item('Copy', 'content_copy', () => { clipboard = { mode: 'copy', paths: [rel] }; paintBars(); });
-    if (!inL0(rel)) item('Cut', 'content_cut', () => { clipboard = { mode: 'cut', paths: [rel] }; paintBars(); });
+    if (inL2(rel)) item('Cut', 'content_cut', () => { clipboard = { mode: 'cut', paths: [rel] }; paintBars(); });
     item('Download', 'download', () => void download(rel, e));
     if (!inL0(rel)) item('Delete', 'delete', () => openDelete([rel]));
     anchor.parentElement?.appendChild(menu);
@@ -228,9 +229,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       if (clipboard) {
         clipBar.hidden = false;
         clipBar.append(h('span', '', `${clipboard.mode === 'copy' ? 'Copying' : 'Cutting'} ${clipboard.paths.length} item${clipboard.paths.length === 1 ? '' : 's'}`));
-        // Paste lands in the CURRENT folder, so it is offered only
-        // where writes live: inside L1.
-        if (cwd !== '' && !inL0(cwd)) clipBar.appendChild(btn('Paste here', () => void paste()));
+        // Paste lands in a private L2 folder; copying out of L0/L1 reads
+        // source and writes private state.
+        if (inL2(cwd)) clipBar.appendChild(btn('Paste here', () => void paste()));
         clipBar.appendChild(btn('Cancel', () => { clipboard = null; paintBars(); }));
       } else clipBar.hidden = true;
     }
@@ -243,12 +244,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
           btn('Select all', () => { selected = new Set(entries.map((e) => e.name)); paint(); paintBars(); }),
           btn('Copy', () => { clipboard = { mode: 'copy', paths: [...selected].map((n) => join(cwd, n)) }; paintBars(); }),
         );
-        if (!inL0(cwd)) {
-          selBar.append(
-            btn('Cut', () => { clipboard = { mode: 'cut', paths: [...selected].map((n) => join(cwd, n)) }; paintBars(); }),
-            btn('Delete', () => openDelete([...selected].map((n) => join(cwd, n)))),
-          );
+        if (inL2(cwd)) {
+          selBar.append(btn('Cut', () => { clipboard = { mode: 'cut', paths: [...selected].map((n) => join(cwd, n)) }; paintBars(); }));
         }
+        if (!inL0(cwd)) selBar.appendChild(btn('Delete', () => openDelete([...selected].map((n) => join(cwd, n)))));
         selBar.appendChild(btn('Clear', () => { selected = new Set(); paint(); paintBars(); }));
       } else selBar.hidden = true;
     }
@@ -260,7 +259,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   }
 
   async function paste(): Promise<void> {
-    if (!clipboard || cwd === '' || inL0(cwd)) return;
+    if (!clipboard || !inL2(cwd)) return;
     try {
       if (clipboard.mode === 'copy') {
         await host.api.post('/api/files/copy', { from: clipboard.paths, toDir: cwd });
@@ -341,7 +340,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
   function openDelete(paths: string[]): void {
     const { card, close } = dialog(`Delete ${paths.length} item${paths.length === 1 ? '' : 's'}?`);
-    card.appendChild(h('p', 'muted', 'This deletes the files from the writable layer. Tracked trees keep the deletion in their history.'));
+    card.appendChild(h('p', 'muted', 'This deletes the selected files. Private L2 history or the validated product commit keeps a recoverable record.'));
     const list = h('ul', 'files-delete-list');
     for (const p of paths.slice(0, 12)) list.appendChild(h('li', '', p));
     if (paths.length > 12) list.appendChild(h('li', '', `…and ${paths.length - 12} more`));
@@ -385,7 +384,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (inL0(rel)) {
       // L0 ships in the image: the editor is a reader here.
       area.readOnly = true;
-      card.appendChild(h('p', 'muted', 'L0 is read-only — the system layer ships in the image. Copy the file into L1 to work on it.'));
+      card.appendChild(h('p', 'muted', 'L0 is read-only factory recovery — this file is not edited here. Copy it into private L2 to make a private module, or edit shipped product source in L1.'));
       card.appendChild(area);
       dialogButtons(card, 'Close', close, close);
       return;
@@ -394,9 +393,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     dialogButtons(card, 'Save', () => {
       void (async () => {
         try {
-          await host.api.post('/api/files/write', { path: rel, content: area.value });
+          const res = await host.api.post<{ commit?: string }>('/api/files/write', { path: rel, content: area.value });
           close();
-          notice(`Saved ${rel}.`);
+          notice(inL1(rel) ? `Saved ${rel} as validated product commit ${res.commit ?? ''}.` : `Saved ${rel}.`);
           await preview(rel);
         } catch (err) { notice(err instanceof Error ? err.message : 'save failed', 'error'); close(); }
       })();
@@ -419,7 +418,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       newFileBtn = el.querySelector('[data-role="new-file"]');
       newFolderBtn = el.querySelector('[data-role="new-folder"]');
       wire('up', () => { if (cwd) void open(parentOf(cwd)); });
-      wire('home', () => void open('L1'));
+      wire('home', () => void open('L2'));
       wire('refresh', () => void open(cwd, true));
       wire('new-file', () => openCreate('file'));
       wire('new-folder', () => openCreate('folder'));
@@ -444,7 +443,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
           if (e && cwd !== '') { if (selected.has(e.name)) selected.delete(e.name); else selected.add(e.name); paint(); paintBars(); }
         }
       });
-      void open('L1');
+      void open('L2');
     },
     unmount() {
       root = null; listEl = null; previewEl = null; pathInput = null;

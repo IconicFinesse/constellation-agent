@@ -1,10 +1,10 @@
 # Dashboard — module notes
 
-> **L1 fork** (2026-12-19) of `_core/dashboard` from `ca2-habitat 0.81.0`
-> (source hash in `.forked.json`). The fork stops tracking the shipped
-> module; diff against `L0/modules/_core/dashboard/` when the image moves.
-> The shipped notes below stand except where the L1 fork section at the
-> bottom overrides them.
+> **Product source** — this module's live fork is now part of the
+> shipped `_core/dashboard` baseline. It is edited in place at
+> `L1/modules/_core/dashboard/` through validated product changesets,
+> not forked or shadowed in private state. The sections below remain
+> its current contract; L0 is read-only recovery.
 
 ## Purpose
 

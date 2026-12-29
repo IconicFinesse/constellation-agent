@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { readLayout, writeLayout, tileRegistry, validateLayout, STARTER_LAYOUT, type DashboardLayout } from '../src/dashboard';
+import { readLayout, writeLayout, tileRegistry, validateLayout, starterLayout, type DashboardLayout } from '../src/dashboard';
 import { flushVersioning } from '../src/versioning';
 
 function tmpL2(): string {
@@ -27,8 +27,9 @@ const REG = tileRegistry([
 
 test('dashboard: first read seeds the starter layout; the seed is written once', async () => {
   const l2 = tmpL2();
+  const starter = starterLayout(l2);
   const first = readLayout(l2);
-  assert.deepEqual(first, STARTER_LAYOUT);
+  assert.deepEqual(first, starter);
   assert.ok(fs.existsSync(path.join(l2, 'dashboard', 'layout.json')));
   await flushVersioning();
   // A hand edit survives the next read — reads never rewrite.
@@ -38,7 +39,7 @@ test('dashboard: first read seeds the starter layout; the seed is written once',
 });
 
 test('dashboard: validation rejects unknown types, undeclared spans, duplicate instances', () => {
-  assert.equal(validateLayout(STARTER_LAYOUT, REG), null);
+  assert.equal(validateLayout(starterLayout(tmpL2()), REG), null);
   const unknown: DashboardLayout = { version: 1, tiles: [{ instance: 'x', type: '_core/nope:nope', span: 1 }] };
   assert.match(validateLayout(unknown, REG) ?? '', /not registered/);
   const badSpan: DashboardLayout = { version: 1, tiles: [{ instance: 'spaces', type: '_core/spaces:spaces', span: 2 }] };
@@ -70,7 +71,7 @@ test('dashboard tools: risk classes are as designed, mutations validate and pers
   const ctx = { dataDir: l2 };
   const get = byName.get('dashboard_get')!;
   const parsed = JSON.parse(String(await get.execute({}, ctx))) as { layout: DashboardLayout };
-  assert.equal(parsed.layout.tiles.length, STARTER_LAYOUT.tiles.length);
+  assert.equal(parsed.layout.tiles.length, starterLayout(l2).tiles.length);
   const add = byName.get('dashboard_add_tile')!;
   // skills is already in the starter layout — a second placement is refused.
   await assert.rejects(() => add.execute({ type: '_core/skills:skills' }, ctx), /already placed/);
@@ -102,37 +103,50 @@ test('dashboard: write → read round trip persists the layout', async () => {
   assert.deepEqual(readLayout(l2), layout);
 });
 
-test('files door: two layers — virtual root, L0 read-only, L1 writable', async () => {
+test('files door: three layers — virtual root, L0 read-only, L1 validated, L2 writable', async () => {
   const { listFiles, readFileText, writeFileText, createFolder, deletePaths, copyPaths, setL0Root } = await import('../src/files');
-  const l1 = tmpL2();
+  const l2 = tmpL2();
   const l0 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l0-'));
-  fs.mkdirSync(path.join(l0, 'modules'), { recursive: true });
-  fs.writeFileSync(path.join(l0, 'modules', 'shipped.md'), 'shipped');
+  fs.mkdirSync(path.join(l0, 'modules', '_core'), { recursive: true });
+  fs.mkdirSync(path.join(l0, 'authoring'), { recursive: true });
+  fs.writeFileSync(path.join(l0, 'modules', '_core', 'shipped.md'), 'shipped');
+  fs.writeFileSync(path.join(l0, 'authoring', 'kit.md'), 'kit');
   setL0Root(l0);
-  // Virtual root lists exactly the two layers.
-  const root = listFiles(l1, '');
-  assert.deepEqual(root?.entries.map((e) => e.name), ['L0', 'L1']);
+  fs.mkdirSync(path.join(l2, 'system', 'authoring'), { recursive: true });
+  fs.writeFileSync(path.join(l2, 'system', 'authoring', 'kit.md'), 'product kit');
+  // Virtual root lists exactly the three layers.
+  const root = listFiles(l2, '');
+  assert.deepEqual(root?.entries.map((e) => e.name), ['L0', 'L1', 'L2']);
   // L0 reads work.
-  assert.deepEqual(listFiles(l1, 'L0')?.entries.map((e) => e.name), ['modules']);
-  assert.equal((readFileText(l1, 'L0/modules/shipped.md') as { content?: string })?.content, 'shipped');
+  assert.deepEqual(listFiles(l2, 'L0')?.entries.map((e) => e.name), ['authoring', 'modules']);
+  assert.equal((readFileText(l2, 'L0/modules/_core/shipped.md') as { content?: string })?.content, 'shipped');
+  // L1 reads product source only; direct writes are refused for validation.
+  assert.equal((readFileText(l2, 'L1/authoring/kit.md') as { content?: string })?.content, 'product kit');
+  assert.equal(readFileText(l2, 'L1/profile.json'), null);
+  const l1Write = writeFileText(l2, 'L1/authoring/kit.md', 'x') as { ok: boolean; error?: string };
+  assert.equal(l1Write.ok, false);
+  assert.match(l1Write.error ?? '', /validated system changesets/);
   // Every L0 write verb refuses by name.
   for (const attempt of [
-    () => writeFileText(l1, 'L0/modules/new.md', 'x'),
-    () => createFolder(l1, 'L0/modules/newdir'),
-    () => deletePaths(l1, ['L0/modules/shipped.md']),
-    () => copyPaths(l1, ['L1/profile.json'], 'L0/modules'),
+    () => writeFileText(l2, 'L0/modules/new.md', 'x'),
+    () => createFolder(l2, 'L0/modules/newdir'),
+    () => deletePaths(l2, ['L0/modules/_core/shipped.md']),
+    () => copyPaths(l2, ['L2/profile.json'], 'L0/modules'),
   ]) {
     const r = attempt() as { ok: boolean; error?: string };
     assert.equal(r.ok, false);
     assert.match(r.error ?? '', /L0 is read-only/);
   }
-  // L1 writes work, bare and prefixed; copying OUT of L0 into L1 works.
-  assert.equal((writeFileText(l1, 'L1/brauk-note.md', 'hi') as { ok: boolean }).ok, true);
-  assert.equal((copyPaths(l1, ['L0/modules/shipped.md'], 'L1') as { ok: boolean }).ok, true);
-  assert.equal((readFileText(l1, 'shipped.md') as { content?: string })?.content, 'shipped');
-  // Cross-layer escapes still fail: L0/.. never reaches L1's files.
-  assert.equal(readFileText(l1, 'L0/../brauk-note.md'), null);
-  assert.equal(listFiles(l1, 'L1/../..'), null);
+  // L2 writes work, bare and prefixed; copying OUT of L0 into L2 works.
+  assert.equal((writeFileText(l2, 'L2/brauk-note.md', 'hi') as { ok: boolean }).ok, true);
+  assert.equal((copyPaths(l2, ['L0/modules/_core/shipped.md'], 'L2') as { ok: boolean }).ok, true);
+  assert.equal((readFileText(l2, 'shipped.md') as { content?: string })?.content, 'shipped');
+  // Reserved private machinery is invisible and unreachable via bare paths.
+  assert.equal(writeFileText(l2, 'system/authoring/kit.md', 'x').ok, false);
+  assert.equal(writeFileText(l2, '.service/auth.json', 'x').ok, false);
+  // Cross-layer escapes still fail: L0/.. never reaches L2's files.
+  assert.equal(readFileText(l2, 'L0/../brauk-note.md'), null);
+  assert.equal(listFiles(l2, 'L1/../..'), null);
   setL0Root('/opt/ca');
 });
 

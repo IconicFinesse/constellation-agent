@@ -1,6 +1,8 @@
 # _core/file-explorer — module notes
 
-The full file manager over the writable layer (Phase 3 Step 5 as a
+The full file manager over the three layers (L2 private default, L1
+editable product source, L0 read-only factory recovery; Phase 3 Step
+5 as a
 read-only browser; **Fidelity Step 7 restored the manager** per
 decision D-F-1, which reverses the Phase 3 read-only contract on
 Brauk's explicit call).
@@ -16,16 +18,13 @@ Brauk's explicit call).
   or fail; symlink escapes included, for writes as well as reads).
   This module renders what the surface returns — file contents via
   textContent only, never innerHTML.
-- **Two layers (Filesystem Layout Fix, 2026-12-17):** the door speaks
-  display paths — `''` is the virtual root (L0 + L1 entries), `L1/…`
-  the writable layer, `L0/…` the image's /opt/ca tree, READ-ONLY. The
-  manager lands on L1 (the home button's target), Up from a layer top
-  reaches the root, row sublines are full display paths (folders with
-  a trailing slash, v1's form), and in L0 / at the root the create,
-  rename, cut, delete, and paste affordances hide; the editor opens
-  read-only in L0 with a marker. Copying OUT of L0 into L1 is the one
-  cross-layer flow. The Files dashboard tile previews L1 (`panel.ts`
-  fetches `path=L1`).
+- **Three layers:** the door speaks display paths — `''` is the virtual
+  root, `L2/…` is private writable state and the manager's default home,
+  `L1/…` is editable product source, `L0/…` is read-only factory
+  recovery. Single product file saves/deletes route through validated
+  product changesets; create/rename/cut/paste are private L2 operations.
+  In L0 the editor is read-only with a marker; copy out to L2 is allowed.
+  The Files dashboard tile previews L2 (`panel.ts`).
 - Previews cap at 200 KB with a truncation note; binary files are
   named, never rendered. Downloads ride the broker's `api.download`.
 - **Parity form (visual-parity campaign Batch 10, 2026-12-17):** v1's

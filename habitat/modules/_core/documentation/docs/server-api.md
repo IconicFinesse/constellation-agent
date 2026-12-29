@@ -34,9 +34,9 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 | `/api/sessions` | GET | Session ids |
 | `/api/sessions/:id` | GET | One session's history |
 | `/api/sessions/:id/compact` | POST | Force compaction now (0.101.0) — runs compactHistory with the threshold bypassed; `{ ok, changed, note }` |
-| `/api/files` | GET | List a directory — paths are layer-prefixed (`L1/…`, `L0/…`); the empty path lists the two layers |
-| `/api/files/read` | GET | Read a text file, either layer (`?edit=1` for the 1 MB editor read) |
-| `/api/files/write` · `mkdir` · `rename` · `copy` · `delete` | POST | The file manager's writes — L1 only; L0 paths are refused as read-only (copying OUT of L0 into L1 is allowed) |
+| `/api/files` | GET | List a directory — paths are layer-prefixed (`L1/…` product, `L2/…` private, `L0/…` factory); empty lists all three |
+| `/api/files/read` | GET | Read a text file, any layer (`?edit=1` for the 1 MB editor read) |
+| `/api/files/write` · `delete` | POST | Private L2 writes stay direct; product L1 paths are routed through validated changesets; L0 is refused. Folder rename/copy/mkdir are L2 operations |
 | `/api/files/download` | GET | A file raw, or a folder as ZIP, either layer |
 | `/api/uploads` | POST | Chat attachments into `uploads/` |
 
@@ -59,7 +59,13 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/api/versioning/log` | GET | Commit list (`?detailed=1` adds per-commit files) |
-| `/api/versioning/commit/:hash` | GET | One commit's diff |
-| `/api/versioning/preview-travel` · `preview-revert` | GET | What an operation would change |
-| `/api/versioning/travel` · `revert` | POST | Execute, as admin actions |
+| `/api/versioning/log` | GET | Commit list (`?detailed=1` adds files; `?scope=private\|system\|all`) |
+| `/api/versioning/commit/:hash` | GET | One commit's diff (`?scope=`) |
+| `/api/versioning/preview-travel` · `preview-revert` | GET | What an operation would change (`?scope=`) |
+| `/api/versioning/travel` · `revert` | POST | Execute on one scope; system changes stage and validate first |
+| `/api/system/status` | GET | Product release/live/seeded state, changed paths, local commits, recovery |
+| `/api/system/diff` | GET | Release or local product diff (`?scope=release\|local&module=`) |
+| `/api/system/request-update` · `defer-update` | POST | Apply pending product release on next start, or keep local and defer it |
+| `/api/system/take-shipped` · `reset-module` | POST | Replace one `_core` module from the offered target, or reset to accepted |
+| `/api/system/reset-all` | POST | Recoverable product commit restoring all L1 trees to accepted |
+| `/api/system/export` | GET | Audited product git bundle download (no L2 data) |

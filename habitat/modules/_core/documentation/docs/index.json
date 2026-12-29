@@ -61,9 +61,15 @@
   },
   {
     "path": "docs/writable-layer.md",
-    "title": "The Writable Layer",
+    "title": "The Layers",
     "group": "How it works",
-    "description": "L1 and L2, the versioned trees, Time Travel, and backups"
+    "description": "L0 boot/recovery, editable L1 product source, private L2, updates and backups"
+  },
+  {
+    "path": "docs/system-layer.md",
+    "title": "The System Layer",
+    "group": "How it works",
+    "description": "Editable product modules, validated changesets, staged image updates, and recovery"
   },
   {
     "path": "docs/safety.md",

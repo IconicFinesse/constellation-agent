@@ -17,7 +17,8 @@ import { PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, ca
 import { getPreparedCompactor } from './compactor';
 import { loadSession, saveSessionAsync, savePromptSnapshotAsync, newSessionId, Session } from './sessions';
 import { AbortError, isAbortError } from './errors';
-import { ToolManifest, toolByName, toolsPayload, toolManifestDigest } from './tools';
+import { ToolManifest, toolByName, toolsPayload, toolManifestDigest, ToolContext } from './tools';
+import type { SystemLayer } from './system-layer';
 import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
 import { GateBroker } from './gate';
 import { runPromptHooks, runDispatchHooks } from './modules';
@@ -28,6 +29,7 @@ export type StreamChatFn = typeof streamChat;
 export interface TurnDeps {
   cfg: CaConfig;
   dataDir: string;
+  system?: SystemLayer;
   gate?: GateBroker;
   chatFn?: StreamChatFn;
   /** Phase 3: resolves a space's agent instructions for the transient
@@ -801,7 +803,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         if (pendingNudges.length > 4) pendingNudges.shift();
         steps.push({ kind: 'guard', ts: Date.now(), tool: p.tc.name, status: 'ok', note: verdict.note });
       }
-      const toolCtx = { dataDir: deps.dataDir, sessionId, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
+      const toolCtx: ToolContext = { dataDir: deps.dataDir, system: deps.system, sessionId, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
       const dispatchEvents: DispatchEvents = {
         onDispatchStart: (tool, callId, summary, argsText) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId, ...(summary ? { argsSummary: summary } : {}), ...(argsText !== undefined ? { args: argsText } : {}) }),
         onHold: (tool, callId, reason) => { req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },

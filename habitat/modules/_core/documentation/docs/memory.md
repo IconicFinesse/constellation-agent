@@ -1,7 +1,7 @@
 # Memory
 
 The agent's long-term memory is a set of plain files:
-`memory/*.include.md` in the writable layer. There is no database
+`memory/*.include.md` in the private layer. There is no database
 and no hidden store — what the files say is what the agent knows.
 
 ## How memory reaches a turn

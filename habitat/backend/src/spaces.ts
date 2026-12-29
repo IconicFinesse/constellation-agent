@@ -3,7 +3,7 @@ import path from 'node:path';
 import { parseYaml } from './yaml';
 import { noteChange } from './versioning';
 
-// Spaces (Phase 3 Step 1): a space is a FOLDER in the writable layer —
+// Spaces (Phase 3 Step 1): a space is a FOLDER in the private layer —
 // spaces/<id>/space.yaml + spaces/<id>/widgets/<wid>.yaml|.ts — identity
 // is the path, exactly as v1 had it. The backend keeps the index and the
 // write discipline; the spaces module (Step 2) renders. Space.yaml
@@ -262,76 +262,39 @@ export class SpacesStore {
   }
 }
 
+/** Locate the editable starter home in L1, or the dev-tree copy for tests. */
+function starterHomeDir(dataDir: string): string | null {
+  const candidates = [path.join(dataDir, 'system', 'starter', 'spaces', 'home')];
+  let up = __dirname;
+  for (let i = 0; i < 6; i++) {
+    candidates.push(path.join(up, 'starter', 'spaces', 'home'));
+    up = path.dirname(up);
+  }
+  return candidates.find((p) => fs.existsSync(path.join(p, 'widgets'))) ?? null;
+}
+
 /**
- * Seed the starter space when the layer has none, so the canvas is never
- * empty on a fresh habitat (Phase 3 Step 2). Idempotent; called from
- * main() only, never from createServer (tests build their own worlds).
+ * Seed the starter space when the layer has none. Source assets live in
+ * the editable product starter; existing private spaces are never changed.
  */
-const STARTER_CLOCK = `import { defineWidget } from 'ca:host';
-
-// The clock widget: plain DOM, a one-second tick, cleanup on unmount.
-export default defineWidget({
-  title: 'Clock',
-  mount(el, ctx) {
-    const line = document.createElement('div');
-    line.style.cssText = 'font-size:28px;font-weight:600;color:var(--color-ice)';
-    const sub = document.createElement('div');
-    sub.style.cssText = 'color:var(--color-text-secondary);font-size:12px';
-    el.append(line, sub);
-    const tick = () => {
-      const now = new Date();
-      line.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      sub.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  },
-});
-`;
-
-const STARTER_TRAIL = `import { defineWidget } from 'ca:host';
-
-// The trail widget: live data through the brokered API — the engine's
-// recent record, refreshed every 15 seconds.
-export default defineWidget({
-  title: 'Recent turns',
-  mount(el, ctx) {
-    const line = document.createElement('div');
-    line.style.cssText = 'color:var(--color-text-secondary);font-size:13px';
-    line.textContent = 'Loading the trail…';
-    el.append(line);
-    let live = true;
-    const load = async () => {
-      try {
-        const res = await ctx.host.api.get('/api/trail?limit=5') as { records?: { outcome: string | null; model: string }[] };
-        if (!live) return;
-        const records = res.records ?? [];
-        line.textContent = records.length
-          ? records.map((r) => r.outcome ?? 'in flight').join(' · ')
-          : 'No turns yet — say hello to the agent.';
-      } catch {
-        if (line) line.textContent = 'Trail unavailable.';
-      }
-    };
-    void load();
-    const timer = setInterval(load, 15000);
-    return () => { live = false; clearInterval(timer); };
-  },
-});
-`;
-
 export function ensureStarterSpace(dataDir: string): void {
   const store = new SpacesStore(dataDir);
   if (store.list().length > 0) return;
+  const src = starterHomeDir(dataDir);
+  if (!src) return;
   store.create('home', 'Home');
-  store.upsertWidget('home', 'welcome', 'yaml',
-    'title: "Welcome"\nbody: "This is your first space — a canvas of widgets. Drag widgets by their headers, resize them from the size menu, and add your own from the toolbar. Spaces are folders in the writable layer; everything here is a file."\n');
-  store.upsertWidget('home', 'clock', 'code', STARTER_CLOCK);
-  store.upsertWidget('home', 'trail', 'code', STARTER_TRAIL);
-  store.setLayout('home', {
-    welcome: { position: '0,0', size: '8x3' },
-    clock: { position: '8,0', size: '4x3' },
-    trail: { position: '0,3', size: '12x2' },
-  });
+  const widgetsDir = path.join(src, 'widgets');
+  for (const entry of fs.readdirSync(widgetsDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const ext = path.extname(entry.name);
+    if (ext !== '.yaml' && ext !== '.ts') continue;
+    const id = path.basename(entry.name, ext);
+    const content = fs.readFileSync(path.join(widgetsDir, entry.name), 'utf8');
+    store.upsertWidget('home', id, ext === '.yaml' ? 'yaml' : 'code', content);
+  }
+  const layoutFile = path.join(src, 'layout.json');
+  if (fs.existsSync(layoutFile)) {
+    const layout = JSON.parse(fs.readFileSync(layoutFile, 'utf8')) as Record<string, { position?: string; size?: string }>;
+    store.setLayout('home', layout as never);
+  }
 }

@@ -1,7 +1,7 @@
 # Authoring Modules
 
-The full authoring kit lives in the writable layer at
-`authoring/development/SKILL.md` — read it before creating or changing
+The full authoring kit lives in editable product source at
+`L1/authoring/development/SKILL.md` — read it before creating or changing
 a module. It is the contract's usability test: if the kit cannot be
 followed simply, the contract is wrong, not the author.
 
@@ -15,9 +15,11 @@ The short version:
    extension.
 5. Style with the visual kit's variables; prefix every selector with
    your module's name.
-6. Drop the folder into `modules/<author>/<name>/` in the writable
-   layer. It loads on the next scan — no rebuild, no restart — and
-   the change is committed to the layer's history automatically.
+6. Drop the folder into private `modules/<author>/<name>/` in L2, or
+   edit a shipped module in place at `L1/modules/_core/<name>/` through
+   a gated `system_edit` changeset. Private modules load on the next
+   scan; product changes validate and commit before activating. Shipped
+   modules are never copied into L2 as forks.
 
 ## Widgets
 

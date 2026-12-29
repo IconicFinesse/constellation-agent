@@ -1,7 +1,7 @@
 # Skills
 
 Skills are know-how as files: `skills/<name>/SKILL.md` in the
-writable layer, in the same format family as v1 — front matter
+private layer, in the same format family as v1 — front matter
 (`name`, `description`) over a markdown body that carries a
 procedure.
 

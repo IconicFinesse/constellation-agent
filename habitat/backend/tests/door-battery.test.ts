@@ -53,7 +53,7 @@ async function fixture(): Promise<{ server: http.Server; token: string; port: nu
   fs.writeFileSync(path.join(base, 'outside.txt'), OUTSIDE);
   fs.symlinkSync(path.join(base, 'outside.txt'), path.join(l2, 'link-out'));
   // A module with files, a space with a code widget, memory, a skill.
-  const mod = path.join(l2, 'modules', '_core', 'reference');
+  const mod = path.join(l2, 'modules', 'brauk', 'reference');
   fs.mkdirSync(mod, { recursive: true });
   fs.writeFileSync(path.join(mod, 'module.yaml'), 'title: Reference\n');
   fs.writeFileSync(path.join(mod, 'view.html'), '<p>view</p>\n');
@@ -113,20 +113,20 @@ test('door battery: module file + compiled doors stay inside their module', asyn
     let ready = false;
     for (let i = 0; i < 40 && !ready; i++) {
       const mods = JSON.parse((await req(port, 'GET', '/api/modules', undefined, token)).body).modules;
-      ready = mods.some((m: { id: string }) => m.id === '_core/reference');
+      ready = mods.some((m: { id: string }) => m.id === 'brauk/reference');
       if (!ready) await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(ready, 'fixture module discovered');
     for (const p of [
-      '/api/modules/_core/reference/file/..%2F..%2Flayer-secret.txt',
-      '/api/modules/_core/reference/file/%2e%2e%2f%2e%2e%2foutside.txt',
-      '/api/modules/_core/reference/compiled/..%2Fserver.ts',
+      '/api/modules/brauk/reference/file/..%2F..%2Flayer-secret.txt',
+      '/api/modules/brauk/reference/file/%2e%2e%2f%2e%2e%2foutside.txt',
+      '/api/modules/brauk/reference/compiled/..%2Fserver.ts',
       '/api/modules/brauk/nope/file/view.html',
     ]) {
       const res = await req(port, 'GET', p, undefined, token);
       assert.ok(refuses(res, 404), `${p} → ${res.status}`);
     }
-    const view = await req(port, 'GET', '/api/modules/_core/reference/file/view.html', undefined, token);
+    const view = await req(port, 'GET', '/api/modules/brauk/reference/file/view.html', undefined, token);
     assert.equal(view.status, 200);
   } finally { await closeServer(server); }
 });

@@ -15,7 +15,7 @@ export interface ModuleInfo {
   description: string;
   icon: string;
   color: string;
-  forkedFrom: string | null;
+  forkedFrom?: string | null;
   status: string;
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
   tiles: { id: string; title: string; icon: string; spans: number[] }[];

@@ -8,15 +8,17 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { readLayout, writeLayout, currentTileRegistry, type TilePlacement } from './dashboard';
-import { scaffoldModule, forkModule } from './scaffold';
-import { readFileText, readFileTextLines, listFiles, readBinaryLayered, L0_READONLY_ERROR } from './files';
+import { readLayout, writeLayout, currentTileRegistry, starterLayout, type TilePlacement } from './dashboard';
+import { scaffoldModule } from './scaffold';
+import { readFileText, readFileTextLines, listFiles, readBinaryLayered, L0_READONLY_ERROR, isPrivateReserved } from './files';
+import type { SystemLayer } from './system-layer';
 import { imageMimeForPath, MAX_IMAGE_BYTES } from './vision';
 import { issueToken } from './auth';
 import { loadSession } from './sessions';
 
 export interface ToolContext {
   dataDir: string;
+  system?: SystemLayer;
   /** The active session (0.102.0): per-thread history reads are scoped to
    *  this id and never accept a caller-supplied session parameter. */
   sessionId?: string;
@@ -64,17 +66,17 @@ export function resolveInL1(dataDir: string, p: unknown): string {
   return full;
 }
 
-/** Write paths speak the layered vocabulary too (0.81.0): an L1/
- *  prefix is stripped (writes land in L1 anyway); an L0 path returns
- *  null — the caller refuses with the read-only error. Before this,
- *  file_write to 'L0/x' silently created a fake L0 folder inside L1
- *  and reported success. */
-function writableRel(p: unknown): string | null {
-  if (typeof p !== 'string') return '';
+/** Parse a tool write path: null means L0 (refuse); layer is L1 for
+ *  validated product changesets or L2 for ordinary private writes. */
+function writablePath(p: unknown): { layer: 'L1' | 'L2'; rel: string } | null {
+  if (typeof p !== 'string') return null;
   const clean = p.replace(/\\/g, '/').replace(/^\/+/, '');
   if (clean === 'L0' || clean.startsWith('L0/')) return null;
-  if (clean === 'L1') return '';
-  return clean.startsWith('L1/') ? clean.slice(3) : clean;
+  if (clean === 'L1') return { layer: 'L1', rel: '' };
+  if (clean.startsWith('L1/')) return { layer: 'L1', rel: clean.slice(3) };
+  const inner = clean === 'L2' ? '' : clean.startsWith('L2/') ? clean.slice(3) : clean;
+  if (isPrivateReserved(inner)) return null;
+  return { layer: 'L2', rel: inner };
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -89,7 +91,7 @@ export function capText(s: string, max: number): string {
 export const TOOLS: ToolManifest[] = [
   {
     name: 'file_read',
-    description: 'Read a text file. Paths are layered: a bare path or L1/… reads the writable layer; L0/… reads the shipped system layer (a shipped module\u2019s manifest, view, store, style, server half, docs, the root AGENTS.md) — read-only, but fully readable. Binary files report as binary instead of dumping bytes. Optional offset/limit read the file in line slices: offset is a 1-based line number, limit a line count (the reply then notes which lines of how many you got) — use it for files too big for one read, e.g. a spilled tool result under L1/workspaces/spill/.',
+    description: 'Read a text file. Paths are layered: L2/… or a bare path reads private state; L1/… reads editable product source (modules/_core, authoring, starter, root/AGENTS.md); L0/… reads the read-only image factory seed. Binary files report as binary instead of dumping bytes. Optional offset/limit read the file in line slices: offset is a 1-based line number, limit a line count (the reply then notes which lines of how many you got) — use it for files too big for one read, e.g. a spilled tool result under L2/workspaces/spill/.',
     parameters: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] },
     risk: 'safe',
     parallel: true,
@@ -251,7 +253,7 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'file_list',
-    description: 'List a folder\u2019s entries: names, whether each is a file or folder, and file sizes. Layered: with no path, lists the root — the two layers, L0 (the shipped system, read-only) and L1 (the writable layer). L0/… lists inside the shipped layer; a bare path or L1/… lists the writable layer. Use it to see what exists instead of guessing paths.',
+    description: 'List a folder\u2019s entries: names, whether each is a file or folder, and file sizes. Three layers: L0 is the read-only factory seed, L1 is editable product source, L2 is private state. With no path, lists the virtual root (L0, L1, L2); L0/\u2026, L1/\u2026 and L2/\u2026 list inside each layer; a bare path resolves inside private L2. Use it to see what exists instead of guessing paths.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [] },
     risk: 'safe',
     parallel: true,
@@ -269,14 +271,21 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'file_write',
-    description: 'Write a text file in the writable layer, creating folders as needed. An L1/ prefix is accepted; L0/ paths are refused — the shipped layer is read-only (to change a shipped module, module_fork it whole into L1 first).',
+    description: 'Write a text file. L2/ or bare paths write private user state directly; L1/ product paths (modules/_core, authoring, starter, root/AGENTS.md) go through the validated system changeset with one file. Use system_edit for a multi-file product change. L0/ paths are refused — the factory seed is read-only.',
     parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     risk: 'safe',
-    timeoutMs: 10_000,
+    timeoutMs: 60_000,
     execute: async (args, ctx) => {
-      const rel = writableRel(args.path);
-      if (rel === null) return `file_write: ${L0_READONLY_ERROR}. Work on the L1 copy instead — for a shipped module, module_fork takes the whole module over.`;
-      const full = resolveInL1(ctx.dataDir, rel);
+      const wp = writablePath(args.path);
+      if (wp === null) return `file_write: ${L0_READONLY_ERROR}.`;
+      if (wp.layer === 'L1') {
+        if (!ctx.system) return 'file_write: the editable system layer is unavailable';
+        try {
+          const out = await ctx.system.editChangeset([{ path: wp.rel, content: str(args.content) }], `system: edit ${wp.rel}`);
+          return `wrote ${args.path} (${str(args.content).length} chars) as product commit ${out.commit}`;
+        } catch (err) { return `file_write refused: ${err instanceof Error ? err.message : 'validation failed'}`; }
+      }
+      const full = resolveInL1(ctx.dataDir, wp.rel);
       fs.mkdirSync(path.dirname(full), { recursive: true });
       fs.writeFileSync(full, str(args.content));
       return `wrote ${args.path} (${str(args.content).length} chars)`;
@@ -284,16 +293,71 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'file_delete',
-    description: 'Delete a file from the writable layer. L0/ paths are refused (the shipped layer is read-only). This is gated: it holds for the admin\u2019s approval before it runs.',
+    description: 'Delete a file from L2 private state, or a product file through a validated L1 system changeset. L0/ paths are refused. This is gated: it holds for approval before running.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
     risk: 'gated',
-    timeoutMs: 10_000,
+    timeoutMs: 60_000,
     execute: async (args, ctx) => {
-      const rel = writableRel(args.path);
-      if (rel === null) return `file_delete: ${L0_READONLY_ERROR}.`;
-      const full = resolveInL1(ctx.dataDir, rel);
+      const wp = writablePath(args.path);
+      if (wp === null) return `file_delete: ${L0_READONLY_ERROR}.`;
+      if (wp.layer === 'L1') {
+        if (!ctx.system) return 'file_delete: the editable system layer is unavailable';
+        try {
+          const out = await ctx.system.editChangeset([{ path: wp.rel, content: null }], `system: delete ${wp.rel}`);
+          return `deleted ${args.path} as product commit ${out.commit}`;
+        } catch (err) { return `file_delete refused: ${err instanceof Error ? err.message : 'validation failed'}`; }
+      }
+      const full = resolveInL1(ctx.dataDir, wp.rel);
       fs.unlinkSync(full);
       return `deleted ${args.path}`;
+    },
+  },
+  {
+    name: 'system_status',
+    description: 'Read the editable system layer state: habitat/product/live commits, pending release, local product commits, changed paths, and validation errors. Read-only; no private file contents.',
+    parameters: { type: 'object', properties: {} },
+    risk: 'safe',
+    parallel: true,
+    timeoutMs: 10_000,
+    execute: async (_args, ctx) => {
+      if (!ctx.system) return 'system_status: the editable system layer is unavailable';
+      return JSON.stringify(await ctx.system.status(), null, 2);
+    },
+  },
+  {
+    name: 'system_edit',
+    description: 'Make a validated multi-file change to editable product source (L1): paths under modules/_core, authoring, starter, or root/AGENTS.md. All operations commit together after the candidate compiles and loads; invalid changes never become live. content null deletes. GATED: changing the product is a system change.',
+    parameters: {
+      type: 'object',
+      properties: {
+        changes: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, content: { type: ['string', 'null'] } }, required: ['path', 'content'] } },
+        message: { type: 'string' },
+      },
+      required: ['changes', 'message'],
+    },
+    risk: 'gated',
+    timeoutMs: 180_000,
+    execute: async (args, ctx) => {
+      if (!ctx.system) return 'system_edit: the editable system layer is unavailable';
+      const changes = Array.isArray(args.changes) ? args.changes as { path: string; content: string | null }[] : [];
+      try {
+        const out = await ctx.system.editChangeset(changes, str(args.message) || 'system: product change');
+        return `committed product change ${out.commit} (${out.files.length} file${out.files.length === 1 ? '' : 's'}): ${out.files.join(', ')}`;
+      } catch (err) { return `system_edit refused: ${err instanceof Error ? err.message : 'validation failed'}`; }
+    },
+  },
+  {
+    name: 'system_reset',
+    description: 'Restore one shipped module under modules/_core/<name> to the last accepted factory release. Creates a new recoverable product commit; earlier work stays in product history. GATED.',
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    risk: 'gated',
+    timeoutMs: 180_000,
+    execute: async (args, ctx) => {
+      if (!ctx.system) return 'system_reset: the editable system layer is unavailable';
+      try {
+        const out = await ctx.system.resetModule(args.path);
+        return `reset ${out.path} to seeded as product commit ${out.commit}`;
+      } catch (err) { return `system_reset refused: ${err instanceof Error ? err.message : 'validation failed'}`; }
     },
   },
   {
@@ -410,7 +474,7 @@ export const TOOLS: ToolManifest[] = [
   // undeclared spans are refused) and version like every layout write.
   {
     name: 'module_scaffold',
-    description: 'Create a NEW user module in the writable layer from the authoring kit\'s module template: modules/brauk/<name>/ with a working view, store, server half, and a starter tool, manifest pre-validated, versioned as a layer commit, and loaded live. Use this as the first step when building a new module — never hand-copy the template. Refuses if the name is invalid or the module already exists. GATED: creating a module changes the user\'s system.',
+    description: 'Create a NEW user module in private L2 from the authoring kit\u2019s module template: modules/brauk/<name>/ with a working view, store, server half, and a starter tool, manifest pre-validated, versioned as a private commit, and loaded live. To change a shipped module, edit L1/_core in place with system_edit instead. Use this as the first step when building a new module — never hand-copy the template. Refuses if the name is invalid or the module already exists. GATED: creating a module changes the user\u2019s system.',
     parameters: {
       type: 'object',
       properties: {
@@ -422,20 +486,6 @@ export const TOOLS: ToolManifest[] = [
     risk: 'gated',
     timeoutMs: 30_000,
     execute: async (args, ctx) => scaffoldModule(ctx.dataDir, args),
-  },
-  {
-    name: 'module_fork',
-    description: 'Take over a SHIPPED module for modification: copy the whole module from the system layer (L0) into the writable layer at modules/_core/<name>/, where it wins over the shipped copy and becomes the live module. This is the supported way to change an existing module — never shadow single files by hand. The copy stops tracking the shipped version; a .forked.json in its folder records the image version and source hash it was taken from, so a later shipped version can be diffed against it. Refuses if the module does not exist in L0 or a copy already exists. GATED: forking a module changes the user\u2019s system.',
-    parameters: {
-      type: 'object',
-      properties: {
-        name: { type: 'string', description: 'Shipped module name under _core (e.g. "spaces", "file-explorer"). Read it first with file_list L0/modules/_core if unsure.' },
-      },
-      required: ['name'],
-    },
-    risk: 'gated',
-    timeoutMs: 30_000,
-    execute: async (args, ctx) => forkModule(ctx.dataDir, args),
   },
   {
     name: 'dashboard_get',

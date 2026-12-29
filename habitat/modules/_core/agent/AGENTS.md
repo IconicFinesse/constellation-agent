@@ -1,10 +1,10 @@
 # Agent — module notes
 
-> **L1 fork** (2026-12-19) of `_core/agent` from `ca2-habitat 0.81.0`
-> (source hash in `.forked.json`). The fork stops tracking the shipped
-> module; diff against `L0/modules/_core/agent/` when the image moves.
-> The shipped notes below stand; the L1 fork sections at the bottom are
-> what changed in this copy.
+> **Product source** — this module's live fork is now part of the
+> shipped `_core/agent` baseline. It is edited in place at
+> `L1/modules/_core/agent/` through validated product changesets, not
+> forked or shadowed in private state. The L1 sections below remain
+> its current contract; L0 is read-only recovery.
 
 ## Purpose
 

@@ -164,10 +164,6 @@ export interface ModuleInfo {
   icon: string;
   color: string;
   layers: string[];
-  /** When a shipped module has been forked into the writable layer
-   *  (module_fork, 0.81.0), the image version the copy was taken
-   *  from, read from its .forked.json provenance record. */
-  forkedFrom: string | null;
   status: 'loaded' | 'error' | 'no-manifest';
   loadError: string | null;
   warnings: string[];
@@ -193,6 +189,10 @@ interface LoadedModule {
 
 export interface HostOptions {
   imageRoot: string;
+  /** Editable product modules (`<dataDir>/system/modules`) when the
+   *  system layer is bootstrapped. Product `_core` wins over image. */
+  productRoot?: string;
+  /** Private user modules (`<dataDir>/modules`); never owns `_core`. */
   writableRoot: string;
   dataDir: string;
   cacheDir: string;
@@ -210,9 +210,13 @@ export class ModuleHost {
 
   listModules(): ModuleInfo[] { return this.infos; }
 
-  /** Resolve one file of a module per-file across the roots (writable wins). */
+  /** Resolve one module file per-file across the roots that may own it. */
   resolveFile(author: string, name: string, rel: string): { file: string; layer: string } | null {
-    for (const [layer, root] of [['writable', this.opts.writableRoot], ['image', this.opts.imageRoot]] as const) {
+    const roots: [string, string][] = [];
+    if (author !== '_core') roots.push(['writable', this.opts.writableRoot]);
+    if (this.opts.productRoot) roots.push(['system', this.opts.productRoot]);
+    roots.push(['image', this.opts.imageRoot]);
+    for (const [layer, root] of roots) {
       try {
         const full = resolveInside(path.join(root, author, name), rel);
         if (fs.existsSync(full) && fs.statSync(full).isFile()) return { file: full, layer };
@@ -221,13 +225,18 @@ export class ModuleHost {
     return null;
   }
 
-  async scan(): Promise<ModuleInfo[]> {
+  async scan(commit = true): Promise<ModuleInfo[]> {
     const found = new Map<string, { author: string; name: string; layers: string[] }>();
-    for (const [layer, root] of [['image', this.opts.imageRoot], ['writable', this.opts.writableRoot]] as const) {
+    const roots: [string, string][] = [['image', this.opts.imageRoot]];
+    if (this.opts.productRoot) roots.push(['system', this.opts.productRoot]);
+    roots.push(['writable', this.opts.writableRoot]);
+    for (const [layer, root] of roots) {
       let authors: string[] = [];
       try { authors = fs.readdirSync(root); } catch { continue; }
       for (const author of authors) {
         if (!AUTHOR_RE.test(author)) continue;
+        // `_core` is product-owned: a private folder of that author never registers.
+        if (layer === 'writable' && author === '_core') continue;
         let names: string[] = [];
         try { names = fs.readdirSync(path.join(root, author)); } catch { continue; }
         for (const name of names) {
@@ -252,27 +261,54 @@ export class ModuleHost {
     }
     this.modules = next;
     this.infos = infos;
-    setModuleTools(allToolManifests);
+    if (commit) setModuleTools(allToolManifests);
     return infos;
+  }
+
+  /** Release/edit activation gate: scan a candidate root set and compile
+   *  every server half plus every browser store source it can identify.
+   *  Throws before anything is promoted when a module cannot load. */
+  async validateAll(): Promise<void> {
+    const infos = await this.scan(false);
+    const errors = infos.filter((i) => i.status === 'error').map((i) => `${i.id}: ${i.loadError ?? 'load failed'}`);
+    if (errors.length) throw new Error(`module validation failed: ${errors.slice(0, 4).join('; ')}`);
+    for (const info of infos) {
+      const loaded = this.modules.get(info.id);
+      const manifest = loaded?.manifest;
+      if (!manifest) continue;
+      if (manifest.store) {
+        try { await this.compileEntry(info.author, info.name, manifest.store, 'store'); }
+        catch (err) { errors.push(`${info.id}: ${err instanceof Error ? err.message.split('\n')[0] : 'store compile failed'}`); }
+      }
+      // Panel stores are standalone .ts files served by compiledStoreFile;
+      // compile every other host-side source so broken declared panels fail
+      // activation rather than appearing as a 404 later.
+      const seen = new Set<string>();
+      const roots = [this.opts.productRoot, this.opts.imageRoot, this.opts.writableRoot].filter(Boolean) as string[];
+      for (const root of roots) {
+        let files: string[] = [];
+        try { files = fs.readdirSync(path.join(root, info.author, info.name)); } catch { continue; }
+        for (const f of files) {
+          if (!f.endsWith('.ts') || f === manifest.server || f === manifest.store || seen.has(f)) continue;
+          seen.add(f);
+          let src = '';
+          try { src = fs.readFileSync(path.join(root, info.author, info.name, f), 'utf8'); } catch { continue; }
+          if (src.includes("'ca:broker'") || src.includes('"ca:broker"')) continue;
+          try { await this.compileEntry(info.author, info.name, f, 'store'); }
+          catch (err) { errors.push(`${info.id}/${f}: ${err instanceof Error ? err.message.split('\n')[0] : 'store compile failed'}`); }
+        }
+      }
+    }
+    if (errors.length) throw new Error(`module validation failed: ${errors.slice(0, 4).join('; ')}`);
   }
 
   private async loadModule(author: string, name: string, layers: string[]): Promise<LoadedModule> {
     const id = `${author}/${name}`;
     const info: ModuleInfo = {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
-      forkedFrom: null,
       status: 'loaded', loadError: null, warnings: [], tools: [], tiles: [], hooks: [],
       surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null, contributions: [],
     };
-    // Fork provenance (0.81.0): a writable copy of a shipped module
-    // carries .forked.json; surfacing its origin here is what lets
-    // the Admin tab (and the agent) tell a takeover from a shadow.
-    if (layers.includes('image') && layers.includes('writable')) {
-      try {
-        const rec = JSON.parse(fs.readFileSync(path.join(this.opts.writableRoot, author, name, '.forked.json'), 'utf8')) as { fromImage?: unknown };
-        if (typeof rec.fromImage === 'string' && rec.fromImage) info.forkedFrom = rec.fromImage;
-      } catch { /* no provenance record — an ordinary module */ }
-    }
     const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
     const toolManifests: ToolManifest[] = [];
     const empty: LoadedModule = { info, manifest: null, toolManifests, hooks };
@@ -365,7 +401,10 @@ export class ModuleHost {
    *  merged per-file (writable shadows image), sorted by path. */
   private listContributions(author: string, name: string): { seam: string; path: string }[] {
     const byRel = new Map<string, { seam: string; path: string }>();
-    for (const root of [this.opts.imageRoot, this.opts.writableRoot]) {
+    const contribRoots = [this.opts.imageRoot];
+    if (this.opts.productRoot) contribRoots.push(this.opts.productRoot);
+    contribRoots.push(this.opts.writableRoot);
+    for (const root of contribRoots) {
       const base = path.join(root, author, name, 'ext', 'html');
       let seams: string[] = [];
       try { seams = fs.readdirSync(base); } catch { continue; }
@@ -490,14 +529,23 @@ export class ModuleHost {
     // Collect the module's TS sources from BOTH roots (per-file shadowing
     // applies to sources too); hash them for the cache key.
     const sources = new Map<string, string>();
-    for (const root of [this.opts.imageRoot, this.opts.writableRoot]) {
+    const sourceRoots = [this.opts.imageRoot];
+    if (this.opts.productRoot) sourceRoots.push(this.opts.productRoot);
+    sourceRoots.push(this.opts.writableRoot);
+    for (const root of sourceRoots) {
       const dir = path.join(root, author, name);
       let files: string[] = [];
       try { files = fs.readdirSync(dir); } catch { continue; }
       for (const f of files) if (f.endsWith('.ts')) sources.set(f, fs.readFileSync(path.join(dir, f), 'utf8'));
     }
+    const { tsc, dts, hostDts } = this.compilerPaths();
     const hash = crypto.createHash('sha256');
     for (const [f, content] of [...sources.entries()].sort()) hash.update(f + '\0' + content + '\0');
+    // Host contracts and compiler identity are part of the output key:
+    // an image update can change them without changing module source.
+    hash.update('host\0' + fs.readFileSync(hostDts));
+    hash.update('broker\0' + fs.readFileSync(dts));
+    try { hash.update('tsc\0' + fs.readFileSync(path.join(path.dirname(tsc), '..', 'package.json'), 'utf8')); } catch { /* version absent */ }
     const cacheDir = path.join(this.opts.cacheDir, `${author}__${name}`, `${mode}-${hash.digest('hex').slice(0, 16)}`);
     const entryName = path.basename(entryRel).replace(/\.ts$/, '.js');
     const entryOut = path.join(cacheDir, 'out', entryName);
@@ -508,7 +556,6 @@ export class ModuleHost {
     const stage = path.join(cacheDir, 'src');
     fs.mkdirSync(stage, { recursive: true });
     for (const [f, content] of sources) fs.writeFileSync(path.join(stage, f), content);
-    const { tsc, dts, hostDts } = this.compilerPaths();
     const tsconfig = {
       compilerOptions: {
         module: mode === 'server' ? 'commonjs' : 'esnext', target: 'es2022', moduleResolution: 'node',

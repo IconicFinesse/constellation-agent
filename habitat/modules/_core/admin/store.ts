@@ -38,7 +38,8 @@ function relTime(ts: number): string {
 
 interface Health { ok: boolean; image: string; phase: number; phaseLabel?: string; step: number; authConfigured: boolean }
 interface Provider { configured: boolean; host: string; model: string }
-interface ModInfo { id: string; author: string; name: string; title: string; status: string; layers: string[]; forkedFrom: string | null; loadError: string | null; warnings: string[]; tools: { name: string; handled: boolean }[]; hooks: string[] }
+interface ModInfo { id: string; author: string; name: string; title: string; status: string; layers: string[]; loadError: string | null; warnings: string[]; tools: { name: string; handled: boolean }[]; hooks: string[] }
+interface SystemStatus { available: boolean; version: string; recovery: boolean; seededCommit: string | null; liveCommit: string | null; targetCommit: string | null; state: string; action?: string; message: string | null; localCommits: number; changedPaths: string[]; releaseChangedPaths: string[] }
 interface ChatMsg { role: string; content: string; tool_calls?: { function: { name: string } }[] }
 interface TrailRecord { turnId: string; sessionId: string; state: string; startedTs: number; endedTs: number | null; outcome: string | null; model: string; iterations: number; prefixDigest: string; tokens?: number | null; steps: { kind: string; tool?: string; status?: string; module?: string; hook?: string }[] }
 interface VersionEntry { hash: string; ts: number; subject: string }
@@ -50,6 +51,7 @@ const TABS = [
   { id: 'Status', icon: 'monitoring' },
   { id: 'Sessions', icon: 'forum' },
   { id: 'Modules', icon: 'package_2' },
+  { id: 'System', icon: 'upgrade' },
   { id: 'Diagnostics', icon: 'analytics' },
   { id: 'Prompt', icon: 'receipt_long' },
 ] as const;
@@ -67,6 +69,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (tab === 'Status') void renderStatus(body);
     if (tab === 'Sessions') void renderSessions(body);
     if (tab === 'Modules') void renderModules(body);
+    if (tab === 'System') void renderSystem(body);
     if (tab === 'Diagnostics') void renderDiagnostics(body);
     if (tab === 'Prompt') void renderPrompt(body);
   }
@@ -206,7 +209,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     search.className = 'admin-search';
     const area = document.createElement('select');
     area.className = 'admin-area';
-    for (const [v, label] of [['all', 'All areas'], ['writable', 'Writable layer'], ['image', 'Image layer']] as const) {
+    for (const [v, label] of [['all', 'All areas'], ['writable', 'Private layer'], ['system', 'System layer'], ['image', 'Factory seed']] as const) {
       const o = document.createElement('option');
       o.value = v; o.textContent = label;
       area.appendChild(o);
@@ -257,15 +260,17 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     box.appendChild(head);
     // Context row: which layers hold it — v1's layer/owner line.
     const ctx = h('div', 'admin-module-ctx');
-    for (const layer of m.layers) ctx.appendChild(h('span', 'admin-chip', layer === 'writable' ? 'Writable layer' : 'Image layer'));
-    if (m.layers.includes('writable') && m.layers.includes('image')) ctx.appendChild(h('span', 'muted', 'the writable copy shadows the image copy'));
-    if (m.forkedFrom) ctx.appendChild(h('span', 'muted', `forked from ${m.forkedFrom} — a whole-module copy that no longer tracks the shipped version`));
+    for (const layer of m.layers) ctx.appendChild(h('span', 'admin-chip', layer === 'writable' ? 'Private layer' : layer === 'system' ? 'System layer' : 'Factory seed'));
+    if (m.layers.includes('writable') && m.layers.includes('image')) ctx.appendChild(h('span', 'muted', 'the private module shadows the factory source'));
+    if (m.layers.includes('system')) ctx.appendChild(h('span', 'muted', 'editable product source — reset from Admin → System'));
     box.appendChild(ctx);
-    // Git line for writable modules: the layer record's last touch.
-    if (m.layers.includes('writable')) {
+    // Git line for the owning repository: Last touch for private or product source.
+    if (m.layers.includes('writable') || m.layers.includes('system')) {
       const gitLine = h('div', 'admin-module-git muted', 'layer record: …');
       box.appendChild(gitLine);
-      void host.api.get<{ entries: VersionEntry[] }>(`/api/versioning/file?path=${encodeURIComponent(`modules/${m.author}/${m.name}`)}&limit=1`)
+      const sourcePath = m.layers.includes('system') ? `modules/_core/${m.name}` : `modules/${m.author}/${m.name}`;
+      const scope = m.layers.includes('system') ? 'system' : 'private';
+      void host.api.get<{ entries: VersionEntry[] }>(`/api/versioning/file?path=${encodeURIComponent(sourcePath)}&scope=${scope}&limit=1`)
         .then((r) => {
           const e = r.entries[0];
           gitLine.textContent = e ? `layer record: ${relTime(e.ts)} · ${e.subject} · ${e.hash}` : 'layer record: no commits yet';
@@ -276,7 +281,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     for (const w of m.warnings) box.appendChild(row('warning', w, 'admin-v admin-warn'));
     if (m.tools.length) box.appendChild(row('tools', m.tools.map((t) => `${t.name}${t.handled ? '' : ' (unhandled)'}`).join(', ')));
     if (m.hooks.length) box.appendChild(row('hooks', m.hooks.join(', ')));
-    // Actions: removal exists only for the writable layer (v1's
+    // Actions: removal exists only for private L2 modules (v1's
     // canWrite rule); image modules explain themselves, disabled.
     const actions = h('div', 'admin-module-actions');
     if (m.layers.includes('writable')) {
@@ -285,7 +290,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         actions.innerHTML = '';
         const note = h('span', 'muted', m.layers.includes('image')
           ? `Remove the writable copy of ${m.id}? The image copy will take over.`
-          : `Remove ${m.id} from the writable layer? Its files are deleted; the removal is a versioned layer change.`);
+          : `Remove ${m.id} from private L2? Its files are deleted; the removal is a versioned private change. Product modules in L1 are reset from Admin → System instead.`);
         const confirm = h('button', 'admin-btn danger', 'Confirm remove') as HTMLButtonElement;
         const cancel = h('button', 'admin-btn', 'Cancel') as HTMLButtonElement;
         cancel.addEventListener('click', () => { if (body) show('Modules'); });
@@ -301,11 +306,108 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     } else {
       const remove = h('button', 'admin-btn', 'Remove') as HTMLButtonElement;
       remove.disabled = true;
-      remove.title = 'Ships in the image — it can be shadowed by a writable-layer module, not removed here.';
+      remove.title = m.layers.includes('system') ? 'Product source — edit it or reset it from the System tab.' : 'Factory seed only — not removable here.';
       actions.appendChild(remove);
     }
     box.appendChild(actions);
     return box;
+  }
+
+  async function renderSystem(el: El): Promise<void> {
+    el.appendChild(h('p', 'muted', 'Loading system layer…'));
+    try {
+      const res = await host.api.get<{ status: SystemStatus }>('/api/system/status');
+      const s = res.status;
+      el.innerHTML = '';
+      const card = h('div', 'admin-card');
+      card.append(
+        row('state', s.state + (s.action ? ` (${s.action})` : ''), s.state === 'error' || s.state === 'conflict' ? 'admin-v admin-err' : 'admin-v admin-ok'),
+        row('recovery mode', s.recovery ? 'ON — writable modules disabled' : 'off', s.recovery ? 'admin-v admin-warn' : 'admin-v'),
+        row('release version', s.version),
+        row('accepted release', s.seededCommit ?? '—'),
+        row('live product', s.liveCommit ?? '—'),
+        row('offered target', s.targetCommit ?? '—'),
+        row('local product commits', String(s.localCommits)),
+        row('changed product paths', s.changedPaths.length ? s.changedPaths.join(', ') : 'none'),
+        row('release changes', s.releaseChangedPaths.length ? s.releaseChangedPaths.join(', ') : 'none'),
+      );
+      if (s.message) card.appendChild(row('message', s.message, s.state === 'error' || s.state === 'conflict' ? 'admin-v admin-err' : 'admin-v'));
+      el.appendChild(card);
+      const actions = h('div', 'admin-module-actions');
+      const run = (label: string, path: string, body: unknown = {}, danger = false): HTMLButtonElement => {
+        const b = h('button', `admin-btn${danger ? ' danger' : ''}`, label) as HTMLButtonElement;
+        b.addEventListener('click', () => {
+          b.disabled = true;
+          void host.api.post(path, body).then(() => { host.toast(`${label} done.`, 'success'); if (body) show('System'); })
+            .catch((err) => { host.toast(`${label} failed: ${err instanceof Error ? err.message : 'unknown'}`, 'error'); b.disabled = false; });
+        });
+        return b;
+      };
+      if (s.state === 'pending' && !s.recovery) {
+        actions.appendChild(run('Apply on next start', '/api/system/request-update'));
+        actions.appendChild(run('Keep mine / defer this release', '/api/system/defer-update'));
+      }
+      if (s.state === 'conflict' && !s.recovery) actions.appendChild(run('Keep mine / defer this release', '/api/system/defer-update'));
+      const diffBtn = h('button', 'admin-btn', 'View release diff') as HTMLButtonElement;
+      diffBtn.addEventListener('click', () => {
+        void host.api.get<{ text: string; truncated: boolean }>('/api/system/diff?scope=release').then((d) => {
+          const pre = h('pre', 'admin-system-diff', d.text.slice(0, 120000) + (d.truncated ? '\n[truncated]' : ''));
+          el.appendChild(pre);
+        }).catch((err) => host.toast(`Diff failed: ${err instanceof Error ? err.message : 'unknown'}`, 'error'));
+      });
+      const exportBtn = h('button', 'admin-btn', 'Export product bundle') as HTMLButtonElement;
+      exportBtn.addEventListener('click', () => {
+        exportBtn.disabled = true;
+        void host.api.download('/api/system/export', 'ca2-product.bundle')
+          .then(() => host.toast('Product bundle exported.', 'success'))
+          .catch((err) => host.toast(`Export refused: ${err instanceof Error ? err.message : 'unknown'}`, 'error'))
+          .finally(() => { exportBtn.disabled = false; });
+      });
+      actions.append(diffBtn, exportBtn);
+      if (!s.recovery) {
+        const resetAll = h('button', 'admin-btn danger', 'Restore all product to accepted release') as HTMLButtonElement;
+        resetAll.addEventListener('click', () => {
+          void host.ui.confirm('Restore every product path to the last accepted release? This creates a recoverable product commit and never touches private data.').then((ok) => {
+            if (!ok) return;
+            void host.api.post('/api/system/reset-all', {}).then(() => show('System'))
+              .catch((err) => host.toast(`Restore failed: ${err instanceof Error ? err.message : 'unknown'}`, 'error'));
+          });
+        });
+        actions.appendChild(resetAll);
+      }
+      el.appendChild(actions);
+      const mods = (await host.api.modules()) as unknown as ModInfo[];
+      const shipped = mods.filter((m) => m.author === '_core');
+      if (shipped.length) {
+        el.appendChild(h('h3', '', 'Shipped product modules'));
+        for (const m of shipped) {
+          const line = h('div', 'admin-row');
+          line.append(h('span', 'admin-k', m.id), h('span', 'admin-v', m.status));
+          if (!s.recovery) {
+            const reset = h('button', 'admin-btn', 'Reset to accepted') as HTMLButtonElement;
+            reset.addEventListener('click', () => {
+              reset.disabled = true;
+              void host.api.post('/api/system/reset-module', { path: `modules/_core/${m.name}` }).then(() => show('System'))
+                .catch((err) => { host.toast(`Reset failed: ${err instanceof Error ? err.message : 'unknown'}`, 'error'); reset.disabled = false; });
+            });
+            line.appendChild(reset);
+            if (s.state === 'pending') {
+              const take = h('button', 'admin-btn', 'Take shipped') as HTMLButtonElement;
+              take.addEventListener('click', () => {
+                take.disabled = true;
+                void host.api.post('/api/system/take-shipped', { path: `modules/_core/${m.name}` }).then(() => show('System'))
+                  .catch((err) => { host.toast(`Take shipped failed: ${err instanceof Error ? err.message : 'unknown'}`, 'error'); take.disabled = false; });
+              });
+              line.appendChild(take);
+            }
+          }
+          el.appendChild(line);
+        }
+      }
+    } catch (err) {
+      el.innerHTML = '';
+      el.appendChild(h('p', 'admin-err', `System layer failed: ${err instanceof Error ? err.message : 'unknown'}`));
+    }
   }
 
   // Prompt inspection (Fidelity Step 12): what the model was shown on
