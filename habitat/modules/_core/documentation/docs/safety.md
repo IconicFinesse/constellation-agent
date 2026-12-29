@@ -19,8 +19,8 @@ Constellation Agent's safety is architectural, not advisory:
 - **Versioned self-modification.** Private L2 state and editable
   product L1 source are separate git repositories under one
   serialized chain. Private changes commit directly; product edits
-  validate in a candidate and activate as one commit. L0 is
-  read-only factory recovery, L2 never enters the product repo, and
-  product history exports only as an audited bundle for PRs.
+  initialize and validate in a candidate and activate as one commit. L0 is
+  read-only CA runtime, L2 never enters the product repo, and
+  product history exports only as an audited bundle for human PRs.
 - **Doors.** LAN and tailnet binds only; no public ingress; the
   runner publishes no ports.

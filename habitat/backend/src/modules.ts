@@ -188,7 +188,9 @@ interface LoadedModule {
 }
 
 export interface HostOptions {
-  imageRoot: string;
+  /** Optional test/shipped fallback root. The runtime image carries no
+   *  product modules; production uses productRoot (L1) only. */
+  imageRoot?: string;
   /** Editable product modules (`<dataDir>/system/modules`) when the
    *  system layer is bootstrapped. Product `_core` wins over image. */
   productRoot?: string;
@@ -215,7 +217,7 @@ export class ModuleHost {
     const roots: [string, string][] = [];
     if (author !== '_core') roots.push(['writable', this.opts.writableRoot]);
     if (this.opts.productRoot) roots.push(['system', this.opts.productRoot]);
-    roots.push(['image', this.opts.imageRoot]);
+    if (this.opts.imageRoot) roots.push(['image', this.opts.imageRoot]);
     for (const [layer, root] of roots) {
       try {
         const full = resolveInside(path.join(root, author, name), rel);
@@ -227,7 +229,8 @@ export class ModuleHost {
 
   async scan(commit = true): Promise<ModuleInfo[]> {
     const found = new Map<string, { author: string; name: string; layers: string[] }>();
-    const roots: [string, string][] = [['image', this.opts.imageRoot]];
+    const roots: [string, string][] = [];
+    if (this.opts.imageRoot) roots.push(['image', this.opts.imageRoot]);
     if (this.opts.productRoot) roots.push(['system', this.opts.productRoot]);
     roots.push(['writable', this.opts.writableRoot]);
     for (const [layer, root] of roots) {
@@ -401,7 +404,8 @@ export class ModuleHost {
    *  merged per-file (writable shadows image), sorted by path. */
   private listContributions(author: string, name: string): { seam: string; path: string }[] {
     const byRel = new Map<string, { seam: string; path: string }>();
-    const contribRoots = [this.opts.imageRoot];
+    const contribRoots: string[] = [];
+    if (this.opts.imageRoot) contribRoots.push(this.opts.imageRoot);
     if (this.opts.productRoot) contribRoots.push(this.opts.productRoot);
     contribRoots.push(this.opts.writableRoot);
     for (const root of contribRoots) {
@@ -529,7 +533,8 @@ export class ModuleHost {
     // Collect the module's TS sources from BOTH roots (per-file shadowing
     // applies to sources too); hash them for the cache key.
     const sources = new Map<string, string>();
-    const sourceRoots = [this.opts.imageRoot];
+    const sourceRoots: string[] = [];
+    if (this.opts.imageRoot) sourceRoots.push(this.opts.imageRoot);
     if (this.opts.productRoot) sourceRoots.push(this.opts.productRoot);
     sourceRoots.push(this.opts.writableRoot);
     for (const root of sourceRoots) {

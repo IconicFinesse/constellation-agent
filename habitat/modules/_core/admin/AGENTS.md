@@ -23,7 +23,7 @@ restore, and product bundle export. Recovery mode labels itself here.
   modules, load errors/warnings/tools/hooks, fork provenance for
   forked modules (0.81.0), and Remove for writable-layer modules), **System** (L1 product release state, diffs, Apply on next start, defer,
 per-module Take shipped/reset, whole-product restore, export; the
-factory banner appears in explicit recovery), **Diagnostics** (v1's diagnostics page
+runtime banner appears in explicit recovery), **Diagnostics** (v1's diagnostics page
   over the trail: stat cards — turns in view / stalled / holds / log
   records — an outcome filter, a tool/model search, a record-count
   selector, and per-turn rows with outcome badges, duration,

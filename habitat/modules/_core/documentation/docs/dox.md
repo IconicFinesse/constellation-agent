@@ -18,8 +18,8 @@ keeps an agent's work understandable and precise:
 
 ## How it is wired here
 
-- **L0's rail** is `L0/AGENTS.md`, read from the verified factory seed.
-  Every shipped module carries its AGENTS.md in L1 product source.
+- **L0's rail** — L0 holds program files only and carries no product
+  rail. Every shipped module's AGENTS.md lives in L1 product source.
 - **The product rail** is `L1/root/AGENTS.md` inside the sparse product
   checkout. It travels with product commits and can itself be changed
   through a validated system changeset.

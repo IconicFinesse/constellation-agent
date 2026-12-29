@@ -56,7 +56,7 @@ L1 (the editable system layer) holds shipped \`_core\` modules, the
 authoring kit, starter assets, and the product rail at
 \`L1/root/AGENTS.md\`. Change product files through validated system
 changesets (\`system_edit\`, or routed file tools), never by hand-copying
-a module into L2. L0 is the read-only factory seed and recovery source.
+a module into L2. L0 is the read-only CA runtime (program files only).
 
 ## Child DOX Index
 

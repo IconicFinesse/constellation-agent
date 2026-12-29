@@ -13,9 +13,11 @@ L1 is a sparse git working tree at `/l1/system`. Its paths are exactly:
 - `starter/**` — default dashboard layout and starter home-space assets;
 - `root/AGENTS.md` — the product rail.
 
-L0 remains the boot core and factory recovery source. L2 remains
-private state. None of Brauk's modules, spaces, sessions, memory,
-profile, `.service/`, or other private files enter L1.
+L0 carries the CA program only: backend, window, compiler, module host,
+and `VERSION`. It carries no product modules, docs, authoring kit,
+starter trees, or product bundle. L2 remains private state. None of
+Brauk's modules, spaces, sessions, memory, profile, `.service/`, or
+other private files enter L1.
 
 ## Editing and validation
 
@@ -36,37 +38,51 @@ Use `system_reset` to restore one shipped module from the last accepted
 release. The old work remains a commit. Product work is real git commits
 suitable for normal branches and PRs.
 
-## Image updates
+## GitHub and host imports
 
-Each image's factory seed carries a verified local git bundle and
-release record. At startup:
+GitHub is the official top-level source of the product, controlled by
+Brauk, Iris, and Nell. CA never connects to GitHub, never pushes, and
+does not use GitHub to store its own state. CA's L2 data and local L1
+commits stay local; normal volume backups protect the estate.
 
-1. Unedited L1 fast-forwards automatically to the new release.
-2. With local commits, L1 stays unchanged and reports **pending**.
-3. **Apply on next start** merges in staging and validates it.
-4. **Keep mine / defer** silences that offered release.
-5. A conflict, dirty tree, or invalid candidate never calls `git reset`
-   over live and never activates the candidate.
+The release path is one-way from GitHub to CA:
+
+1. A human prepares a release bundle on the host from a clean source
+   commit with `habitat/drills/prepare-product-release.sh`.
+2. The host installs or updates L1 with `habitat/drills/import-product.sh`
+   (or the one-shot `import-product.js` container command), mounting the
+   bundle read-only. The runtime image has no product copy.
+3. On an empty L1 the import provisions the checkout from the bundle.
+   On an existing L1 it fast-forwards an unedited checkout, or stages and
+   validates the offered release with local commits preserved.
+4. Conflicts, dirty trees, and invalid candidates leave live untouched.
+
+If the runtime is started with a host release mounted at
+`CA_RELEASE_DIR`, the Admin **System** tab can show that offered release
+and apply or defer it on the next start in the same way. Without a
+mounted release, normal CA starts from the installed L1 release and has
+no network update path.
+
+## Export handoff
 
 The Admin **System** tab shows release/local commits and diffs, allows
 per-module **Take shipped** or **Reset to accepted**, whole-product
 restore, and bundle export. Export contains public product history plus
-local product commits only, never private state. Brauk fetches the
-bundle into the normal source checkout, pushes a branch, and opens a
-PR; CA has no network remote, credentials, or automatic GitHub flow.
+local product commits only, never private state or L2 data. A person —
+Brauk, Iris, or Nell — fetches the bundle into an ordinary source
+checkout, pushes a branch, and opens a PR. This is a review handoff, not
+CA saving its state to GitHub.
 
 ## Recovery
 
-Set `CA_RECOVERY=1` and start the habitat to load verified factory L0
-modules only. Writable and private modules stay disabled and the UI
-labels recovery mode. Admin → System can export L1 work and restore it
-to the accepted release. Restart without the flag to return to normal.
-Recovery is for runtime defects validation cannot catch, not an excuse
-to bypass failed validation.
+No product recovery copy lives in L0. Ordinary mistakes recover from L1
+git history, Time Travel, or per-module reset. If L1 is destroyed,
+re-provision it from the official GitHub source with a host release
+bundle. That restores the last official release; unexported local
+product commits are lost unless saved as an export bundle or volume
+snapshot. L2 is recovered from normal backups.
 
-Rollback from this layer model to a pre-layer image needs the paired
-pre-migration volume snapshot. Product edits and later release mistakes
-are recovered by git commits or recovery reset without restoring L2.
-The one-shot migration also retires the old seeded L2 `authoring/` copy
-when the product kit exists at L1 `system/authoring/`, and excludes the
-product checkout and state directories from private git status.
+`CA_RECOVERY=1` still starts the program with L1/L2 modules disabled for
+troubleshooting; it does not supply fallback product modules. Use the
+host import command to repair or restore the product, or restart without
+the flag.

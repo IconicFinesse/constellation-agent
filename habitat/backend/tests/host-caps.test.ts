@@ -9,7 +9,6 @@ import * as path from 'node:path';
 import { createServer } from '../src/server';
 import { ModuleHost } from '../src/modules';
 import { scaffoldModule, setScaffoldHost } from '../src/scaffold';
-import { setL0Root } from '../src/files';
 
 function req(port: number, method: string, p: string, body?: unknown, token?: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
@@ -69,8 +68,7 @@ test('kv door: round-trip, caps, key rules, namespace isolation', async () => {
 
 test('module_scaffold: template in, loaded module out; refusals are clean', async () => {
   const l1 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-scaffold-l1-'));
-  const l0 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-scaffold-l0-'));
-  const tpl = path.join(l0, 'authoring', 'development', 'module-template');
+  const tpl = path.join(l1, 'system', 'authoring', 'development', 'module-template');
   fs.mkdirSync(tpl, { recursive: true });
   fs.writeFileSync(path.join(tpl, 'module.yaml'), [
     'title: My Module',
@@ -93,7 +91,6 @@ test('module_scaffold: template in, loaded module out; refusals are clean', asyn
   fs.writeFileSync(path.join(tpl, 'server.ts'), "import type { ModuleBroker } from 'ca:broker';\nexport function register(broker: ModuleBroker): void {\n  broker.tools.handle('my_module_ping', async (_args, ctx) => {\n    const n = Number((await ctx.storage.read('pings')) ?? '0') + 1;\n    await ctx.storage.write('pings', String(n));\n    return `pong (${n})`;\n  });\n}\n");
   fs.writeFileSync(path.join(tpl, 'view.html'), '<section class="card my-module">\n  <h2>My Module</h2>\n  <x-extension seam="my-module-footer"></x-extension>\n</section>\n');
   fs.writeFileSync(path.join(tpl, 'AGENTS.md'), '# <Module Name> — module notes\n\n| `my_module_ping` | safe | storage | Counter proof-of-wiring. |\n');
-  setL0Root(l0);
 
   const imageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-scaffold-img-'));
   const host = new ModuleHost({ imageRoot, writableRoot: path.join(l1, 'modules'), dataDir: l1, cacheDir: path.join(l1, '.module-cache') });

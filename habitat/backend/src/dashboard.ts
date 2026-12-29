@@ -39,7 +39,7 @@ export function starterLayout(dataDir: string): DashboardLayout {
     up = path.dirname(up);
   }
   const file = candidates.find((p) => fs.existsSync(p));
-  if (!file) throw new Error('starter dashboard layout is missing from L1 and the factory seed');
+  if (!file) throw new Error('starter dashboard layout is missing from L1');
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as DashboardLayout;
   if (typeof parsed !== 'object' || parsed === null || parsed.version !== 1 || !Array.isArray(parsed.tiles)) throw new Error('starter dashboard layout is not a version-1 layout');
   return parsed;

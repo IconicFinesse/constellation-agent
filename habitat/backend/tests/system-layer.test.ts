@@ -8,6 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { SystemLayer, normalizeProductPath } from '../src/system-layer';
+import { importProduct } from '../src/import-product';
 import { migrateLayered } from '../src/migrate-layered';
 import { travelTo } from '../src/versioning';
 
@@ -374,4 +375,46 @@ test('stopped bootstrap never leaves a half product tree', async () => {
   assert.equal(failed.state, 'error');
   assert.equal(fs.existsSync(path.join(data, 'system')), false);
   assert.ok(fs.existsSync(path.join(data, '.system-state')), 'staging lives only in reserved state');
+});
+
+test('no product copy in L0: empty L1 reports not-installed until a host release is imported', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-notinstalled-'));
+  const layer = new SystemLayer({ dataDir: data });
+  const status = await layer.status();
+  assert.equal(status.state, 'not-installed');
+  assert.equal(status.available, false);
+  assert.match(status.message ?? '', /import a release bundle/);
+  const boot = await layer.bootstrap();
+  assert.equal(boot.state, 'not-installed');
+  assert.equal(fs.existsSync(path.join(data, 'system')), false);
+  const prepared = await layer.prepareBoot();
+  assert.equal(prepared.state, 'not-installed');
+});
+
+test('host import provisions L1, updates it, and installed release survives a start without L0', async () => {
+  const { data, factory, repo } = fixture();
+  const validator = async (candidate: string): Promise<void> => {
+    if (fs.readFileSync(path.join(candidate, 'modules', '_core', 'demo', 'view.html'), 'utf8').includes('BROKEN')) throw new Error('broken');
+  };
+  const first = await importProduct({ dataDir: data, releaseRoot: factory, validator });
+  assert.equal(first.state, 'current');
+  assert.equal(first.version, '0.103.0');
+  assert.ok(fs.existsSync(path.join(data, '.system-state', 'installed-release.json')));
+  // A normal runtime start has no mounted release; it reads the installed record.
+  const offline = new SystemLayer({ dataDir: data });
+  const offlineStatus = await offline.prepareBoot();
+  assert.equal(offlineStatus.state, 'current');
+  assert.equal(offlineStatus.version, '0.103.0');
+  // A newer host release imports and fast-forwards an unedited product.
+  writeProduct(repo, 'modules/_core/demo/view.html', '<p>release two</p>\n');
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-q', '-m', 'release two']);
+  const commit2 = release(factory, repo, '0.103.1');
+  const second = await importProduct({ dataDir: data, releaseRoot: factory, validator });
+  assert.equal(second.state, 'current');
+  assert.equal(second.version, '0.103.1');
+  assert.equal(second.liveCommit, commit2.slice(0, 8));
+  const after = await new SystemLayer({ dataDir: data }).status();
+  assert.equal(after.version, '0.103.1');
+  assert.equal(after.state, 'current');
 });

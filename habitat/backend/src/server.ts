@@ -199,10 +199,11 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
   const system = options.system ?? null;
   const recovery = system?.recovery === true;
   const productRoot = system && !recovery && system.hasRepo() ? system.modulesRoot : undefined;
-  const imageModuleRoot = process.env.CA_MODULES_DIR || path.join(getL0Root(), 'modules');
+  const legacyImageRoot = path.join(getL0Root(), 'modules');
+  const imageModuleRoot = process.env.CA_MODULES_DIR || (fs.existsSync(legacyImageRoot) ? legacyImageRoot : undefined);
   const privateModuleRoot = path.join(dataDir, 'modules');
   const host = new ModuleHost({
-    imageRoot: imageModuleRoot,
+    ...(imageModuleRoot ? { imageRoot: imageModuleRoot } : {}),
     ...(productRoot ? { productRoot } : {}),
     writableRoot: recovery ? path.join(dataDir, '.system-state', 'recovery-disabled') : privateModuleRoot,
     dataDir,
@@ -1110,16 +1111,16 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
 if (require.main === module) {
   const main = async (): Promise<void> => {
     const caRoot = process.env.CA_L0_DIR || '/opt/ca';
-    const factoryRoot = process.env.CA_FACTORY_DIR || path.join(caRoot, 'factory');
-    setL0Root(factoryRoot);
+    const releaseRoot = process.env.CA_RELEASE_DIR || undefined;
+    setL0Root(caRoot);
     const recovery = process.env.CA_RECOVERY === '1';
-    const imageRoot = process.env.CA_MODULES_DIR || path.join(factoryRoot, 'modules');
-    const system = new SystemLayer({ dataDir: DATA_DIR, factoryRoot, recovery });
+    const imageRoot = process.env.CA_MODULES_DIR;
+    const system = new SystemLayer({ dataDir: DATA_DIR, ...(releaseRoot ? { releaseRoot } : {}), recovery });
     const validatorPrivate = path.join(DATA_DIR, '.system-state', 'validator-private');
     fs.mkdirSync(validatorPrivate, { recursive: true });
     system.setValidator(async (candidateRoot: string) => {
       const candidate = new ModuleHost({
-        imageRoot,
+        ...(imageRoot ? { imageRoot } : {}),
         productRoot: path.join(candidateRoot, 'modules'),
         writableRoot: validatorPrivate,
         dataDir: DATA_DIR,
@@ -1132,12 +1133,14 @@ if (require.main === module) {
       const settled = await system.prepareBoot();
       console.log(`system layer: ${settled.state}${settled.action ? ` (${settled.action})` : ''}${settled.message ? ` — ${settled.message}` : ''}`);
     } else {
-      console.log(`system layer unavailable: ${boot.message ?? 'no factory release seed'}`);
+      console.log(`product not installed: ${boot.message ?? 'import a release bundle from the host'}`);
     }
     const cfg = loadConfig(DATA_DIR);
     void ensureRepo(DATA_DIR);
-    try { seedSkills(DATA_DIR, kitRoot(DATA_DIR, factoryRoot)); } catch (e) { console.error('skill seed failed:', e); }
-    try { ensureStarterSpace(DATA_DIR); } catch (e) { console.error('starter space seed failed:', e); }
+    if (boot.available) {
+      try { seedSkills(DATA_DIR, kitRoot(DATA_DIR)); } catch (e) { console.error('skill seed failed:', e); }
+      try { ensureStarterSpace(DATA_DIR); } catch (e) { console.error('starter space seed failed:', e); }
+    }
     const server = createServer(DATA_DIR, { system });
     server.listen(cfg.port, '0.0.0.0', () => {
       console.log(`ca2 backend listening on ${cfg.port} (${versionMarker()}), l2=${DATA_DIR}${recovery ? ' RECOVERY' : ''}`);

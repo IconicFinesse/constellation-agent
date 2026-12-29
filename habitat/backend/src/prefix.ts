@@ -26,7 +26,7 @@ export const IDENTITY_V1 =
   'your target; after a meaningful change, update the nearest AGENTS.md ' +
   'and any index that names what changed, in the same piece of work. ' +
   'Where docs conflict, the closer doc governs local details. ' +
-  'L0 is read-only factory seed and recovery. L1 is editable shipped ' +
+  'L0 is read-only CA runtime. L1 is editable shipped ' +
   'product source, changed through validated system changesets. L2 is ' +
   'private state and never enters the public product repository. ' +
   'Keep internal reasoning brief and act through tool calls: plan only ' +

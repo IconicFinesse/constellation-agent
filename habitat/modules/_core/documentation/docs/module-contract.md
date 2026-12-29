@@ -96,13 +96,12 @@ loader ignores that author namespace in L2. Edit the shipped module in
 place with `system_status` and a gated `system_edit` changeset (or a
 routed single-file L1 write). Each changeset validates manifest,
 server halve, browser store and panel stores before committing once
-and activating. `system_reset` restores one module to the accepted
-factory release. Product history is real git history; Admin → System
-handles pending image updates per module or whole-product and exports
+and activating. `system_reset` restores one module to the accepted release. Product history is real git history; Admin → System
+handles pending releases per module or whole-product and exports
 a bundle for PR work. See **The System Layer** for the update and
 recovery contract.
 
 A private module at `modules/<author>/<name>/` remains the normal place
 for a new user module (`module_scaffold`); it never shadows `_core`.
-Module resolution is L2 private → L1 system product → L0 factory seed,
-and `_core` is accepted only from the latter two.
+Module resolution is L2 private → L1 system product; L0 carries no
+product modules, so `_core` is accepted from L1 only.

@@ -34,7 +34,7 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 | `/api/sessions` | GET | Session ids |
 | `/api/sessions/:id` | GET | One session's history |
 | `/api/sessions/:id/compact` | POST | Force compaction now (0.101.0) — runs compactHistory with the threshold bypassed; `{ ok, changed, note }` |
-| `/api/files` | GET | List a directory — paths are layer-prefixed (`L1/…` product, `L2/…` private, `L0/…` factory); empty lists all three |
+| `/api/files` | GET | List a directory — paths are layer-prefixed (`L1/…` product, `L2/…` private, `L0/…` runtime); empty lists all three |
 | `/api/files/read` | GET | Read a text file, any layer (`?edit=1` for the 1 MB editor read) |
 | `/api/files/write` · `delete` | POST | Private L2 writes stay direct; product L1 paths are routed through validated changesets; L0 is refused. Folder rename/copy/mkdir are L2 operations |
 | `/api/files/download` | GET | A file raw, or a folder as ZIP, either layer |

@@ -5,11 +5,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-/** The active authoring kit directory, or the explicit factory fallback. */
-export function kitRoot(dataDir: string, factoryRoot = '/opt/ca/factory'): string | null {
-  for (const c of [path.join(dataDir, 'system', 'authoring'), path.join(factoryRoot, 'authoring')]) {
-    if (fs.existsSync(path.join(c, 'development', 'SKILL.md'))) return c;
-  }
+/** The active authoring kit directory in editable product source. */
+export function kitRoot(dataDir: string): string | null {
+  const c = path.join(dataDir, 'system', 'authoring');
+  if (fs.existsSync(path.join(c, 'development', 'SKILL.md'))) return c;
   return null;
 }
 

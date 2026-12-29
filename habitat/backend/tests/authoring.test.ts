@@ -7,16 +7,16 @@ import * as os from 'os';
 import * as path from 'path';
 import { kitRoot, seedSkills } from '../src/authoring';
 
-test('kitRoot prefers L1 product authoring and falls back explicitly to factory', () => {
+test('kitRoot comes only from L1 product authoring, never a factory fallback', () => {
   const l2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-kit-'));
   const factory = path.join(l2, 'factory');
   fs.mkdirSync(path.join(factory, 'authoring', 'development'), { recursive: true });
   fs.writeFileSync(path.join(factory, 'authoring', 'development', 'SKILL.md'), 'factory kit\n');
-  assert.equal(kitRoot(l2, factory), path.join(factory, 'authoring'));
+  assert.equal(kitRoot(l2), null);
   const product = path.join(l2, 'system', 'authoring', 'development');
   fs.mkdirSync(product, { recursive: true });
   fs.writeFileSync(path.join(product, 'SKILL.md'), 'product kit\n');
-  assert.equal(kitRoot(l2, factory), path.join(l2, 'system', 'authoring'));
+  assert.equal(kitRoot(l2), path.join(l2, 'system', 'authoring'));
 });
 
 test('seedSkills is additive and never overwrites an edited private skill', () => {

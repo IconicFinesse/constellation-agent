@@ -30,7 +30,7 @@ The rules that matter most:
   into the private layer. There is no `module_fork` or `.forked.json`.
   `system_status` reads state, `system_reset` restores one shipped
   module, and Admin → System reviews updates and exports product work.
-  L0 is read-only factory recovery; L2 is private and never pushed.
+  L0 is the read-only CA runtime; L2 is private and never pushed.
 - Module code reaches the core only through the broker (`ca:broker`).
   No filesystem, no process, no network except what a tool declares.
 - Writes to the layer are versioned automatically — every change you

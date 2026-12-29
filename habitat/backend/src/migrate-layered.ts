@@ -66,11 +66,13 @@ function asText(buf: Buffer, rel: string): string {
 
 export async function migrateLayered(opts: {
   dataDir: string;
-  factoryRoot: string;
+  releaseRoot?: string;
+  factoryRoot?: string;
   validator?: (candidateRoot: string) => Promise<void>;
   recovery?: boolean;
 }): Promise<MigrationResult> {
-  const { dataDir, factoryRoot } = opts;
+  const { dataDir } = opts;
+  const factoryRoot = opts.releaseRoot ?? opts.factoryRoot ?? '';
   const legacyRoot = path.join(dataDir, 'modules', '_core');
   const systemRoot = path.join(dataDir, 'system');
   if (fs.existsSync(systemRoot)) {
@@ -79,7 +81,8 @@ export async function migrateLayered(opts: {
     return { already: true, productCommit: null, migratedModules: [], detachedPrivatePaths: 0, retiredLegacyKit };
   }
 
-  const layer = new SystemLayer({ dataDir, factoryRoot, validator: opts.validator, recovery: opts.recovery });
+  if (!factoryRoot || !fs.existsSync(path.join(factoryRoot, 'product-release.json'))) throw new Error('no host product release mounted for migration');
+  const layer = new SystemLayer({ dataDir, releaseRoot: factoryRoot, validator: opts.validator, recovery: opts.recovery });
   let bootstrapped = false;
   let detached = false;
   let detachedCount = 0;
@@ -149,20 +152,18 @@ export async function migrateLayered(opts: {
 
 if (require.main === module) {
   const dataDir = process.env.DATA_DIR || '/l1';
-  const caRoot = process.env.CA_L0_DIR || '/opt/ca';
-  const factoryRoot = process.env.CA_FACTORY_DIR || path.join(caRoot, 'factory');
-  if (!fs.existsSync(path.join(factoryRoot, 'product-release.json'))) {
-    console.error(`migrate-layered: no factory release at ${factoryRoot}`);
+  const releaseRoot = process.env.CA_RELEASE_DIR || '/release';
+  if (!fs.existsSync(path.join(releaseRoot, 'product-release.json'))) {
+    console.error(`migrate-layered: no host product release mounted at ${releaseRoot}`);
     process.exitCode = 1;
   } else {
     void (async () => {
       const { ModuleHost } = await import('./modules');
-      const layer = new SystemLayer({ dataDir, factoryRoot });
+      const layer = new SystemLayer({ dataDir, releaseRoot });
       const validator = async (candidateRoot: string): Promise<void> => {
         const validatorPrivate = path.join(dataDir, '.system-state', 'validator-private');
         fs.mkdirSync(validatorPrivate, { recursive: true });
         const candidate = new ModuleHost({
-          imageRoot: path.join(factoryRoot, 'modules'),
           productRoot: path.join(candidateRoot, 'modules'),
           writableRoot: validatorPrivate,
           dataDir,
@@ -170,7 +171,7 @@ if (require.main === module) {
         });
         await candidate.validateAll();
       };
-      const result = await migrateLayered({ dataDir, factoryRoot, validator });
+      const result = await migrateLayered({ dataDir, releaseRoot, validator });
       if (result.already) {
         console.log(`layer migration: already migrated (/l1/system exists); legacy_kit_retired=${result.retiredLegacyKit}`);
       } else {

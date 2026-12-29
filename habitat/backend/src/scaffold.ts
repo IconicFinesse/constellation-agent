@@ -10,7 +10,6 @@ import * as path from 'path';
 import { parseYaml } from './yaml';
 import { validateManifest, type ModuleHost } from './modules';
 import { noteChange, flushVersioning } from './versioning';
-import { getL0Root } from './files';
 
 let hostRef: ModuleHost | null = null;
 export function setScaffoldHost(host: ModuleHost | null): void { hostRef = host; }
@@ -29,11 +28,8 @@ export async function scaffoldModule(dataDir: string, args: { name?: unknown; ti
   const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : titleCase(name);
   const target = path.join(dataDir, 'modules', SCAFFOLD_AUTHOR, name);
   if (fs.existsSync(target)) throw new Error(`module already exists: ${SCAFFOLD_AUTHOR}/${name} — refusing to overwrite`);
-  const templateDir = [
-    path.join(dataDir, 'system', 'authoring', 'development', 'module-template'),
-    path.join(getL0Root(), 'authoring', 'development', 'module-template'),
-  ].find((d) => fs.existsSync(path.join(d, 'module.yaml')));
-  if (!templateDir) throw new Error('module template not found in the authoring kit');
+  const templateDir = path.join(dataDir, 'system', 'authoring', 'development', 'module-template');
+  if (!fs.existsSync(path.join(templateDir, 'module.yaml'))) throw new Error('module template not found in the L1 authoring kit');
   const toolName = `${name.replaceAll('-', '_')}_ping`;
   const substitute = (text: string): string => text
     .replaceAll('My Module', title)

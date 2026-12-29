@@ -9,7 +9,7 @@ import { ModuleHost } from '../src/modules';
 
 // Layered file contract and product ownership: L0 stays readable and
 // immutable, product _core is never accepted from private L2, and the
-// product root wins resolution over the factory seed.
+// product root wins resolution over the image fallback root.
 
 function fixture() {
   const l0 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l0-'));

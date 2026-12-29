@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// File surface over three layers: L0 is read-only image recovery,
+// File surface over three layers: L0 is the read-only CA runtime,
 // L1 is the editable product checkout at <dataDir>/system, and L2 is
 // private lived-in state at <dataDir>. Bare relative paths remain L2.
 // Product writes are committed through system-layer.ts after validation;
@@ -15,7 +15,7 @@ const MAX_READ = 200_000;
 
 // The system layer's root inside the container (the habitat install
 // tree). server.ts sets it at startup; tests point it at a fixture.
-let l0Root = '/opt/ca/factory';
+let l0Root = '/opt/ca';
 export function setL0Root(dir: string): void { l0Root = dir; }
 export function getL0Root(): string { return l0Root; }
 
@@ -33,8 +33,7 @@ function layered(dataDir: string, rel: string): Layered | null {
   const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
   if (clean === 'L0' || clean.startsWith('L0/')) {
     let inner = clean.slice(3);
-    // The factory stores the shipped root rail at root/AGENTS.md; L0/AGENTS.md
-    // stays the stable runtime-rail address. Test fixtures may hold it directly.
+    // Test fixtures and a host runtime may carry L0/AGENTS.md directly.
     if ((inner === 'AGENTS.md') && !fs.existsSync(path.join(l0Root, inner)) && fs.existsSync(path.join(l0Root, 'root', 'AGENTS.md'))) inner = 'root/AGENTS.md';
     return { root: l0Root, inner, layer: 'L0', readonly: true };
   }
@@ -56,7 +55,7 @@ function layered(dataDir: string, rel: string): Layered | null {
   return { root: dataDir, inner, layer: 'L2', readonly: false };
 }
 
-export const L0_READONLY_ERROR = 'L0 is read-only — the image factory seed cannot be changed from here';
+export const L0_READONLY_ERROR = 'L0 is read-only — the CA runtime cannot be changed from here';
 export const L1_VALIDATED_ERROR = 'L1 product files are edited through validated system changesets, not direct file writes';
 
 function confined(dataDir: string, rel: string): string | null {

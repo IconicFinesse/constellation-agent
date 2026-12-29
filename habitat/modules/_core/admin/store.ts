@@ -209,7 +209,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     search.className = 'admin-search';
     const area = document.createElement('select');
     area.className = 'admin-area';
-    for (const [v, label] of [['all', 'All areas'], ['writable', 'Private layer'], ['system', 'System layer'], ['image', 'Factory seed']] as const) {
+    for (const [v, label] of [['all', 'All areas'], ['writable', 'Private layer'], ['system', 'System layer'], ['image', 'Runtime fallback']] as const) {
       const o = document.createElement('option');
       o.value = v; o.textContent = label;
       area.appendChild(o);
@@ -260,8 +260,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     box.appendChild(head);
     // Context row: which layers hold it — v1's layer/owner line.
     const ctx = h('div', 'admin-module-ctx');
-    for (const layer of m.layers) ctx.appendChild(h('span', 'admin-chip', layer === 'writable' ? 'Private layer' : layer === 'system' ? 'System layer' : 'Factory seed'));
-    if (m.layers.includes('writable') && m.layers.includes('image')) ctx.appendChild(h('span', 'muted', 'the private module shadows the factory source'));
+    for (const layer of m.layers) ctx.appendChild(h('span', 'admin-chip', layer === 'writable' ? 'Private layer' : layer === 'system' ? 'System layer' : 'Runtime fallback'));
+    if (m.layers.includes('writable') && m.layers.includes('image')) ctx.appendChild(h('span', 'muted', 'the private module shadows the shipped source layer'));
     if (m.layers.includes('system')) ctx.appendChild(h('span', 'muted', 'editable product source — reset from Admin → System'));
     box.appendChild(ctx);
     // Git line for the owning repository: Last touch for private or product source.
@@ -306,7 +306,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     } else {
       const remove = h('button', 'admin-btn', 'Remove') as HTMLButtonElement;
       remove.disabled = true;
-      remove.title = m.layers.includes('system') ? 'Product source — edit it or reset it from the System tab.' : 'Factory seed only — not removable here.';
+      remove.title = m.layers.includes('system') ? 'Product source — edit it or reset it from the System tab.' : 'Runtime fallback only — not removable here.';
       actions.appendChild(remove);
     }
     box.appendChild(actions);

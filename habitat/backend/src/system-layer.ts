@@ -12,7 +12,7 @@ export const PRODUCT_TREES = ['modules/_core', 'authoring', 'starter', 'root'] a
 export const PRODUCT_PATHSPECS = [...PRODUCT_TREES];
 export const PRODUCT_STATE_DIR = '.system-state';
 
-export type SystemState = 'unavailable' | 'current' | 'pending' | 'requested' | 'deferred' | 'dirty' | 'conflict' | 'error';
+export type SystemState = 'not-installed' | 'unavailable' | 'current' | 'pending' | 'requested' | 'deferred' | 'dirty' | 'conflict' | 'error';
 
 export interface ReleaseInfo {
   version: string;
@@ -39,7 +39,10 @@ export interface SystemStatus {
 export interface SystemChange { path: string; content: string | null }
 export interface SystemOptions {
   dataDir: string;
-  factoryRoot: string;
+  /** Optional host-supplied release bundle directory. Never shipped in L0. */
+  releaseRoot?: string;
+  /** Legacy option name kept for older callers/tests. */
+  factoryRoot?: string;
   validator?: (candidateRoot: string) => Promise<void>;
   recovery?: boolean;
 }
@@ -85,9 +88,9 @@ export function isProductChangePath(rel: string): boolean {
   return normalizeProductPath(rel) !== null && normalizeProductPath(rel) !== '';
 }
 
-function readRelease(factoryRoot: string): ReleaseInfo | null {
+function parseRelease(file: string): ReleaseInfo | null {
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(factoryRoot, 'product-release.json'), 'utf8')) as Partial<ReleaseInfo>;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<ReleaseInfo>;
     if (typeof raw.version !== 'string' || !raw.version || typeof raw.commit !== 'string' || !/^[0-9a-f]{40}$/i.test(raw.commit)) return null;
     return {
       version: raw.version,
@@ -98,6 +101,14 @@ function readRelease(factoryRoot: string): ReleaseInfo | null {
   } catch { return null; }
 }
 
+function readRelease(releaseRoot: string): ReleaseInfo | null {
+  return parseRelease(path.join(releaseRoot, 'product-release.json'));
+}
+
+function readInstalledRelease(dataDir: string): ReleaseInfo | null {
+  return parseRelease(path.join(dataDir, PRODUCT_STATE_DIR, 'installed-release.json'));
+}
+
 function shortCommit(value: string | null): string | null { return value ? value.slice(0, 8) : null; }
 
 export class SystemLayer {
@@ -106,6 +117,7 @@ export class SystemLayer {
   readonly modulesRoot: string;
   readonly factoryRoot: string;
   readonly release: ReleaseInfo | null;
+  private readonly installed: ReleaseInfo | null;
   recovery: boolean;
   private validator: ((candidateRoot: string) => Promise<void>) | null;
   private chain: Promise<void> = Promise.resolve();
@@ -117,8 +129,9 @@ export class SystemLayer {
     this.dataDir = opts.dataDir;
     this.root = systemRootFor(opts.dataDir);
     this.modulesRoot = path.join(this.root, 'modules');
-    this.factoryRoot = opts.factoryRoot;
-    this.release = readRelease(opts.factoryRoot);
+    this.factoryRoot = opts.releaseRoot ?? opts.factoryRoot ?? '';
+    this.release = this.factoryRoot ? readRelease(this.factoryRoot) : null;
+    this.installed = readInstalledRelease(opts.dataDir);
     this.recovery = opts.recovery === true;
     this.validator = opts.validator ?? null;
   }
@@ -135,8 +148,14 @@ export class SystemLayer {
   private g(args: string[]): Promise<string> { return git(this.root, args); }
   private gtry(args: string[]): Promise<{ ok: boolean; out: string }> { return gitTry(this.root, args); }
 
-  available(): boolean { return !!this.release && fs.existsSync(this.bundlePath()); }
-  private bundlePath(): string { return path.join(this.factoryRoot, 'product.bundle'); }
+  hasOfferedRelease(): boolean { return !!this.release && fs.existsSync(this.bundlePath()); }
+  versionLabel(): string { return this.release?.version ?? this.installed?.version ?? 'unavailable'; }
+  private persistInstalled(release: ReleaseInfo): void {
+    const root = path.join(this.dataDir, PRODUCT_STATE_DIR);
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, 'installed-release.json'), JSON.stringify(release, null, 2) + '\n', 'utf8');
+  }
+  private bundlePath(): string { return this.factoryRoot ? path.join(this.factoryRoot, 'product.bundle') : ''; }
   private verifyBundleIdentity(): void {
     if (this.release?.bundleSha256) {
       const actual = crypto.createHash('sha256').update(fs.readFileSync(this.bundlePath())).digest('hex');
@@ -169,9 +188,9 @@ export class SystemLayer {
   private async ref(name: string): Promise<string | null> { return this.rev(`refs/ca2/${name}`); }
 
   private statusBase(state: SystemState, message: string | null): SystemStatus {
-    const version = this.release?.version ?? 'unavailable';
+    const version = this.versionLabel();
     return {
-      available: this.hasRepo() && !!this.release, version, recovery: this.recovery,
+      available: this.hasRepo(), version, recovery: this.recovery,
       seededCommit: null, liveCommit: null, targetCommit: null, state, message,
       localCommits: 0, changedPaths: [], releaseChangedPaths: [],
     };
@@ -181,12 +200,14 @@ export class SystemLayer {
    *  existing checkout and never adopts a partial staging directory. */
   bootstrap(): Promise<SystemStatus> {
     return this.run(async () => {
-      if (!this.release || !fs.existsSync(this.bundlePath())) return this.statusBase('unavailable', 'factory product seed is unavailable');
       if (this.hasRepo()) {
         const seeded = await this.ref('seeded');
         if (!seeded) return this.statusBase('error', 'system repository exists without refs/ca2/seeded');
+        if (this.release && this.release.commit === seeded && !this.installed) this.persistInstalled(this.release);
         return this.inspect('current', null);
       }
+      const release = this.release;
+      if (!release || !this.hasOfferedRelease()) return this.statusBase('not-installed', 'product is not installed; import a release bundle from the host');
       const stateRoot = path.join(this.dataDir, PRODUCT_STATE_DIR);
       fs.mkdirSync(stateRoot, { recursive: true });
       const tmp = fs.mkdtempSync(path.join(stateRoot, 'bootstrap-'));
@@ -197,9 +218,9 @@ export class SystemLayer {
         await git(tmp, ['config', 'user.email', 'ca@localhost']);
         await git(tmp, ['sparse-checkout', 'init', '--no-cone']);
         await git(tmp, ['sparse-checkout', 'set', '--no-cone', ...PRODUCT_TREES.map((t) => `/${t}/`)]);
-        await git(tmp, ['switch', '-c', 'live', this.release.commit]);
+        await git(tmp, ['switch', '-c', 'live', release.commit]);
         const head = (await git(tmp, ['rev-parse', 'HEAD'])).trim();
-        if (head !== this.release.commit) throw new Error('product bundle commit does not match product-release.json');
+        if (head !== release.commit) throw new Error('product bundle commit does not match product-release.json');
         await git(tmp, ['update-ref', 'refs/ca2/seeded', head]);
         await git(tmp, ['remote', 'set-url', 'origin', this.bundlePath()]);
         // Commit-time safety: checked-out files may only be declared
@@ -207,6 +228,7 @@ export class SystemLayer {
         this.assertProductCheckout(tmp);
         if (fs.existsSync(this.root)) throw new Error('system root appeared during bootstrap — refusing to overwrite');
         fs.renameSync(tmp, this.root);
+        this.persistInstalled(release);
         return this.inspect('current', null);
       } catch (err) {
         try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
@@ -251,7 +273,7 @@ export class SystemLayer {
     const target = this.target ?? seeded;
     const status: SystemStatus = {
       available: true,
-      version: this.release?.version ?? 'unknown',
+      version: this.versionLabel(),
       recovery: this.recovery,
       seededCommit: shortCommit(seeded),
       liveCommit: shortCommit(live),
@@ -269,12 +291,12 @@ export class SystemLayer {
 
   status(): Promise<SystemStatus> {
     return this.run(async () => {
-      if (!this.release || !fs.existsSync(this.bundlePath())) return this.statusBase('unavailable', 'factory product seed is unavailable');
-      if (!this.hasRepo()) return this.statusBase('error', 'system layer is not bootstrapped');
+      if (!this.hasRepo()) return this.statusBase('not-installed', 'product is not installed; import a release bundle from the host');
       const seeded = await this.ref('seeded');
       const live = await this.rev('live');
       if (!seeded || !live) return this.statusBase('error', 'system refs are incomplete');
-      const target = this.target ?? seeded;
+      const offered = this.hasOfferedRelease();
+      const target = this.target ?? (offered && this.release ? this.release.commit : seeded);
       const deferred = await this.ref('deferred');
       const requested = await this.ref('requested');
       if (target === seeded) {
@@ -303,9 +325,15 @@ export class SystemLayer {
    *  commits wait, and no candidate can touch live before validation. */
   prepareBoot(): Promise<SystemStatus> {
     return this.run(async () => {
-      if (!this.release || !fs.existsSync(this.bundlePath())) return this.statusBase('unavailable', 'factory product seed is unavailable');
-      if (!this.hasRepo()) return this.statusBase('error', 'system layer is not bootstrapped');
-      if (this.recovery) return this.inspect('current', 'recovery mode: writable modules disabled');
+      if (!this.hasRepo()) return this.statusBase('not-installed', 'product is not installed; import a release bundle from the host');
+      if (this.recovery) return this.inspect('current', 'recovery mode: modules disabled');
+      if (!this.hasOfferedRelease()) {
+        const seeded = await this.ref('seeded');
+        const live = await this.rev('live');
+        if (!seeded || !live) return this.inspect('error', 'system refs are incomplete');
+        if (await this.isAncestor(seeded, live)) return this.inspect('current', null);
+        return this.inspect('pending', 'live product differs from the accepted release; import a release bundle from the host to restore it');
+      }
       try {
         await this.fetchTarget();
       } catch (err) {
@@ -413,6 +441,7 @@ export class SystemLayer {
       await this.setRef('seeded', target);
       await this.setRef('requested', null);
       await this.setRef('deferred', null);
+      if (this.release && target === this.release.commit) this.persistInstalled(this.release);
     } finally {
       await staged.cleanup();
     }

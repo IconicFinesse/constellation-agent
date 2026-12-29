@@ -11,7 +11,7 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // the private writable home (the manager's default), L1 is editable
 // product source (single-file save/delete route through validation;
 // structural operations stay in the private layer), and L0 is the
-// read-only factory seed, browsable but never written.
+// read-only CA runtime, browsable but never written.
 
 interface FileEntry { name: string; dir: boolean; size: number }
 interface Listing { path: string; entries: FileEntry[] }
@@ -86,7 +86,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (listEl) {
       listEl.innerHTML = '';
       const loading = h('div', 'files-state');
-      loading.append(h('div', 'files-state-tile', ''), h('p', 'files-state-title', 'Loading folder…'), h('p', 'muted', dir === '' ? 'Reading the layers.' : inL0(dir) ? 'Reading the factory seed.' : inL1(dir) ? 'Reading editable product source.' : 'Reading the private layer.'));
+      loading.append(h('div', 'files-state-tile', ''), h('p', 'files-state-title', 'Loading folder…'), h('p', 'muted', dir === '' ? 'Reading the layers.' : inL0(dir) ? 'Reading the CA runtime.' : inL1(dir) ? 'Reading editable product source.' : 'Reading the private layer.'));
       loading.querySelector('.files-state-tile')!.appendChild(icon('folder_open'));
       listEl.appendChild(loading);
     }
@@ -384,7 +384,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (inL0(rel)) {
       // L0 ships in the image: the editor is a reader here.
       area.readOnly = true;
-      card.appendChild(h('p', 'muted', 'L0 is read-only factory recovery — this file is not edited here. Copy it into private L2 to make a private module, or edit shipped product source in L1.'));
+      card.appendChild(h('p', 'muted', 'L0 is the read-only CA runtime — program files are not edited here. Edit shipped product source in L1, or copy into private L2 for private files.'));
       card.appendChild(area);
       dialogButtons(card, 'Close', close, close);
       return;

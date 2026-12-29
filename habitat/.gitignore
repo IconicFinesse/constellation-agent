@@ -3,3 +3,5 @@ backend/dist/
 backend/dist-test/
 window/node_modules/
 window/dist/
+.product-release/
+

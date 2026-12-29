@@ -22,7 +22,8 @@ layer roots:
   the authoring kit (`L1/authoring/`), starter assets (`L1/starter/`),
   and the product rail (`L1/root/AGENTS.md`). This is editable source,
   not an image-only copy.
-- **Factory L0** (`L0/…`): read-only verified factory recovery seed.
+- **Runtime L0** (`L0/…`): read-only CA program; it carries no product
+  modules or recovery copy.
 
 To change a shipped module, read its AGENTS.md and edit it in place with
 a gated `system_edit` changeset (multi-file, one commit; content null

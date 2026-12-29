@@ -91,7 +91,7 @@ export function capText(s: string, max: number): string {
 export const TOOLS: ToolManifest[] = [
   {
     name: 'file_read',
-    description: 'Read a text file. Paths are layered: L2/… or a bare path reads private state; L1/… reads editable product source (modules/_core, authoring, starter, root/AGENTS.md); L0/… reads the read-only image factory seed. Binary files report as binary instead of dumping bytes. Optional offset/limit read the file in line slices: offset is a 1-based line number, limit a line count (the reply then notes which lines of how many you got) — use it for files too big for one read, e.g. a spilled tool result under L2/workspaces/spill/.',
+    description: 'Read a text file. Paths are layered: L2/… or a bare path reads private state; L1/… reads editable product source (modules/_core, authoring, starter, root/AGENTS.md); L0/… reads the read-only CA runtime. Binary files report as binary instead of dumping bytes. Optional offset/limit read the file in line slices: offset is a 1-based line number, limit a line count (the reply then notes which lines of how many you got) — use it for files too big for one read, e.g. a spilled tool result under L2/workspaces/spill/.',
     parameters: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] },
     risk: 'safe',
     parallel: true,
@@ -253,7 +253,7 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'file_list',
-    description: 'List a folder\u2019s entries: names, whether each is a file or folder, and file sizes. Three layers: L0 is the read-only factory seed, L1 is editable product source, L2 is private state. With no path, lists the virtual root (L0, L1, L2); L0/\u2026, L1/\u2026 and L2/\u2026 list inside each layer; a bare path resolves inside private L2. Use it to see what exists instead of guessing paths.',
+    description: 'List a folder\u2019s entries: names, whether each is a file or folder, and file sizes. Three layers: L0 is the read-only CA runtime, L1 is editable product source, L2 is private state. With no path, lists the virtual root (L0, L1, L2); L0/\u2026, L1/\u2026 and L2/\u2026 list inside each layer; a bare path resolves inside private L2. Use it to see what exists instead of guessing paths.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [] },
     risk: 'safe',
     parallel: true,
@@ -271,7 +271,7 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'file_write',
-    description: 'Write a text file. L2/ or bare paths write private user state directly; L1/ product paths (modules/_core, authoring, starter, root/AGENTS.md) go through the validated system changeset with one file. Use system_edit for a multi-file product change. L0/ paths are refused — the factory seed is read-only.',
+    description: 'Write a text file. L2/ or bare paths write private user state directly; L1/ product paths (modules/_core, authoring, starter, root/AGENTS.md) go through the validated system changeset with one file. Use system_edit for a multi-file product change. L0/ paths are refused — the CA runtime is read-only.',
     parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     risk: 'safe',
     timeoutMs: 60_000,
@@ -348,7 +348,7 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'system_reset',
-    description: 'Restore one shipped module under modules/_core/<name> to the last accepted factory release. Creates a new recoverable product commit; earlier work stays in product history. GATED.',
+    description: 'Restore one shipped module under modules/_core/<name> to the last accepted release. Creates a new recoverable product commit; earlier work stays in product history. GATED.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
     risk: 'gated',
     timeoutMs: 180_000,

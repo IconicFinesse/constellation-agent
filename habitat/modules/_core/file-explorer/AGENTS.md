@@ -1,7 +1,7 @@
 # _core/file-explorer — module notes
 
 The full file manager over the three layers (L2 private default, L1
-editable product source, L0 read-only factory recovery; Phase 3 Step
+editable product source, L0 read-only CA runtime; Phase 3 Step
 5 as a
 read-only browser; **Fidelity Step 7 restored the manager** per
 decision D-F-1, which reverses the Phase 3 read-only contract on
@@ -20,8 +20,8 @@ Brauk's explicit call).
   textContent only, never innerHTML.
 - **Three layers:** the door speaks display paths — `''` is the virtual
   root, `L2/…` is private writable state and the manager's default home,
-  `L1/…` is editable product source, `L0/…` is read-only factory
-  recovery. Single product file saves/deletes route through validated
+  `L1/…` is editable product source, `L0/…` is read-only CA runtime.
+  Single product file saves/deletes route through validated
   product changesets; create/rename/cut/paste are private L2 operations.
   In L0 the editor is read-only with a marker; copy out to L2 is allowed.
   The Files dashboard tile previews L2 (`panel.ts`).
