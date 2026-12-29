@@ -91,6 +91,14 @@ export const STALL_GUARD_IDENTICAL_CALL_THRESHOLD = 3;
 export const STALL_GUARD_MAX_CYCLE_PERIOD = 4;
 export const STALL_GUARD_WINDOW = 12;
 
+/** Truncated-empty reply (0.100.0): a call that ends with
+ *  finish_reason=length, no content and no tool calls spent its whole
+ *  output budget inside reasoning and never answered. One continuation
+ *  nudge is allowed; if the next call is empty-truncated too the turn ends
+ *  with an honest error instead of settling an empty answer. */
+export const LENGTH_CONTINUATION_NUDGE = 'Your previous reply ran out of output tokens inside reasoning and produced no answer. Answer the user directly now and keep further reasoning brief.';
+export const MAX_LENGTH_CONTINUATIONS = 1;
+
 /** Stable key for tool arguments: object keys sorted recursively, so
  *  `{a:1,b:2}` and `{b:2,a:1}` are the same call. */
 export function canonicalArgs(args: Record<string, unknown>): string {
@@ -476,6 +484,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   // asked for, which ride the wire as system messages on later iterations.
   const guard = newGuardState();
   const pendingNudges: string[] = [];
+  let lengthContinuations = 0;
   // Detach semantics (Phase 2 Step 4, revised 0.92.0): a turn parked at
   // the consent gate belongs to the gate, not to the client's connection —
   // the gate releases only on a decision. But a Stop is a Stop: the
@@ -642,6 +651,22 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       }
 
       if (result.toolCalls.length === 0) {
+        // Truncated-empty reply (0.100.0): finish_reason=length with no
+        // content and no tool calls is NOT an answer — the model spent its
+        // whole reply budget inside reasoning (2x observed: 8,192 completion
+        // tokens, 54 s, empty content, finish_reason=length). Nudge once and
+        // re-call; a second empty-truncated call ends the turn with an
+        // honest error (the window shows it with Retry).
+        if (result.facts.finishReason === 'length' && result.content.trim().length === 0) {
+          if (lengthContinuations < MAX_LENGTH_CONTINUATIONS) {
+            lengthContinuations += 1;
+            pendingNudges.push(LENGTH_CONTINUATION_NUDGE);
+            if (pendingNudges.length > 4) pendingNudges.shift();
+            steps.push({ kind: 'guard', ts: Date.now(), status: 'ok', note: `finish_reason=length with empty reply — continuation nudge (${lengthContinuations}/${MAX_LENGTH_CONTINUATIONS})` });
+            continue;
+          }
+          throw new Error(`the model spent its whole reply budget (${result.facts.completionTokens ?? 'unknown'} tokens) inside reasoning and produced no answer (finish_reason=length)`);
+        }
         reply = result.content;
         session.history.push({ role: 'assistant', content: reply, ...(result.reasoning ? { reasoning: result.reasoning } : {}) });
         await saveSessionAsync(deps.dataDir, session);

@@ -79,7 +79,7 @@ export const CONFIG_DEFAULTS: CaConfig = {
   providerMaxAttempts: 3,
   providerRetryBaseMs: 1_000,
   providerRetryMaxMs: 15_000,
-  maxOutputTokens: 8_192,
+  maxOutputTokens: 16_384,
   temperature: null,
   maxToolResultChars: 60_000,
   compactionThresholdRatio: 0.85,

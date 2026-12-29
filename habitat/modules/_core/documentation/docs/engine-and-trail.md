@@ -231,11 +231,38 @@ has been streamed to the client — a retry would duplicate text, so
 the error carries "after partial output was streamed" instead.
 
 The request body carries `max_tokens` (`maxOutputTokens`, default
-8192; 0 leaves it off) and `temperature` only when set (default
-null = unset). `choices[0].finish_reason` is recorded on the call
-facts (with `attempts`), and a `length` finish leaves
-`finish_reason=length` as the trail note on the assistant-turn step
-— the reply itself is never altered or auto-continued.
+16384 since 0.100.0; 0 leaves it off) and `temperature` only when set
+(default null = unset). `choices[0].finish_reason` is recorded on the
+call facts (with `attempts`), and a `length` finish leaves
+`finish_reason=length` as the trail note on the assistant-turn step.
+A truncated reply that carries visible content is kept as-is; a
+truncated reply with nothing after the reasoning is handled by the
+truncated-empty reply rule below.
+
+## Truncated-empty replies (0.100.0)
+
+Brauk's session `s-my88440k-55c99a` (2026-12-29) found the hole: the
+model spent its whole reply budget (8,192 = `maxOutputTokens`) inside
+internal reasoning — 33,880 chars of chain of thought, 54 s — and the
+provider returned `finish_reason: "length"` with empty content and no
+tool calls. The engine treated "no tool calls" as a final answer and
+settled the turn `answered` with an empty reply: in the window only a
+Thinking block with nothing under it. The retry hit the same cap.
+
+Two-part fix:
+- `maxOutputTokens` default 8,192 → 16,384: this model legitimately
+  thinks past 8k tokens on hard tasks.
+- A call that ends `finish_reason=length` with `content` empty and no
+  tool calls is **not** an answer. The engine queues
+  `LENGTH_CONTINUATION_NUDGE` (a system message: answer directly, keep
+  reasoning brief) and re-calls; the truncated-empty assistant message
+  is never stored. If the next call is empty-truncated too
+  (`MAX_LENGTH_CONTINUATIONS = 1`), the turn ends `error` with the
+  cause — "the model spent its whole reply budget (N tokens) inside
+  reasoning and produced no answer (finish_reason=length)" — which the
+  window shows in its error box with Retry.
+- A `length` finish with visible content stays an answer; a `length`
+  finish carrying tool calls dispatches as usual.
 
 ## Vision (0.83.0)
 
