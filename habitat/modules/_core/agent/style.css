@@ -194,7 +194,7 @@
 }
 
 /* ---------- slash commands (0.101.0) ---------- */
-.command-palette { position: fixed; z-index: 90; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 12px; background: rgba(11, 18, 34, 0.96); border: 1px solid var(--color-border-soft); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.command-palette { position: fixed; z-index: 2147483600; /* top layer (0.101.2): above .citizen-root 2147482000 — the palette must sit above the citizen and every module surface */ display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 12px; background: rgba(11, 18, 34, 0.96); border: 1px solid var(--color-border-soft); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 .command-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 8px; padding: 6px 9px; color: var(--color-text-primary); font: inherit; font-size: 0.9rem; cursor: pointer; }
 .command-row.is-selected, .command-row:hover { background: rgba(148, 188, 255, 0.14); }
 .command-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }

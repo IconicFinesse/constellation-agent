@@ -134,7 +134,11 @@ sessions, and trail stay core.
   (Enter on a partial completes), Esc / click-elsewhere closes, a click
   runs. One palette is open at a time across both inputs (module-level
   `paletteCloser`), and the list clamps to the viewport top (a composer
-  low on a short viewport must never clip the first rows). The palette's keydown listener must stay attached BEFORE the
+  low on a short viewport must never clip the first rows). The palette is
+  the top layer: `z-index: 2147483600` in style.css — it is a document.body
+  child, so anything lower sits under `.citizen-root` (2147482000) and the
+  app surfaces; never drop it back to a small z-index. The palette's
+  keydown listener must stay attached BEFORE the
   composer's Enter-to-send listener (init attaches it first; the citizen
   pill does the same before `pillGo`'s listener) — an exact-name Enter
   calls `stopImmediatePropagation()`.
