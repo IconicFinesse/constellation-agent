@@ -14,6 +14,7 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 | `/api/trail` | GET | Recent trail records (`?limit=`) |
 | `/api/holds` | GET | Tool calls waiting at the consent gate |
 | `/api/holds/:callId/decide` | POST | Approve or deny a held call |
+| `/api/commands` | GET | The slash-command catalog (0.101.0) — `{ commands: [{ name, args?, summary, kind, module? }] }` |
 
 ## Provider
 
@@ -29,9 +30,10 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/api/chat` | POST | One turn, streamed as SSE (`message`, optional `spaceId`, `benchId`, `attachments`) |
+| `/api/chat` | POST | One turn, streamed as SSE (`message`, optional `spaceId`, `benchId`, `attachments`; `command: 'nudge'` starts a slash-command turn — 0.101.0, see engine-and-trail) |
 | `/api/sessions` | GET | Session ids |
 | `/api/sessions/:id` | GET | One session's history |
+| `/api/sessions/:id/compact` | POST | Force compaction now (0.101.0) — runs compactHistory with the threshold bypassed; `{ ok, changed, note }` |
 | `/api/files` | GET | List a directory — paths are layer-prefixed (`L1/…`, `L0/…`); the empty path lists the two layers |
 | `/api/files/read` | GET | Read a text file, either layer (`?edit=1` for the 1 MB editor read) |
 | `/api/files/write` · `mkdir` · `rename` · `copy` · `delete` | POST | The file manager's writes — L1 only; L0 paths are refused as read-only (copying OUT of L0 into L1 is allowed) |

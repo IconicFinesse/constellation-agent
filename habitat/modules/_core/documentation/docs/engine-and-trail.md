@@ -276,6 +276,51 @@ Two-part fix:
   they settle — the shared turn signal used to collect one per call
   (MaxListenersExceededWarning after 10 iterations).
 
+## Slash commands (0.101.0)
+
+A leading `/` in either composer (the routed textarea or the citizen
+pill) is a command, never typed text. The catalog lives in the backend —
+`src/commands.ts`, served at `GET /api/commands` — and the window's
+palette renders exactly that list (with a built-in fallback if the fetch
+fails). Every entry carries an optional `module` field for the phase-2
+seam: module-declared commands can join the same catalog later.
+
+Kinds:
+- `turn` — `/nudge` starts an engine turn via `POST /api/chat` with
+  `command: 'nudge'` (the only turn-kind command; any other `command`
+  value is refused with 400).
+- `server` — `/compact` calls `POST /api/sessions/:id/compact`.
+- `client` — `/retry`, `/stop`, `/new`, `/usage`, `/help` run in the
+  window store.
+
+`/nudge` (the reason the suite exists): history keeps the row the user
+saw — `{ role: 'user', content: '/nudge', command: 'nudge' }` — but the
+wire maps that row to a **system** message (`NUDGE_INSTRUCTION` in
+`prefix.ts`: continue from where you left off, do not repeat completed
+work) — the literal `/nudge` text never reaches the provider, on this
+turn or any later one. The finished trail record carries
+`command: 'nudge'` and a `hook` step `core/command · nudge`. A nudge on
+a session with no non-command history is an honest turn error
+("nothing to nudge yet"); the window also refuses it client-side with a
+notice before any request.
+
+`/compact` runs the SAME compactHistory() the turn loop uses (extracted
+from the loop in 0.101.0), with `force: true` — the threshold gate is
+bypassed and the digest covers whatever the protected-tail boundary
+allows. The stored history is never rewritten; a digest marker is
+appended and saved. Response: `{ ok, changed, note, tokensEstimate? }`
+or `{ ok: false, changed: false, error }` when the digest call failed
+(history untouched).
+
+Window: unknown `/word` → a notice ("unknown command /word — /help
+lists the commands"), nothing sent; a command with trailing text → "takes
+no arguments". Notices (`.command-note`) never enter history. The
+palette floats above the active input: `↑`/`↓` move, Tab completes,
+Enter on an exact name runs it (Enter on a partial completes it), Esc
+or a click elsewhere closes, a click runs. While a turn runs, `/stop`
+still acts, `/nudge` and `/compact` answer with a notice, and `/retry`
+waits.
+
 ## Vision (0.83.0)
 
 The engine is text-only until the provider config says otherwise:

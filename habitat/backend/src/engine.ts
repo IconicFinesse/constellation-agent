@@ -10,11 +10,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { TrailStore } from './trail';
 import { TrailRecord, TrailStep, TurnEvent, TurnOutcome, ModelCallFacts } from './types';
-import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall, replayReasoningFor } from './prefix';
+import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall, replayReasoningFor, commandWireMessage, ChatMessage } from './prefix';
 import { streamChat, CallResult } from './provider';
 import { materializeMessages } from './vision';
 import { DIGEST_INSTRUCTION, PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, calibratedEstimate, digestBoundary, elideLargestInTail, elideToolResults, serializeForDigest, splitForDigest, wireTokens } from './compaction';
-import { loadSession, saveSessionAsync, savePromptSnapshotAsync, newSessionId } from './sessions';
+import { loadSession, saveSessionAsync, savePromptSnapshotAsync, newSessionId, Session } from './sessions';
 import { AbortError, isAbortError } from './errors';
 import { ToolManifest, toolByName, toolsPayload, toolManifestDigest } from './tools';
 import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
@@ -68,6 +68,10 @@ export interface TurnRequest {
    *  the server to live under L1 `uploads/`). Recorded on the user
    *  history entry and announced in the transient context. */
   attachments?: { name: string; path: string; size: number }[];
+  /** Slash commands (0.101.0): the command this turn was started by
+   *  (e.g. 'nudge'). The history row keeps `userText` ('/nudge') for the
+   *  transcript; the wire maps the row to a system instruction. */
+  command?: string;
 }
 
 /** Global tool-result cap (0.89.0): how much of a spilled result stays in
@@ -234,6 +238,123 @@ async function runPool<T, R>(items: T[], max: number, worker: (item: T) => Promi
   return results;
 }
 
+/** The fixed part of the prompt estimate without a turn's transient
+ *  context (0.101.0): prefix + tool schemas — what /compact measures
+ *  against when no turn is running. */
+export function fixedPromptEstimate(model: string): number {
+  const { systemText } = buildPrefix({ identity: IDENTITY_V1, model, toolManifestDigest: toolManifestDigest() });
+  return estimateTokens(systemText) + estimateTokens(JSON.stringify(toolsPayload()));
+}
+
+export interface CompactionArgs {
+  cfg: CaConfig;
+  dataDir: string;
+  chatFn: StreamChatFn;
+  signal?: AbortSignal;
+  /** The fixed part of the prompt estimate (prefix + transient context +
+   *  tool schemas) — see fixedPromptEstimate(). */
+  fixedEstimate: number;
+}
+
+export interface CompactionResult {
+  wire: ChatMessage[];
+  est: number;
+  /** true when a stage changed the wire or a digest marker landed */
+  changed: boolean;
+}
+
+/** Compaction (0.86.0; extracted 0.101.0 so /compact and the turn loop
+ *  run ONE implementation). Shapes the wire a call will carry — an
+ *  overlay digest marker, tool-result elision, the iterative digest, the
+ *  tail elision. The stored history is never rewritten; every action is
+ *  a trail step; a digest failure is recorded and never breaks the turn.
+ *  `force` (the /compact command) bypasses the threshold gate and
+ *  digests whatever the protected-tail boundary allows. */
+export async function compactHistory(
+  args: CompactionArgs,
+  session: Session,
+  steps: TrailStep[],
+  opts?: { force?: boolean },
+): Promise<CompactionResult> {
+  const { cfg, dataDir, chatFn, signal, fixedEstimate } = args;
+  const force = opts?.force === true;
+  let marker = session.compactions?.length ? session.compactions[session.compactions.length - 1] : null;
+  let wire = applyCompactionMarker(session.history, marker);
+  const triggerTokens = cfg.compactionThresholdRatio * cfg.contextWindow;
+  let est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+  let changed = false;
+  if (force || (cfg.contextWindow > 0 && est > triggerTokens)) {
+    const el = elideToolResults(wire, { window: cfg.contextWindow });
+    if (el.elided > 0) {
+      wire = el.messages;
+      changed = true;
+      steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'elide', status: 'ok', durationMs: 0, note: `elided ${el.elided} tool result${el.elided === 1 ? '' : 's'} · ~${el.freedTokens} tokens` });
+      est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+    }
+    if (force || est > triggerTokens) {
+      const k = digestBoundary(wire, PROTECTED_TAIL_MESSAGES, cfg.contextWindow);
+      const headCount = marker ? 1 : 0; // the applied digest message itself
+      const newCoverage = (marker?.coversUntil ?? 0) + (k - headCount);
+      if (k > headCount && newCoverage > (marker?.coversUntil ?? 0)) {
+        const digestStart = Date.now();
+        try {
+          // 0.90.0: the digest input is chunked on message boundaries
+          // and digested iteratively — d1 = summarize(chunk1),
+          // dn = summarize(d(n-1) + chunkn) — one marker at the end.
+          const chunks = splitForDigest(wire.slice(0, k));
+          let digestText = '';
+          let digestFacts: ModelCallFacts | null = null;
+          for (const chunk of chunks) {
+            const serialized = serializeForDigest(chunk);
+            const input = digestText ? `${digestText}\n\n[next excerpt — continue the same summary]\n\n${serialized}` : serialized;
+            const digestResult = await chatFn({
+              url: cfg.providerUrl, model: cfg.model, messages: [
+                { role: 'system', content: DIGEST_INSTRUCTION },
+                { role: 'user', content: input },
+              ], dataDir, signal, tools: [],
+              onDelta: () => { /* a digest is machinery, not conversation */ },
+              maxOutputTokens: DIGEST_MAX_TOKENS, temperature: cfg.temperature,
+              stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
+              retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
+            });
+            digestFacts = digestResult.facts;
+            const t = digestResult.content.trim();
+            if (t) digestText = t;
+          }
+          if (digestText) {
+            const nm = { digest: digestText, coversUntil: newCoverage, createdAt: Date.now() };
+            (session.compactions ??= []).push(nm);
+            await saveSessionAsync(dataDir, session);
+            changed = true;
+            steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'ok', durationMs: Date.now() - digestStart, note: `compacted ${newCoverage - (marker?.coversUntil ?? 0)} messages → digest${chunks.length > 1 ? ` (${chunks.length} chunks)` : ''}`, ...(digestFacts ? { call: digestFacts } : {}) });
+            marker = nm;
+            wire = applyCompactionMarker(session.history, marker);
+            est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+          }
+        } catch (err) {
+          steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'error', durationMs: Date.now() - digestStart, note: err instanceof Error ? err.message : 'digest failed' });
+        }
+      }
+    }
+    // Stage 3 (0.90.0): still over — the protected tail used to make
+    // this unrecoverable. Elide the largest tool results inside the
+    // tail, biggest-first, never touching the last 8 messages.
+    if (est > triggerTokens) {
+      const el3 = elideLargestInTail(wire, {
+        floor: TAIL_FLOOR_MESSAGES,
+        stillOver: (msgs) => calibratedEstimate(wireTokens(msgs, fixedEstimate), session) > triggerTokens,
+      });
+      if (el3.elided > 0) {
+        wire = el3.messages;
+        changed = true;
+        steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'elide-tail', status: 'ok', durationMs: 0, note: `elided ${el3.elided} tool result${el3.elided === 1 ? '' : 's'} · ~${el3.freedTokens} tokens` });
+        est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+      }
+    }
+  }
+  return { wire, est, changed };
+}
+
 export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnResult> {
   const { cfg } = deps;
   const chatFn = deps.chatFn ?? streamChat;
@@ -247,8 +368,9 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   const startedTs = Date.now();
   const steps: TrailStep[] = [];
 
-  session.history.push({ role: 'user', content: req.userText, ...(req.attachments?.length ? { attachments: req.attachments } : {}) });
+  session.history.push({ role: 'user', content: req.userText, ...(req.attachments?.length ? { attachments: req.attachments } : {}), ...(req.command ? { command: req.command } : {}) });
   await saveSessionAsync(deps.dataDir, session); // durable BEFORE the call — an interrupted turn still tells the truth
+  if (req.command) steps.push({ kind: 'hook', ts: Date.now(), module: 'core/command', hook: req.command, status: 'ok', note: `slash command /${req.command}` });
 
   trail.append({
     turnId, sessionId, state: 'started', startedTs, endedTs: null,
@@ -496,82 +618,23 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     for (;;) {
       if (req.signal?.aborted) throw new AbortError('turn aborted');
       iterations++;
-      req.emit({ type: 'assistant-turn', turnId, ts: Date.now(), iteration: iterations });
-      // Compaction (0.86.0): shape the history this call carries.
-      // The stored history is never rewritten — a digest marker
-      // overlays it, elision rewrites only this wire copy. Every
-      // action is a trail step; a compaction failure never breaks
-      // the turn (the call proceeds with what it has).
-      let marker = session.compactions?.length ? session.compactions[session.compactions.length - 1] : null;
-      let wire = applyCompactionMarker(session.history, marker);
-      const triggerTokens = cfg.compactionThresholdRatio * cfg.contextWindow;
-      let est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
-      if (cfg.contextWindow > 0 && est > triggerTokens) {
-        const el = elideToolResults(wire, { window: cfg.contextWindow });
-        if (el.elided > 0) {
-          wire = el.messages;
-          steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'elide', status: 'ok', durationMs: 0, note: `elided ${el.elided} tool result${el.elided === 1 ? '' : 's'} · ~${el.freedTokens} tokens` });
-          est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
-        }
-        if (est > triggerTokens) {
-          const k = digestBoundary(wire, PROTECTED_TAIL_MESSAGES, cfg.contextWindow);
-          const headCount = marker ? 1 : 0; // the applied digest message itself
-          const newCoverage = (marker?.coversUntil ?? 0) + (k - headCount);
-          if (k > headCount && newCoverage > (marker?.coversUntil ?? 0)) {
-            const digestStart = Date.now();
-            try {
-              // 0.90.0: the digest input is chunked on message boundaries
-              // and digested iteratively — d1 = summarize(chunk1),
-              // dn = summarize(d(n-1) + chunkn) — one marker at the end.
-              const chunks = splitForDigest(wire.slice(0, k));
-              let digestText = '';
-              let digestFacts: ModelCallFacts | null = null;
-              for (const chunk of chunks) {
-                const serialized = serializeForDigest(chunk);
-                const input = digestText ? `${digestText}\n\n[next excerpt — continue the same summary]\n\n${serialized}` : serialized;
-                const digestResult = await chatFn({
-                  url: cfg.providerUrl, model: cfg.model, messages: [
-                    { role: 'system', content: DIGEST_INSTRUCTION },
-                    { role: 'user', content: input },
-                  ], dataDir: deps.dataDir, signal: req.signal, tools: [],
-                  onDelta: () => { /* a digest is machinery, not conversation */ },
-                  maxOutputTokens: DIGEST_MAX_TOKENS, temperature: cfg.temperature,
-                  stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
-                  retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
-                });
-                digestFacts = digestResult.facts;
-                const t = digestResult.content.trim();
-                if (t) digestText = t;
-              }
-              if (digestText) {
-                const nm = { digest: digestText, coversUntil: newCoverage, createdAt: Date.now() };
-                (session.compactions ??= []).push(nm);
-                await saveSessionAsync(deps.dataDir, session);
-                steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'ok', durationMs: Date.now() - digestStart, note: `compacted ${newCoverage - (marker?.coversUntil ?? 0)} messages → digest${chunks.length > 1 ? ` (${chunks.length} chunks)` : ''}`, ...(digestFacts ? { call: digestFacts } : {}) });
-                marker = nm;
-                wire = applyCompactionMarker(session.history, marker);
-                est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
-              }
-            } catch (err) {
-              steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'error', durationMs: Date.now() - digestStart, note: err instanceof Error ? err.message : 'digest failed' });
-            }
-          }
-        }
-        // Stage 3 (0.90.0): still over — the protected tail used to make
-        // this unrecoverable. Elide the largest tool results inside the
-        // tail, biggest-first, never touching the last 8 messages.
-        if (est > triggerTokens) {
-          const el3 = elideLargestInTail(wire, {
-            floor: TAIL_FLOOR_MESSAGES,
-            stillOver: (msgs) => calibratedEstimate(wireTokens(msgs, fixedEstimate), session) > triggerTokens,
-          });
-          if (el3.elided > 0) {
-            wire = el3.messages;
-            steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'elide-tail', status: 'ok', durationMs: 0, note: `elided ${el3.elided} tool result${el3.elided === 1 ? '' : 's'} · ~${el3.freedTokens} tokens` });
-            est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
-          }
-        }
+      // Slash command /nudge (0.101.0): a nudge continues an existing
+      // conversation — with nothing on the record there is nothing to
+      // continue. Honest turn error, never a silent empty start.
+      if (req.command === 'nudge' && iterations === 1 && !session.history.some((m) => !m.command)) {
+        throw new Error('nothing to nudge yet — this session has no history to continue from');
       }
+      req.emit({ type: 'assistant-turn', turnId, ts: Date.now(), iteration: iterations });
+      // Compaction (0.86.0; shared helper since 0.101.0 so /compact and the
+      // turn loop run ONE implementation). The stored history is never
+      // rewritten — a digest marker overlays it, elision rewrites only this
+      // wire copy. Every action is a trail step; a compaction failure never
+      // breaks the turn (the call proceeds with what it has).
+      const compaction = await compactHistory({ cfg, dataDir: deps.dataDir, chatFn, signal: req.signal, fixedEstimate }, session, steps);
+      const est = compaction.est;
+      // Slash commands (0.101.0): a `/nudge` row is the record's row; on the
+      // wire it becomes a system instruction, never the literal '/nudge' text.
+      const wire = compaction.wire.map(commandWireMessage);
       session.lastPromptEstimate = est;
       const messages = assembleMessages(systemText, wire);
       if (hookContext.length) {
@@ -794,7 +857,8 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
 
   const finished: TrailRecord = {
     turnId, sessionId, state: 'finished', startedTs, endedTs: Date.now(),
-    outcome, model: cfg.model, iterations, prefixDigest: digest, tokens: turnTokens, steps,
+    outcome, model: cfg.model, iterations, prefixDigest: digest, tokens: turnTokens,
+    ...(req.command ? { command: req.command } : {}), steps,
   };
   trail.append(finished);
   req.emit({ type: 'turn-end', turnId, ts: Date.now(), outcome, ...(errorText ? { error: errorText } : {}) });

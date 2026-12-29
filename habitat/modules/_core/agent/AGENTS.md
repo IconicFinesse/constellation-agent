@@ -125,3 +125,25 @@ sessions, and trail stay core.
   routed root bounds itself (`height: calc(100dvh - clearance - 40px)`
   in style.css) and the thread pane scrolls internally. The overlay
   mount's height comes from the shell's overlay container instead.
+- Slash commands (0.101.0): a leading `/` in EITHER composer (routed
+  textarea or citizen pill) is a command, never typed text. The catalog
+  comes from `GET /api/commands` (`loadCommands()`; built-in
+  `FALLBACK_COMMANDS` if the fetch fails) and the palette
+  (`attachCommandPalette`, one per input, fixed above the input) renders
+  that list: `↑`/`↓` move, Tab completes, Enter on an exact name runs it
+  (Enter on a partial completes), Esc / click-elsewhere closes, a click
+  runs. The palette's keydown listener must stay attached BEFORE the
+  composer's Enter-to-send listener (init attaches it first; the citizen
+  pill does the same before `pillGo`'s listener) — an exact-name Enter
+  calls `stopImmediatePropagation()`.
+- `handleSlash()` is the ONE entry point (send() intercepts a leading `/`
+  before the queue so `/stop` acts mid-turn). Client commands run in the
+  store: `/retry` (`send(lastUserText)`), `/stop` (`abortCtl.abort()`),
+  `/new` (setSession(null) + showEmpty), `/usage` (GET usage →
+  `usageLine`), `/help` (notice listing the catalog). `/compact` POSTs
+  `/api/sessions/:id/compact`; turn-kind commands (`/nudge`) ride
+  `send('/nudge', [], 'nudge')` so `/api/chat` carries `command` — the
+  history row is `/nudge`, the engine maps it to a system instruction on
+  the wire. Unknown `/word` and trailing args → a `.command-note` notice,
+  nothing sent. Notices never enter history. `/nudge` and `/compact`
+  refuse while a turn runs with a notice; `/retry` waits.

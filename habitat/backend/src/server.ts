@@ -9,8 +9,9 @@ import { isConfigured, setupPassword, verifyPassword, issueToken, verifyToken, c
 import { isProviderConfigured, storeProviderKey, streamChat } from './provider';
 import { TrailStore } from './trail';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ChatMessage } from './prefix';
-import { TrailRecord, TurnEvent, ModelCallFacts } from './types';
-import { runTurn } from './engine';
+import { TrailRecord, TurnEvent, ModelCallFacts, TrailStep } from './types';
+import { runTurn, compactHistory, fixedPromptEstimate } from './engine';
+import { CORE_COMMANDS, commandForChat } from './commands';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
 import { readLayout, writeLayout, tileRegistry, STARTER_LAYOUT, setTileRegistrySource } from './dashboard';
 import { setScaffoldHost } from './scaffold';
@@ -488,6 +489,11 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           if (!hold) return json(404, { ok: false, error: 'no such pending hold' });
           return json(200, { ok: true, callId, approved: body.approved });
         }
+        // Slash commands (0.101.0): the catalog the composer palette renders.
+        // The window never hard-codes command names — it renders this list.
+        if (url.pathname === '/api/commands' && req.method === 'GET') {
+          return json(200, { ok: true, commands: CORE_COMMANDS });
+        }
         if (url.pathname === '/api/sessions' && req.method === 'GET') {
           return json(200, { ok: true, sessions: listSessions(dataDir) });
         }
@@ -518,6 +524,24 @@ export function createServer(dataDir = DATA_DIR): http.Server {
             }
           }
           return json(200, { ok: true, sessionId: sid, model: cfg.model, contextWindow: cfg.contextWindow, turns, lastTokens, lastCall });
+        }
+        // /compact (0.101.0): force the compaction path now — the same
+        // compactHistory() the turn loop uses, with the threshold gate
+        // bypassed. The stored history is never rewritten; a digest marker
+        // is appended and saved. Returns the note the window shows.
+        const compactMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/compact$/);
+        if (compactMatch && req.method === 'POST') {
+          const sid = decodeURIComponent(compactMatch[1]);
+          const session = loadSession(dataDir, sid);
+          if (!session.history.length) return json(200, { ok: true, changed: false, note: 'nothing to compact — this session has no history yet' });
+          const steps: TrailStep[] = [];
+          const r = await compactHistory({ cfg, dataDir, chatFn: streamChat, fixedEstimate: fixedPromptEstimate(cfg.model) }, session, steps, { force: true });
+          const hooks = steps.filter((s) => s.kind === 'hook');
+          const digestErr = hooks.find((h) => h.hook === 'digest' && h.status === 'error');
+          if (digestErr) return json(200, { ok: false, changed: false, error: digestErr.note ?? 'the digest call failed' });
+          if (!r.changed) return json(200, { ok: true, changed: false, note: `nothing to compact yet — the history is ${session.history.length} message(s) and nothing sits past the protected tail` });
+          const parts = hooks.filter((h) => h.status === 'ok' && (h.hook === 'digest' || h.hook === 'elide' || h.hook === 'elide-tail')).map((h) => h.note ?? h.hook);
+          return json(200, { ok: true, changed: true, note: parts.join(' · ') || 'compacted', tokensEstimate: r.est });
         }
         if (url.pathname.startsWith('/api/sessions/') && req.method === 'GET') {
           const id = decodeURIComponent(url.pathname.slice('/api/sessions/'.length));
@@ -899,8 +923,18 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           return json(200, { ok: true, attachment: { name: rawName, path: `uploads/${stored}`, size: data.length } });
         }
         if (url.pathname === '/api/chat' && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { sessionId?: string; message?: string; spaceId?: string; benchId?: string; attachments?: { name?: string; path?: string }[] };
+          const body = JSON.parse(await readBody(req)) as { sessionId?: string; message?: string; spaceId?: string; benchId?: string; attachments?: { name?: string; path?: string }[]; command?: string };
           if (typeof body.message !== 'string' || body.message.length === 0) return json(400, { ok: false, error: 'message required' });
+          // Slash command (0.101.0): a chat request may name a turn-kind
+          // command (only /nudge today) — the engine records the command row
+          // and maps it to a system instruction on the wire. Anything else
+          // is refused, never quietly treated as a typed message.
+          let commandName: string | undefined;
+          if (body.command !== undefined) {
+            const spec = commandForChat(body.command);
+            if (!spec) return json(400, { ok: false, error: `not a turn command: ${String(body.command).slice(0, 40)}` });
+            commandName = spec.name;
+          }
           // Attachment refs are honored only for real files under L1 uploads/.
           const attachments: { name: string; path: string; size: number }[] = [];
           if (Array.isArray(body.attachments)) {
@@ -940,7 +974,7 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           try {
             const result = await runTurn(
             { cfg, dataDir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
-            { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments },
+            { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments, ...(commandName ? { command: commandName } : {}) },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);
           try { res.write(`data: ${JSON.stringify({ type: 'result', ...result })}\n\n`); } catch { /* client gone */ }

@@ -86,6 +86,44 @@ interface SessionUsage {
   lastCall?: { ttftMs?: number | null; generationMs?: number | null; promptTokens?: number | null; cachedTokens?: number | null; completionTokens?: number | null } | null;
 }
 
+/** Slash commands (0.101.0): the catalog GET /api/commands serves — same
+ *  shape as the backend's CommandSpec. `kind` says how the window runs it:
+ *  turn (an engine turn via /api/chat with `command`), server (a backend
+ *  action on the session), client (handled here). */
+interface CommandSpec {
+  name: string;
+  args?: string;
+  summary: string;
+  kind: 'turn' | 'client' | 'server';
+  module?: string;
+}
+
+/** The palette's fallback if GET /api/commands fails — the server's
+ *  catalog is the source of truth; this list only keeps the palette alive. */
+const FALLBACK_COMMANDS: CommandSpec[] = [
+  { name: 'nudge', summary: 'Continue from where the model left off — no new message.', kind: 'turn' },
+  { name: 'retry', summary: 'Send your last message again.', kind: 'client' },
+  { name: 'stop', summary: 'Stop the turn that is running.', kind: 'client' },
+  { name: 'new', summary: 'Start a new session.', kind: 'client' },
+  { name: 'compact', summary: "Compact this session's history now.", kind: 'server' },
+  { name: 'usage', summary: 'Context, cache and last call for this session.', kind: 'client' },
+  { name: 'help', summary: 'List the available commands.', kind: 'client' },
+];
+
+/** Leading-slash parse (mirror of the backend's parseSlash): a command
+ *  only when the text starts with '/' and a name follows. */
+function parseCommandText(text: string): { name: string; rest: string } | null {
+  const m = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!m) return null;
+  return { name: m[1].toLowerCase(), rest: (m[2] ?? '').trim() };
+}
+
+const COMMAND_KIND_LABEL: Record<CommandSpec['kind'], string> = {
+  turn: 'starts a turn',
+  server: 'backend action',
+  client: 'window action',
+};
+
 function fmtTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1000) return `${Math.round(n / 1000)}k`;
@@ -345,6 +383,12 @@ class ChatSurface {
   /** 0.91.0: the text of the last message the user sent — the error
    *  box's Retry button re-sends it. */
   private lastUserText = '';
+  /** Slash commands (0.101.0): the catalog from GET /api/commands (the
+   *  fallback list until the fetch lands, or if it fails). */
+  private commands: CommandSpec[] = FALLBACK_COMMANDS;
+  /** History length of the loaded session — /nudge needs something to
+   *  continue (0 = empty session). */
+  private historyCount = 0;
   onSettled: (() => void) | null = null;
 
   constructor(private host: ModuleHostApi, private els: SurfaceEls) {
@@ -354,6 +398,7 @@ class ChatSurface {
   get sessionId(): string | null { return this.currentId; }
   get busy(): boolean { return this.sending; }
   get latestReply(): string { return this.lastAssistantText; }
+  get catalog(): CommandSpec[] { return this.commands; }
 
   private setSession(id: string | null): void {
     this.currentId = id;
@@ -365,6 +410,11 @@ class ChatSurface {
 
   async init(): Promise<void> {
     const { input, sendBtn, select, fileInput } = this.els;
+    // Slash commands (0.101.0): catalog + composer palette. The palette's
+    // key listener attaches BEFORE the Enter-to-send listener below so
+    // Enter accepts a palette row instead of sending a half-typed command.
+    void this.loadCommands();
+    attachCommandPalette(this, input);
     sendBtn.addEventListener('click', () => {
       if (this.sending) { this.abortCtl?.abort(); return; }
       void this.sendFromComposer();
@@ -425,6 +475,104 @@ class ChatSurface {
     // A new/empty session has no reply (0.99.4): the compact bubble read
     // this leftover text and showed the previous session's answer.
     this.lastAssistantText = '';
+    this.historyCount = 0;
+  }
+
+  /* ---------- slash commands (0.101.0) ---------- */
+
+  private async loadCommands(): Promise<void> {
+    try {
+      const { commands } = await this.host.api.get<{ commands: CommandSpec[] }>('/api/commands');
+      if (Array.isArray(commands) && commands.length) this.commands = commands;
+    } catch { /* the fallback list stays — the palette never dies silently */ }
+  }
+
+  /** A command notice in the thread (0.101.0): the answer to /help,
+   *  /usage, /compact and unknown commands. Never enters history. */
+  private addCommandNote(text: string): void {
+    this.els.thread.querySelector('.empty')?.remove();
+    const note = el('div', 'command-note');
+    note.textContent = text;
+    this.els.thread.appendChild(note);
+    this.els.scroll.scrollTop = this.els.scroll.scrollHeight;
+  }
+
+  /** Slash commands (0.101.0): ONE entry point for every mount — the
+   *  palette's Enter/click, the routed composer and the citizen pill all
+   *  ride send(), which lands here when the text starts with '/'. Returns
+   *  true when the text was handled as a command (never sent as ordinary
+   *  text); false leaves it as normal text. */
+  async handleSlash(raw: string): Promise<boolean> {
+    const parsed = parseCommandText(raw);
+    if (!parsed) return false;
+    const spec = this.commands.find((c) => c.name === parsed.name);
+    if (!spec) {
+      this.addCommandNote(`unknown command /${parsed.name} — /help lists the commands`);
+      return true;
+    }
+    if (parsed.rest) {
+      this.addCommandNote(`/${spec.name} takes no arguments`);
+      return true;
+    }
+    if (spec.name === 'help') {
+      this.addCommandNote(['Commands', ...this.commands.map((c) => `/${c.name}${c.args ? ` ${c.args}` : ''} — ${c.summary}`)].join('\n'));
+      return true;
+    }
+    if (spec.name === 'stop') {
+      if (this.abortCtl) { this.abortCtl.abort(); this.addCommandNote('stopping the running turn'); }
+      else this.addCommandNote('nothing is running');
+      return true;
+    }
+    if (spec.name === 'new') {
+      if (this.sending) { this.addCommandNote('a turn is running — /stop it first'); return true; }
+      this.setSession(null);
+      if (this.els.select) this.els.select.value = '';
+      this.showEmpty();
+      void this.renderFooter();
+      this.addCommandNote('started a new session');
+      this.els.input.focus();
+      return true;
+    }
+    if (spec.name === 'retry') {
+      if (this.sending) { this.addCommandNote('a turn is running — wait for it or /stop it'); return true; }
+      if (!this.lastUserText) { this.addCommandNote('no previous message to retry'); return true; }
+      void this.send(this.lastUserText);
+      return true;
+    }
+    if (spec.name === 'usage') {
+      if (!this.currentId) { this.addCommandNote('no session yet — send a message first'); return true; }
+      const sid = this.currentId;
+      const usage = await this.host.api.get<SessionUsage>(`/api/sessions/${encodeURIComponent(sid)}/usage`).catch(() => null);
+      if (!usage) { this.addCommandNote("could not read this session's usage"); return true; }
+      let model = '';
+      try { model = (await this.host.api.get<{ model: string }>('/api/admin/provider')).model; } catch { /* fallback */ }
+      this.addCommandNote(usageLine(usage, model) || 'no calls recorded for this session yet');
+      return true;
+    }
+    if (spec.name === 'compact') {
+      if (this.sending) { this.addCommandNote('a turn is running — /stop it first, then /compact'); return true; }
+      if (!this.currentId) { this.addCommandNote('no session yet — nothing to compact'); return true; }
+      const sid = this.currentId;
+      try {
+        const r = await this.host.api.post<{ ok: boolean; changed: boolean; note?: string; error?: string }>(`/api/sessions/${encodeURIComponent(sid)}/compact`, {});
+        this.addCommandNote(r.ok ? (r.note ?? 'compacted') : `compact failed: ${r.error ?? 'unknown error'}`);
+        if (r.ok && r.changed) void this.renderFooter();
+      } catch (err) {
+        this.addCommandNote(`compact failed: ${err instanceof Error ? err.message : 'request failed'}`);
+      }
+      return true;
+    }
+    if (spec.kind === 'turn') {
+      if (this.sending) { this.addCommandNote('a turn is already running — /stop it first or wait'); return true; }
+      if (spec.name === 'nudge' && (!this.currentId || this.historyCount === 0)) {
+        this.addCommandNote('nothing to nudge yet — send a message first');
+        return true;
+      }
+      await this.send(`/${spec.name}`, [], spec.name);
+      return true;
+    }
+    this.addCommandNote(`/${spec.name} is not handled by this window build`);
+    return true;
   }
 
   /* ---------- attachments ---------- */
@@ -482,6 +630,7 @@ class ChatSurface {
       thread.appendChild(el('div', 'empty', 'Could not load that session record.'));
       return;
     }
+    this.historyCount = history.length;
     if (!history.length) { this.showEmpty(); return; }
     let prevRole = '';
     let i = 0;
@@ -689,7 +838,11 @@ class ChatSurface {
 
   /** Send with explicit text/files — the citizen's compact pill and the
    *  queue ride this too. While a turn runs, sends QUEUE (v1 behavior). */
-  async send(text: string, files: File[] = []): Promise<void> {
+  async send(text: string, files: File[] = [], command?: string): Promise<void> {
+    // Slash commands (0.101.0): a leading '/' is a command, never typed text.
+    // Handled here, before the queue, so /stop acts while a turn runs and
+    // both mounts (routed composer + citizen pill) behave the same.
+    if (!command && !files.length && text.trim().startsWith('/') && await this.handleSlash(text.trim())) return;
     if (this.sending) {
       this.queue.push({ text, files });
       const row = el('div', 'message-row user');
@@ -789,6 +942,7 @@ class ChatSurface {
       let benchId: string | null = null;
       try { benchId = localStorage.getItem('ca2-bench'); } catch { /* private mode */ }
       const payload: Record<string, unknown> = { message: text };
+      if (command) payload.command = command; // slash commands (0.101.0): /nudge rides a turn
       if (this.currentId) payload.sessionId = this.currentId;
       if (spaceId) payload.spaceId = spaceId;
       if (benchId) payload.benchId = benchId;
@@ -1002,6 +1156,99 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   };
 }
 
+/** Slash command palette (0.101.0): a floating list above the composer,
+ *  open while the input is a leading '/' with no whitespace. Arrow keys
+ *  move, Tab completes the name, Enter on an exact name runs it (Enter on
+ *  a partial completes it), Escape or a click elsewhere closes, a click on
+ *  a row runs it. The selected row's summary shows as the preview line.
+ *  Attached to BOTH composer inputs (routed textarea + citizen pill). */
+function attachCommandPalette(surface: ChatSurface, input: HTMLInputElement | HTMLTextAreaElement): void {
+  let pal: HTMLElement | null = null;
+  let matches: CommandSpec[] = [];
+  let index = 0;
+  let query = '';
+
+  const close = (): void => { if (pal) { pal.remove(); pal = null; } matches = []; index = 0; query = ''; };
+  const place = (): void => {
+    if (!pal) return;
+    const r = input.getBoundingClientRect();
+    pal.style.left = `${Math.max(8, r.left)}px`;
+    pal.style.width = `${Math.max(300, r.width)}px`;
+    pal.style.bottom = `${Math.max(8, window.innerHeight - r.top + 6)}px`;
+  };
+  const draw = (): void => {
+    if (!pal) return;
+    const sel = matches[index];
+    pal.innerHTML = '';
+    for (let i = 0; i < matches.length; i++) {
+      const c = matches[i];
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `command-row${i === index ? ' is-selected' : ''}`;
+      row.dataset.name = c.name;
+      const name = document.createElement('span');
+      name.className = 'command-name';
+      name.textContent = `/${c.name}${c.args ? ` ${c.args}` : ''}`;
+      row.appendChild(name);
+      row.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(c); });
+      row.addEventListener('mouseenter', () => { if (index !== i) { index = i; draw(); } });
+      pal.appendChild(row);
+    }
+    const prev = document.createElement('div');
+    prev.className = 'command-preview';
+    prev.textContent = sel ? `${sel.summary} · ${COMMAND_KIND_LABEL[sel.kind]}` : '';
+    pal.appendChild(prev);
+    place();
+  };
+  const complete = (c: CommandSpec): void => {
+    input.value = `/${c.name}${c.args ? ' ' : ''}`;
+    close();
+  };
+  const run = (c: CommandSpec): void => {
+    close();
+    input.value = '';
+    void surface.handleSlash(`/${c.name}`);
+  };
+  const pick = (c: CommandSpec): void => {
+    // Click = run the command (no core command takes arguments in 0.101.0).
+    if (c.args) complete(c); else run(c);
+  };
+  const open = (): void => {
+    const raw = input.value;
+    if (!raw.startsWith('/') || /\s/.test(raw)) { close(); return; }
+    const q = raw.slice(1).toLowerCase();
+    const next = surface.catalog.filter((c) => c.name.startsWith(q));
+    if (!next.length) { close(); return; }
+    if (q !== query) { query = q; index = 0; }
+    matches = next;
+    if (index >= matches.length) index = 0;
+    if (!pal) { pal = document.createElement('div'); pal.className = 'command-palette'; document.body.appendChild(pal); }
+    draw();
+  };
+  input.addEventListener('input', open);
+  // Runs BEFORE the composer's Enter-to-send handler (attached first, and an
+  // exact-name Enter stops propagation).
+  input.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (!pal) return;
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); index = (index + 1) % matches.length; draw(); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); index = (index - 1 + matches.length) % matches.length; draw(); }
+    else if (ev.key === 'Tab') { ev.preventDefault(); complete(matches[index]); }
+    else if (ev.key === 'Enter' && !ev.shiftKey) {
+      const sel = matches[index];
+      const typed = input.value.slice(1).toLowerCase();
+      if (sel && sel.name === typed && !sel.args) { ev.preventDefault(); ev.stopImmediatePropagation(); run(sel); }
+      else if (sel) { ev.preventDefault(); ev.stopImmediatePropagation(); complete(sel); }
+    } else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); close(); }
+  });
+  document.addEventListener('pointerdown', (ev) => {
+    if (!pal) return;
+    const t = ev.target as Node | null;
+    if (t && (t === input || pal.contains(t))) return;
+    close();
+  });
+  window.addEventListener('resize', close);
+}
+
 /* The floating presence: avatar, compact mode, edge-hide, free placement.
    v1's onscreen_agent behavior, in the citizen root the host provides. */
 function setupCitizen(host: ModuleHostApi, surface: ChatSurface, root: HTMLElement, cluster: HTMLElement): void {
@@ -1102,6 +1349,10 @@ function setupCitizen(host: ModuleHostApi, surface: ChatSurface, root: HTMLEleme
   const settledBefore = surface.onSettled;
   surface.onSettled = (): void => { setStatus(false); settledBefore?.(); };
 
+  // Slash commands (0.101.0): the citizen pill gets the same palette as
+  // the routed composer; its key listener attaches before the Enter
+  // listener below so Enter accepts a palette row.
+  attachCommandPalette(surface, pillInput);
   const pillGo = (): void => {
     const text = pillInput.value.trim();
     if (!text) return;

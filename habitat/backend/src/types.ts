@@ -76,6 +76,9 @@ export interface TrailRecord {
    *  reported no usage. Absent on records written before Parity
    *  Batch 13 — readers treat absence as null. */
   tokens?: number | null;
+  /** Slash command that started this turn (0.101.0) — e.g. 'nudge'.
+   *  Absent on ordinary user-message turns. */
+  command?: string;
   steps: TrailStep[];
 }
 
@@ -96,6 +99,7 @@ export function validateTrailRecord(r: unknown): string | null {
   if (typeof rec.iterations !== 'number' || rec.iterations < 0) return 'iterations invalid';
   if (rec.prefixDigest !== null && typeof rec.prefixDigest !== 'string') return 'prefixDigest invalid';
   if (rec.tokens !== undefined && rec.tokens !== null && (typeof rec.tokens !== 'number' || rec.tokens < 0)) return 'tokens invalid';
+  if (rec.command !== undefined && (typeof rec.command !== 'string' || rec.command.length === 0)) return 'command invalid';
   if (!Array.isArray(rec.steps)) return 'steps missing';
   return null;
 }

@@ -65,6 +65,27 @@ export interface ChatMessage {
    *  content), shown collapsed in the window, and echoed back to the
    *  provider per the replayReasoning policy. */
   reasoning?: string;
+  /** Slash commands (0.101.0): a user history row that stands for a
+   *  command rather than typed text (e.g. `nudge` for `/nudge`). The
+   *  record keeps the row; the wire maps it to a system instruction —
+   *  the literal `/nudge` text never reaches the provider. */
+  command?: string;
+}
+
+/** The wire instruction for a `/nudge` row (0.101.0): the user did not
+ *  type words — they asked the model to pick up from where it is. */
+export const NUDGE_INSTRUCTION =
+  'The user sent /nudge — continue from where you left off. Pick up the thread ' +
+  'from your current point; do not repeat completed work or restate what you ' +
+  'already did.';
+
+/** Slash command wire mapping (0.101.0): a history row that carries
+ *  `command: 'nudge'` goes to the provider as the nudge instruction
+ *  (a system message), never as the literal "/nudge" user text. Every
+ *  other row passes through unchanged. */
+export function commandWireMessage(m: ChatMessage): ChatMessage {
+  if (m.command === 'nudge') return { role: 'system', content: NUDGE_INSTRUCTION };
+  return m;
 }
 
 /** Reasoning replay policy (0.94.0): which stored assistant traces go
