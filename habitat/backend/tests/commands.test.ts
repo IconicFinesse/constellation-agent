@@ -158,20 +158,25 @@ test('GET /api/commands serves the catalog; /api/chat accepts nudge and refuses 
   }
 });
 
-test('POST /api/sessions/:id/compact forces the digest and saves the marker; short history says so', async () => {
-  let digestCalls = 0;
-  let failDigest = false;
+test('POST /api/sessions/:id/compact runs one typed compaction, saves a typed marker, and reports failures honestly', async () => {
+  let extractorCalls = 0;
+  let failExtraction = false;
   const provider = http.createServer((req, res) => {
-    req.on('data', () => {});
+    let raw = '';
+    req.on('data', (chunk) => { raw += String(chunk); });
     req.on('end', () => {
-      if (failDigest) {
+      if (failExtraction) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'provider down' }));
         return;
       }
-      digestCalls += 1;
+      extractorCalls += 1;
+      const request = JSON.parse(raw) as { messages?: { role: string; content: string }[] };
+      const envelope = JSON.parse(request.messages?.find((m) => m.role === 'user')?.content ?? '{}') as { new_messages?: { id: string }[] };
+      const source = envelope.new_messages?.[0]?.id ?? 'm:1';
+      const content = JSON.stringify({ add: [{ kind: 'decision', text: 'Verified typed decision.', sources: [source] }], transition: [] });
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'DIGEST SUMMARY' }, finish_reason: 'stop' }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }] })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
     });
@@ -180,7 +185,12 @@ test('POST /api/sessions/:id/compact forces the digest and saves the marker; sho
   const dir = tmpDir();
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ providerUrl: `http://127.0.0.1:${providerPort}/v1/chat`, model: 'm', contextWindow: 0, providerMaxAttempts: 1, providerRetryBaseMs: 1, providerRetryMaxMs: 5 }));
   assert.equal(storeProviderKey(dir, 'test-key-123456'), true);
-  writeSession(dir, 's-big', pair(13)); // 26 messages → digest boundary k = 6
+  const bigPair = (n: number): unknown[] => pair(n).map((m) => {
+    const msg = m as { role: string; content: string };
+    return { ...msg, content: `${msg.content} ${'x'.repeat(4000)}` };
+  });
+  const bigHistory = bigPair(13); // 26 messages → digest boundary k = 6
+  writeSession(dir, 's-big', bigHistory);
   writeSession(dir, 's-short', pair(1)); // 2 messages — nothing past the protected tail
   const server = createServer(dir);
   const port = await listen(server);
@@ -190,24 +200,28 @@ test('POST /api/sessions/:id/compact forces the digest and saves the marker; sho
     const r1 = await (await compact('s-big')).json() as { ok: boolean; changed: boolean; note: string };
     assert.equal(r1.ok, true);
     assert.equal(r1.changed, true);
-    assert.match(r1.note, /compacted 6 messages → digest/);
-    assert.equal(digestCalls, 1);
+    assert.match(r1.note, /committed revision 1 covering 6 messages/);
+    assert.equal(extractorCalls, 1);
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'sessions', 's-big.json'), 'utf8'));
     assert.equal(saved.compactions.length, 1);
     assert.equal(saved.compactions[0].coversUntil, 6);
-    assert.equal(saved.compactions[0].digest, 'DIGEST SUMMARY');
+    assert.equal(saved.compactions[0].format, 'god-thread-v1');
+    assert.equal(saved.compactions[0].revision, 1);
+    assert.equal(saved.compactions[0].state.records[0].text, 'Verified typed decision.');
+    assert.ok(saved.compactions[0].digest.includes('Verified typed decision.'));
+    assert.equal(JSON.stringify(saved.history), JSON.stringify(bigHistory), 'forced compaction left the stored history byte-exact');
     const r2 = await (await compact('s-big')).json() as { ok: boolean; changed: boolean; note: string };
     assert.equal(r2.changed, false, 'a second force finds nothing new past the tail');
     const rShort = await (await compact('s-short')).json() as { ok: boolean; changed: boolean; note: string };
     assert.equal(rShort.changed, false);
     assert.match(rShort.note, /nothing to compact yet/);
-    failDigest = true;
-    writeSession(dir, 's-fail', pair(13));
+    failExtraction = true;
+    writeSession(dir, 's-fail', bigPair(13));
     const rFail = await (await compact('s-fail')).json() as { ok: boolean; changed: boolean; error?: string };
-    assert.equal(rFail.ok, false, 'a digest failure is reported, not hidden');
+    assert.equal(rFail.ok, false, 'an extraction failure is reported, not hidden');
     assert.ok(typeof rFail.error === 'string' && rFail.error.length > 0);
     const untouched = JSON.parse(fs.readFileSync(path.join(dir, 'sessions', 's-fail.json'), 'utf8'));
-    assert.equal(untouched.compactions, undefined, 'a failed digest leaves the session untouched');
+    assert.equal(untouched.compactions, undefined, 'a failed extraction leaves the session untouched');
   } finally {
     server.close();
     server.closeAllConnections?.();

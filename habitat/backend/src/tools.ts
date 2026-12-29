@@ -13,9 +13,13 @@ import { scaffoldModule, forkModule } from './scaffold';
 import { readFileText, readFileTextLines, listFiles, readBinaryLayered, L0_READONLY_ERROR } from './files';
 import { imageMimeForPath, MAX_IMAGE_BYTES } from './vision';
 import { issueToken } from './auth';
+import { loadSession } from './sessions';
 
 export interface ToolContext {
   dataDir: string;
+  /** The active session (0.102.0): per-thread history reads are scoped to
+   *  this id and never accept a caller-supplied session parameter. */
+  sessionId?: string;
   runnerUrl?: string;
   /** Vision (0.83.0): whether the configured model accepts images —
    *  view_image refuses honestly when it is off. */
@@ -169,6 +173,80 @@ export const TOOLS: ToolManifest[] = [
         : '';
       const visionNote = ctx.vision ? ' The image itself accompanies this result.' : ' Vision is off in Settings, so you cannot see it in this turn; the file is saved for the user.';
       return { text: `screenshot: ${route} at ${width}×${height} saved to ${rel} (${buf.length} bytes).${composedNote}${visionNote}`, image: { path: rel, mime: 'image/png' } } as ToolResult;
+    },
+  },
+  {
+    name: 'thread_search',
+    description: 'Search this entire session’s stored history — including messages hidden behind the compaction overlay or an elision stub — for a literal, case-insensitive phrase. Returns bounded snippets with stable message indexes and whether each is compacted or hot. Search a tool call ID to locate both its call and result, then use thread_read for the exact original message.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Literal phrase to find (case-insensitive); a tool call ID is a useful query.' },
+        role: { type: 'string', enum: ['user', 'assistant', 'tool', 'system'], description: 'Optional exact role filter.' },
+        limit: { type: 'number', description: 'Maximum matches to return (default 10, clamp 1–50).' },
+      },
+      required: ['query'],
+    },
+    risk: 'safe',
+    parallel: true,
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      if (!ctx.sessionId) return 'thread_search: unavailable — no active session context.';
+      const query = str(args.query).trim();
+      if (!query) return 'thread_search: query is required.';
+      const role = args.role === undefined ? undefined : str(args.role);
+      if (role !== undefined && !['user', 'assistant', 'tool', 'system'].includes(role)) return 'thread_search: role must be user, assistant, tool or system.';
+      const rawLimit = typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.floor(args.limit) : 10;
+      const limit = Math.min(50, Math.max(1, rawLimit));
+      const session = loadSession(ctx.dataDir, ctx.sessionId);
+      const mirror = session.compactions?.length ? session.compactions[session.compactions.length - 1].coversUntil : 0;
+      const needle = query.toLowerCase();
+      const all: { index: number; message: string; role: string; status: 'compacted' | 'hot'; snippet: string }[] = [];
+      for (let index = 0; index < session.history.length; index++) {
+        const m = session.history[index];
+        if (role && m.role !== role) continue;
+        const haystack = [m.role, m.content, m.tool_calls?.length ? JSON.stringify(m.tool_calls) : '', m.tool_call_id ?? ''].filter(Boolean).join('\n');
+        const at = haystack.toLowerCase().indexOf(needle);
+        if (at < 0) continue;
+        const from = Math.max(0, at - 500);
+        const to = Math.min(haystack.length, at + query.length + 500);
+        const snippet = `${from > 0 ? '…' : ''}${haystack.slice(from, to)}${to < haystack.length ? '…' : ''}`;
+        all.push({ index, message: `m:${index}`, role: m.role, status: index < mirror ? 'compacted' : 'hot', snippet });
+      }
+      return JSON.stringify({ query, total: all.length, returned: Math.min(limit, all.length), limit, truncated: all.length > limit, matches: all.slice(0, limit) });
+    },
+  },
+  {
+    name: 'thread_read',
+    description: 'Read exact stored messages from this session by inclusive history index — including full tool arguments and the original tool result behind a compaction stub. Read at most 20 messages per call. This never reads another session and never modifies history.',
+    parameters: {
+      type: 'object',
+      properties: {
+        start: { type: 'number', description: 'Inclusive zero-based history index.' },
+        end: { type: 'number', description: 'Optional inclusive end index (default same as start; at most start + 19).' },
+      },
+      required: ['start'],
+    },
+    risk: 'safe',
+    parallel: true,
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      if (!ctx.sessionId) return 'thread_read: unavailable — no active session context.';
+      if (typeof args.start !== 'number' || !Number.isInteger(args.start)) return 'thread_read: start must be an integer history index.';
+      const start = args.start;
+      const end = args.end === undefined ? start : args.end;
+      if (typeof end !== 'number' || !Number.isInteger(end)) return 'thread_read: end must be an integer history index.';
+      if (start < 0 || end < start) return `thread_read: invalid range ${start}..${end}.`;
+      if (end - start + 1 > 20) return `thread_read: range ${start}..${end} exceeds the 20-message read bound.`;
+      const session = loadSession(ctx.dataDir, ctx.sessionId);
+      if (start >= session.history.length) return `thread_read: start ${start} is outside the stored history (${session.history.length} messages).`;
+      if (end >= session.history.length) return `thread_read: end ${end} is outside the stored history (${session.history.length} messages).`;
+      const mirror = session.compactions?.length ? session.compactions[session.compactions.length - 1].coversUntil : 0;
+      const messages = [];
+      for (let index = start; index <= end; index++) {
+        messages.push({ index, messageId: `m:${index}`, status: index < mirror ? 'compacted' : 'hot', message: session.history[index] });
+      }
+      return JSON.stringify({ start, end, returned: messages.length, messages });
     },
   },
   {

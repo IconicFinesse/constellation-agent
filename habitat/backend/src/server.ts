@@ -526,9 +526,9 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           return json(200, { ok: true, sessionId: sid, model: cfg.model, contextWindow: cfg.contextWindow, turns, lastTokens, lastCall });
         }
         // /compact (0.101.0): force the compaction path now — the same
-        // compactHistory() the turn loop uses, with the threshold gate
-        // bypassed. The stored history is never rewritten; a digest marker
-        // is appended and saved. Returns the note the window shows.
+        // compactHistory() the turn loop uses, with the threshold ratios
+        // bypassed. The stored history is never rewritten; a typed marker
+        // is appended and saved atomically. Returns the note the window shows.
         const compactMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/compact$/);
         if (compactMatch && req.method === 'POST') {
           const sid = decodeURIComponent(compactMatch[1]);
@@ -537,10 +537,10 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           const steps: TrailStep[] = [];
           const r = await compactHistory({ cfg, dataDir, chatFn: streamChat, fixedEstimate: fixedPromptEstimate(cfg.model) }, session, steps, { force: true });
           const hooks = steps.filter((s) => s.kind === 'hook');
-          const digestErr = hooks.find((h) => h.hook === 'digest' && h.status === 'error');
-          if (digestErr) return json(200, { ok: false, changed: false, error: digestErr.note ?? 'the digest call failed' });
+          const commitErr = hooks.find((h) => h.hook === 'commit' && h.status === 'error');
+          if (commitErr) return json(200, { ok: false, changed: false, error: commitErr.note ?? 'the compaction call failed' });
           if (!r.changed) return json(200, { ok: true, changed: false, note: `nothing to compact yet — the history is ${session.history.length} message(s) and nothing sits past the protected tail` });
-          const parts = hooks.filter((h) => h.status === 'ok' && (h.hook === 'digest' || h.hook === 'elide' || h.hook === 'elide-tail')).map((h) => h.note ?? h.hook);
+          const parts = hooks.filter((h) => h.status === 'ok' && (h.hook === 'commit' || h.hook === 'elide' || h.hook === 'elide-tail')).map((h) => h.note ?? h.hook);
           return json(200, { ok: true, changed: true, note: parts.join(' · ') || 'compacted', tokensEstimate: r.est });
         }
         if (url.pathname.startsWith('/api/sessions/') && req.method === 'GET') {

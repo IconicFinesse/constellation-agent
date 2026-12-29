@@ -6,15 +6,31 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { ChatMessage } from './prefix';
+import type { ContinuityState } from './continuity';
 
 /** Compaction (0.86.0): a stored digest covering the first
  *  `coversUntil` history messages. The full history stays in the
  *  record beneath it — the marker is an overlay the materialization
- *  applies when assembling a call, never a deletion. */
+ *  applies when assembling a call, never a deletion.
+ *
+ *  God-thread v1 (0.102.0): a typed marker keeps the reducer state as the
+ *  authored overlay and `digest` as its deterministically rendered cache.
+ *  The cached string is also what an older 0.101 image can safely apply
+ *  after an image rollback; new builds always re-render from `state`. */
 export interface CompactionMarker {
   digest: string;
   coversUntil: number;
   createdAt: number;
+  format?: 'god-thread-v1';
+  state?: ContinuityState;
+  /** A pre-v1 prose digest carried verbatim during the first typed
+   *  migration; never regenerated or edited by the typed compactor. */
+  legacyDigest?: string;
+  /** Mirror of `state.revision` kept at the marker level for linear
+   *  readers and fence diagnostics; the typed state stays authoritative. */
+  revision?: number;
+  sourceHash?: string;
+  compactorModel?: string;
 }
 
 export interface Session {

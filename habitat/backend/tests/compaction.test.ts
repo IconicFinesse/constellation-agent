@@ -6,6 +6,8 @@ import * as path from 'path';
 import { loadConfig, readProviderOverride, saveProviderOverride, applyProviderOverride } from '../src/config';
 import { applyCompactionMarker, calibratedEstimate, capExcerpt, digestBoundary, elideLargestInTail, elideToolResults, splitForDigest, tailStart, wireTokens } from '../src/compaction';
 import { runTurn } from '../src/engine';
+import { getPreparedCompactor, stateForExtractor } from '../src/compactor';
+import { TrailStore } from '../src/trail';
 import { loadSession, saveSession } from '../src/sessions';
 import { streamChat } from '../src/provider';
 import type { ChatMessage } from '../src/prefix';
@@ -92,54 +94,75 @@ const FACTS = { ttftMs: null, generationMs: null, promptTokens: 1234, cachedToke
 
 test('engine: elision fires end-to-end — wire stubbed, record intact, calibration persisted, trail notes it', async () => {
   const dir = fixtureDir();
-  const history: ChatMessage[] = [{ role: 'user', content: 'start' }, ...toolPair('c1', GIANT), ...toolPair('c2', GIANT), ...toolPair('c3', GIANT)];
+  const history: ChatMessage[] = [{ role: 'user', content: 'start' }, ...toolPair('c1', GIANT), ...toolPair('c2', GIANT), ...toolPair('c3', GIANT), ...toolPair('c4', GIANT), ...toolPair('c5', GIANT)];
   for (let i = 0; i < 22; i++) history.push({ role: i % 2 ? 'assistant' : 'user', content: `tail ${i}` });
   saveSession(dir, { id: 's-elide', createdTs: 1, history });
   const cfg = loadConfig(dir);
   cfg.contextWindow = 20_000;
+  cfg.compactionThresholdRatio = 0.5; // triggers elision; any background candidate never blocks the turn
+  cfg.compactionPrepareRatio = 0.9;
   const calls: { messages: WireMessage[]; tools?: unknown[] }[] = [];
+  let extractorCalls = 0;
   const chatFn = async (opts: { messages: WireMessage[]; tools?: unknown[] }): Promise<CallResult> => {
+    if (!opts.tools || opts.tools.length === 0) {
+      extractorCalls++;
+      return { content: '{"add":[],"transition":[]}', toolCalls: [], facts: FACTS };
+    }
     calls.push(opts);
     return { content: 'done', toolCalls: [], facts: FACTS };
   };
   const res = await runTurn({ cfg, dataDir: dir, chatFn }, { sessionId: 's-elide', userText: 'go', emit: () => {} });
   assert.equal(res.outcome, 'answered');
-  assert.equal(calls.length, 1, 'elision alone sufficed — no digest call');
+  assert.equal(calls.length, 1, 'elision alone sufficed — one main call and no prose digest');
+  assert.equal(extractorCalls <= 1, true, 'background preparation, if started, runs once and is never awaited');
   const wireText = calls[0].messages.map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n');
   assert.ok(wireText.includes('[elided by compaction'), 'the wire carries stubs');
-  assert.ok(!wireText.includes(GIANT.slice(0, 100)) || wireText.split(GIANT.slice(0, 100)).length <= 1, 'the giant text is not on the wire');
+  assert.ok(wireText.includes('thread_search') && wireText.includes('thread_read'), 'the stub names both retrieval tools');
+  assert.ok(wireText.includes('call ID "c1"'), 'the stub carries the original tool-call ID');
+  assert.ok(!wireText.includes(GIANT.slice(0, 100)), 'the giant text is not on the wire');
   const stored = loadSession(dir, 's-elide');
   assert.ok(stored.history.some((m) => m.content === GIANT), 'the stored history keeps the full results');
   assert.equal(stored.lastPromptTokens, 1234, 'the provider figure is persisted for calibration');
   const trail = fs.readFileSync(path.join(dir, 'engine-log', 'turns.jsonl'), 'utf8');
-  assert.ok(trail.includes('core/compaction') && trail.includes('elided 3 tool results'), 'the trail notes the elision');
+  assert.ok(trail.includes('core/compaction') && trail.includes('"hook":"elide"') && trail.includes('tool result'), 'the trail notes the elision');
 });
 
-test('engine: when elision cannot save it, a digest is stored and reused', async () => {
+test('engine: no fresh prose digest exists — a typed candidate is prepared, never awaited by the turn', async () => {
   const dir = fixtureDir();
   const history: ChatMessage[] = [];
   for (let i = 0; i < 10; i++) history.push({ role: i % 2 ? 'assistant' : 'user', content: `big ${i} ` + 'y'.repeat(20_000) });
   for (let i = 0; i < 20; i++) history.push({ role: i % 2 ? 'assistant' : 'user', content: `tail ${i}` });
-  saveSession(dir, { id: 's-digest', createdTs: 1, history });
+  saveSession(dir, { id: 's-typed-wait', createdTs: 1, history });
   const cfg = loadConfig(dir);
-  cfg.contextWindow = 20_000;
-  let digestCalls = 0;
+  cfg.contextWindow = 40_000;
+  cfg.compactionThresholdRatio = 0.85;
+  cfg.compactionPrepareRatio = 0.70;
+  let resolveExtraction!: (value: CallResult) => void;
+  const extraction = new Promise<CallResult>((resolve) => { resolveExtraction = resolve; });
   const mains: WireMessage[][] = [];
+  let extractionCalls = 0;
   const chatFn = async (opts: { messages: WireMessage[]; tools?: unknown[] }): Promise<CallResult> => {
-    if (!opts.tools || opts.tools.length === 0) { digestCalls++; return { content: 'THE DIGEST', toolCalls: [], facts: FACTS }; }
+    if (!opts.tools || opts.tools.length === 0) {
+      extractionCalls++;
+      return extraction;
+    }
     mains.push(opts.messages);
-    return { content: 'done', toolCalls: [], facts: FACTS };
+    return { content: 'done', toolCalls: [], facts: { ...FACTS, promptTokens: null, cachedTokens: null } };
   };
-  await runTurn({ cfg, dataDir: dir, chatFn }, { sessionId: 's-digest', userText: 'go', emit: () => {} });
-  assert.equal(digestCalls, 2, 'the 200k-char digest span takes two chunked calls (0.90.0)');
-  const stored = loadSession(dir, 's-digest');
-  assert.equal(stored.compactions?.length, 1, 'the marker is stored');
-  assert.ok((stored.compactions?.[0].coversUntil ?? 0) > 0);
-  assert.ok(stored.history.some((m) => m.content.includes('y'.repeat(20_000))), 'the full record remains beneath the marker');
-  const first = mains[0].find((m) => typeof m.content === 'string' && m.content.includes('[compacted history]'));
-  assert.ok(first && typeof first.content === 'string' && first.content.includes('[compacted history]') && first.content.includes('THE DIGEST'), 'the wire opens with the digest');
-  await runTurn({ cfg, dataDir: dir, chatFn }, { sessionId: 's-digest', userText: 'again', emit: () => {} });
-  assert.equal(digestCalls, 2, 'the stored digest is reused, not rebuilt');
+  const out = await runTurn({ cfg, dataDir: dir, chatFn }, { sessionId: 's-typed-wait', userText: 'go', emit: () => {} });
+  assert.equal(out.outcome, 'answered', 'the main turn completes while extraction is still pending');
+  assert.equal(mains.length, 1);
+  assert.equal(extractionCalls, 1);
+  assert.ok(!mains[0].some((m) => typeof m.content === 'string' && m.content.includes('[compacted history]')), 'an unready candidate is never materialized');
+  const beforeResolve = loadSession(dir, 's-typed-wait');
+  assert.equal(beforeResolve.compactions, undefined, 'no marker is written before extraction is accepted');
+  resolveExtraction({
+    content: JSON.stringify({ add: [{ kind: 'decision', text: 'Keep the raw record.', sources: ['m:1'] }], transition: [] }),
+    toolCalls: [], facts: FACTS,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(loadSession(dir, 's-typed-wait').compactions, undefined, 'a ready candidate still waits for the 0.85 publication point');
+  assert.ok(loadSession(dir, 's-typed-wait').history.some((m) => m.content.includes('y'.repeat(20_000))), 'raw history remains beneath it');
 });
 
 test('tail budget (0.90.0): token-budgeted tail keeps the 8-message floor and lands on a user boundary', () => {
@@ -187,38 +210,45 @@ test('splitForDigest chunks on message boundaries at 160k chars', () => {
   assert.equal(splitForDigest([big(1)]).length, 1, 'a small span is one chunk');
 });
 
-test('engine (0.90.0): a digest span over 160k chars digests in chained chunks; one marker; call facts on the trail step', async () => {
+test('engine (0.102.0): a span over 160k chars extracts in sequential typed chunks against one working state', async () => {
   const dir = fixtureDir();
   const history: ChatMessage[] = [];
   for (let i = 0; i < 12; i++) history.push({ role: i % 2 ? 'assistant' : 'user', content: `big ${i} ` + 'y'.repeat(20_000) });
   for (let i = 0; i < 20; i++) history.push({ role: i % 2 ? 'assistant' : 'user', content: `tail ${i}` });
-  saveSession(dir, { id: 's-chunk', createdTs: 1, history });
+  const session = { id: 's-chunk', createdTs: 1, history };
+  saveSession(dir, session);
   const cfg = loadConfig(dir);
-  cfg.contextWindow = 20_000;
-  cfg.compactionThresholdRatio = 0.5;
-  const digestInputs: string[] = [];
-  const mains: WireMessage[][] = [];
+  const inputs: { current_state: { revision: number; records: { id: string }[] }; new_messages: { id: string }[] }[] = [];
   const chatFn = async (opts: { messages: WireMessage[]; tools?: unknown[] }): Promise<CallResult> => {
-    if (Array.isArray(opts.tools) && opts.tools.length === 0) {
-      const user = opts.messages.find((m) => m.role === 'user');
-      digestInputs.push(typeof user?.content === 'string' ? user.content : '');
-      return { content: `DIGEST-${digestInputs.length}`, toolCalls: [], facts: FACTS };
+    const user = opts.messages.find((m) => m.role === 'user');
+    const envelope = JSON.parse(typeof user?.content === 'string' ? user.content : '{}') as typeof inputs[number];
+    inputs.push(envelope);
+    if (inputs.length === 1) {
+      return { content: JSON.stringify({ add: [{ kind: 'open_thread', text: 'Verify the chunked extraction.', sources: [envelope.new_messages[0].id] }], transition: [] }), toolCalls: [], facts: FACTS };
     }
-    mains.push(opts.messages);
-    return { content: 'done', toolCalls: [], facts: FACTS };
+    assert.ok(envelope.current_state.records.some((r) => r.id === 'r1'), 'the later chunk sees the earlier accepted record');
+    return { content: JSON.stringify({
+      add: [{ kind: 'fact', text: 'Chunk two added this fact.', sources: [envelope.new_messages[0].id] }],
+      transition: [{ id: 'r1', status: 'resolved', sources: [envelope.new_messages[0].id] }],
+    }), toolCalls: [], facts: FACTS };
   };
-  await runTurn({ cfg, dataDir: dir, chatFn }, { sessionId: 's-chunk', userText: 'go', emit: () => {} });
-  assert.equal(digestInputs.length, 2, 'two chunks, two digest calls');
-  assert.ok(!digestInputs[0].includes('DIGEST-'));
-  assert.ok(digestInputs[1].includes('DIGEST-1'), 'the second chunk repeats the running digest');
-  const stored = loadSession(dir, 's-chunk');
-  assert.equal(stored.compactions?.length, 1, 'one marker at the end');
-  assert.equal(stored.compactions?.[0].digest, 'DIGEST-2');
-  assert.ok(mains[0].some((m) => typeof m.content === 'string' && m.content.includes('DIGEST-2')), 'the wire opens with the final digest');
-  const trail = fs.readFileSync(path.join(dir, 'engine-log', 'turns.jsonl'), 'utf8');
-  assert.ok(trail.includes('"hook":"digest"'), 'the digest step is on the trail');
-  assert.ok(trail.includes('2 chunks'), 'the note records the chunk count');
-  assert.ok(trail.includes('"promptTokens":1234'), 'the digest call facts are recorded on the step');
+  const result = await getPreparedCompactor().compactNow({ cfg, dataDir: dir, chatFn: chatFn as never, session, boundary: 10 });
+  assert.equal(inputs.length, 2, 'two chunks, two sequential extractor calls');
+  assert.ok(!inputs[0].current_state.records.some((r) => r.id === 'r1'));
+  assert.equal(result.marker.state?.records[0].status, 'resolved');
+  assert.equal(result.marker.state?.records[1].id, 'r2');
+  assert.equal(result.marker.state?.revision, 2, 'each accepted chunk advances the reducer once');
+  const reviewable = stateForExtractor(result.marker.state!);
+  assert.equal(reviewable.revision, 2);
+  assert.deepEqual((reviewable.records as { id: string }[]).map((r) => r.id), ['r2'], 'resolved records stay stored but are absent from the extractor reviewable state');
+  assert.equal(loadSession(dir, 's-chunk').compactions?.length, 1, 'one typed marker at the end');
+  const trail = new TrailStore(dir, cfg.trailRingSize).readAll().filter((r) => r.turnId.startsWith('compact-'));
+  assert.equal(trail.length, 2, 'one started/finished standalone compaction pair');
+  const finished = trail.find((r) => r.state === 'finished')!;
+  assert.equal(finished.iterations, 2);
+  assert.equal(finished.tokens, 2 * (FACTS.promptTokens + FACTS.completionTokens), 'the standalone finished record totals prompt plus completion tokens across calls');
+  assert.equal(finished.steps.filter((s) => s.kind === 'assistant-turn').length, 2);
+  assert.ok(finished.steps.every((s) => s.kind !== 'assistant-turn' || s.call?.promptTokens === 1234), 'every extractor call carries provider facts');
 });
 
 test('engine (0.90.0): compactionThresholdRatio is honoured — 0.5 triggers elision, 0.85 leaves the prompt alone', async () => {
@@ -231,7 +261,8 @@ test('engine (0.90.0): compactionThresholdRatio is honoured — 0.5 triggers eli
     cfg.contextWindow = 20_000;
     cfg.compactionThresholdRatio = ratio;
     const seen: WireMessage[][] = [];
-    const chatFn = async (opts: { messages: WireMessage[] }): Promise<CallResult> => {
+    const chatFn = async (opts: { messages: WireMessage[]; tools?: unknown[] }): Promise<CallResult> => {
+      if (!opts.tools || opts.tools.length === 0) return { content: '{"add":[],"transition":[]}', toolCalls: [], facts: FACTS };
       seen.push(opts.messages);
       return { content: 'done', toolCalls: [], facts: FACTS };
     };

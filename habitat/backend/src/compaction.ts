@@ -9,18 +9,19 @@
 // or limits iterations. It shapes what a call carries.
 //
 // It lives in the materialization layer, beside vision: the STORED
-// history is never rewritten. Elision rewrites only the wire copy;
-// a digest is stored as an overlay marker on the session record and
-// the full history remains beneath it, byte for byte.
+// history is never rewritten. Elision rewrites only the wire copy; a
+// compaction marker overlays the covered span while full history remains
+// beneath it, byte for byte.
 import { ChatMessage } from './prefix';
 import { estimateTokens } from './memory';
 import { CompactionMarker } from './sessions';
+import { renderContinuity } from './continuity';
 
 /** D-C-2: act when the estimated prompt crosses this share of the
  *  configured window (the engine now reads cfg.compactionThresholdRatio,
  *  default 0.85; this const stays the documented default). */
 export const COMPACTION_TRIGGER_RATIO = 0.85;
-/** D-C-3: the most recent messages are never elided or digested —
+/** D-C-3: the most recent messages are never elided or lightly covered —
  *  the working surface of the conversation stays verbatim. */
 export const PROTECTED_TAIL_MESSAGES = 20;
 /** D-C-4: tool results longer than this (characters) are elidable
@@ -32,14 +33,13 @@ export const ELISION_MIN_CHARS = 8000;
  *  TAIL_FLOOR_MESSAGES messages. */
 export const TAIL_MIN_TOKENS = 10_000;
 export const TAIL_FLOOR_MESSAGES = 8;
-/** 0.90.0: digest input is chunked at this many characters (message
- *  boundaries), digested iteratively — one call per chunk. */
+/** 0.90.0/0.102.0: extraction input is chunked at this many characters
+ *  on message boundaries — one extractor call per chunk. */
 export const DIGEST_CHUNK_CHARS = 160_000;
 
-export const DIGEST_INSTRUCTION =
-  'You are compacting the older part of a long conversation so it can continue within the model\'s context window. ' +
-  'Summarize the excerpt that follows faithfully: preserve decisions made and their reasons, facts learned, files and artifacts created or changed (with paths), tool results that still matter, open threads, and anything needed to continue the work seamlessly. ' +
-  'Write compactly but completely, in the third person. Do not add commentary about the summarization itself.';
+// The old prose-digest path is retired (0.102.0): a legacy overlay keeps
+// rendering its stored `digest`; new compactions are typed only, through
+// compactor.ts and continuity.ts. No prose instruction or serializer lives here.
 
 /** Token estimate for one history message: content plus the tool-call
  *  payloads riding on it. */
@@ -70,9 +70,14 @@ export function calibratedEstimate(rawEstimate: number, anchor: { lastPromptToke
  *  the head of the history segment. No marker — the history as-is. */
 export function applyCompactionMarker(history: ChatMessage[], marker: CompactionMarker | null): ChatMessage[] {
   if (!marker || marker.coversUntil <= 0) return history;
+  // Typed markers re-render from state; the cached digest exists for old
+  // images after rollback, not as an independently editable prompt.
+  const digest = marker.format === 'god-thread-v1' && marker.state
+    ? renderContinuity(marker.state, { coversUntil: marker.coversUntil, ...(marker.legacyDigest ? { legacyDigest: marker.legacyDigest } : {}) })
+    : marker.digest;
   const digestMsg: ChatMessage = {
     role: 'system',
-    content: `[compacted history]\nThe first ${marker.coversUntil} messages of this conversation were summarized by compaction to keep the prompt within the model's context window. The complete record remains in the stored session history.\n\n${marker.digest}`,
+    content: `[compacted history]\nThe first ${marker.coversUntil} messages of this conversation were summarized by compaction to keep the prompt within the model's context window. The complete record remains in the stored session history.\n\n${digest}`,
   };
   return [digestMsg, ...history.slice(marker.coversUntil)];
 }
@@ -118,8 +123,9 @@ export function tailStart(messages: ChatMessage[], window: number): number {
   return idx;
 }
 
-function stubFor(desc: string, chars: number, tokens: number): string {
-  return `[elided by compaction: the result of ${desc} was ${chars} characters (~${tokens} tokens). The full result remains in the stored session history — re-run the tool or re-read the source if you need it.]`;
+function stubFor(desc: string, chars: number, tokens: number, callId?: string): string {
+  const find = callId ? ` Search thread_search for the tool call ID ${JSON.stringify(callId)}, then read its exact result with thread_read.` : ' Search stored history with thread_search and read the exact original with thread_read.';
+  return `[elided by compaction: the result of ${desc} was ${chars} characters (~${tokens} tokens). The full result remains in the stored session history.${find} Do not assume the call is safe to rerun.]`;
 }
 
 /** Stage 1 — elision. Tool results outside the protected tail and
@@ -140,7 +146,7 @@ export function elideToolResults(
   const out = messages.map((m, i) => {
     if (i >= boundary || m.role !== 'tool' || typeof m.content !== 'string' || m.content.length <= minChars) return m;
     const tokens = estimateTokens(m.content);
-    const stub = stubFor(calls.get(m.tool_call_id ?? '') ?? 'a tool call', m.content.length, tokens);
+    const stub = stubFor(calls.get(m.tool_call_id ?? '') ?? 'a tool call', m.content.length, tokens, m.tool_call_id);
     elided++;
     freedTokens += tokens - estimateTokens(stub);
     return { ...m, content: stub };
@@ -149,7 +155,7 @@ export function elideToolResults(
 }
 
 /** Stage 3 (0.90.0) — the case the protected tail used to make
- *  unrecoverable: still over the trigger after elision and digest.
+ *  unrecoverable: still over the trigger after elision and extraction.
  *  Elides the largest remaining tool results INSIDE the tail,
  *  biggest-first, but never the verbatim floor (the last `floor`
  *  messages). Caller passes `stillOver` to stop once the estimate is
@@ -178,7 +184,7 @@ export function elideLargestInTail(
     }
     if (best < 0) break;
     const m = out[best];
-    const stub = stubFor(calls.get(m.tool_call_id ?? '') ?? 'a tool call', m.content.length, bestTokens);
+    const stub = stubFor(calls.get(m.tool_call_id ?? '') ?? 'a tool call', m.content.length, bestTokens, m.tool_call_id);
     out[best] = { ...m, content: stub };
     elided++;
     freedTokens += bestTokens - estimateTokens(stub);
@@ -197,15 +203,16 @@ export function digestBoundary(messages: ChatMessage[], tail: number = PROTECTED
   return k;
 }
 
-/** Split a span into digest chunks on message boundaries (0.90.0): a
- *  chunk takes messages while its serialized size stays within
- *  maxChars; a single oversized message becomes its own chunk. */
+/** Split a span on message boundaries at the extraction-chunk budget
+ *  (0.102.0): the real extractor sizes its typed envelope in compactor.ts;
+ *  this pure helper retains the same message-boundary contract for tests
+ *  and sizing probes. A single oversized message is its own chunk. */
 export function splitForDigest(messages: ChatMessage[], maxChars: number = DIGEST_CHUNK_CHARS): ChatMessage[][] {
   const chunks: ChatMessage[][] = [];
   let cur: ChatMessage[] = [];
   let curChars = 0;
   for (const m of messages) {
-    const size = serializeForDigest([m]).length + 2;
+    const size = JSON.stringify(m).length + 2;
     if (cur.length > 0 && curChars + size > maxChars) {
       chunks.push(cur);
       cur = [];
@@ -218,16 +225,7 @@ export function splitForDigest(messages: ChatMessage[], maxChars: number = DIGES
   return chunks;
 }
 
-/** Serialize a span for the digest call, snapshot-style. */
-export function serializeForDigest(messages: ChatMessage[]): string {
-  return messages.map((m) => {
-    let line = `${m.role.toUpperCase()}: ${m.content}`;
-    if (m.tool_calls?.length) line += `\n[tool calls: ${m.tool_calls.map((c) => c.function.name).join(', ')}]`;
-    return line;
-  }).join('\n\n');
-}
-
-/** Cap a digest excerpt so the digest call itself fits: keep the
+/** Cap an extractor message excerpt so one chunk fits: keep the
  *  head and the tail of the excerpt with a seam note. */
 export function capExcerpt(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
