@@ -422,6 +422,9 @@ class ChatSurface {
   private showEmpty(): void {
     this.els.thread.innerHTML = '';
     this.els.thread.appendChild(el('div', 'empty', 'Send a message to start the onscreen agent thread.'));
+    // A new/empty session has no reply (0.99.4): the compact bubble read
+    // this leftover text and showed the previous session's answer.
+    this.lastAssistantText = '';
   }
 
   /* ---------- attachments ---------- */

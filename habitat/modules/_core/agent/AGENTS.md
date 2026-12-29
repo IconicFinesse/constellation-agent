@@ -84,6 +84,11 @@ sessions, and trail stay core.
   follows it. Each fresh live reasoning segment (0.99.3) opens a new
   step and clears the live group boundary (`liveGroup`/`lastLiveCard`)
   so cards never fold into an earlier step's group.
+- Empty session, empty bubble (0.99.4): `showEmpty()` clears
+  `lastAssistantText` (the source of `latestReply` → `#citizen-bubble`),
+  and `resync()` calls `onSettled` so the compact bubble refreshes after
+  a cross-mount session switch — a new/empty session never shows the
+  previous session's answer.
 - The copy action rides only an answer (0.99.2): `.assistant-message-actions`
   is appended only when `msg.content` is non-empty — a tool-only step
   (thinking + cards) renders no empty actions row, so tool groups sit
