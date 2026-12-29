@@ -60,12 +60,26 @@ SEED="$DEPLOY/.product-seed"
 STAGE="$DEPLOY/.product-seed.new.$$"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/factory"
+# The source repo keeps the product under habitat/. The factory bundle
+# carries the same commit history filtered so the four product trees sit
+# at the repository root (L1 checkout paths), with stable parentage for
+# future release merges. Rewriting only paths is deterministic, so two
+# builds of one source commit produce the same product commit.
 HEAD_COMMIT="$(git -C "$SOURCE_REPO" rev-parse --verify HEAD^{commit})"
 if [ "$HEAD_COMMIT" != "$COMMIT" ]; then
   echo "prepare-product-seed: source HEAD $HEAD_COMMIT is not the seed commit $COMMIT; check out the exact commit first" >&2
   exit 1
 fi
-git -C "$SOURCE_REPO" bundle create "$STAGE/product.bundle" HEAD
+WORK="$STAGE/product-repo"
+git clone -q --bare --no-local "$SOURCE_REPO" "$WORK"
+FILTER_BRANCH_SQUELCH_WARNING=1 git -C "$WORK" filter-branch -f --index-filter '
+  git read-tree --empty
+  git ls-tree -r "$GIT_COMMIT" habitat/modules/_core habitat/authoring habitat/starter habitat/root \
+    | sed "s#\thabitat/#\t#" | git update-index --index-info
+' --tag-name-filter cat -- --all >/dev/null 2>&1
+PRODUCT_COMMIT="$(git -C "$WORK" rev-parse HEAD^{commit})"
+git -C "$WORK" bundle create "$STAGE/product.bundle" HEAD
+rm -rf "$WORK"
 for tree in "${TREES[@]}"; do
   git -C "$SOURCE_REPO" archive "$COMMIT" "habitat/$tree" | tar -x -C "$STAGE/factory"
 done
@@ -83,10 +97,10 @@ for tree in "${TREES[@]}"; do
   fi
 done
 BUNDLE_SHA="$(sha256sum "$STAGE/product.bundle" | awk '{print $1}')"
-node - "$STAGE/product-release.json" "$VERSION" "$COMMIT" "$BUNDLE_SHA" "$RELEASE_TAG" <<'NODE'
+node - "$STAGE/product-release.json" "$VERSION" "$PRODUCT_COMMIT" "$BUNDLE_SHA" "$RELEASE_TAG" "$COMMIT" <<'NODE'
 const fs = require('fs');
-const [out, version, commit, bundleSha256, tag] = process.argv.slice(2);
-const release = { version, commit, bundleSha256, ...(tag ? { releaseTag: tag } : {}) };
+const [out, version, commit, bundleSha256, tag, sourceCommit] = process.argv.slice(2);
+const release = { version, commit, sourceCommit, bundleSha256, ...(tag ? { releaseTag: tag } : {}) };
 fs.writeFileSync(out, JSON.stringify(release, null, 2) + '\n');
 NODE
 mkdir -p "$SEED"
@@ -98,4 +112,4 @@ for tree in "${TREES[@]}"; do mv "$STAGE/$tree" "$SEED/$tree"; done
 rmdir "$STAGE/factory" "$STAGE" 2>/dev/null || rm -rf "$STAGE"
 STAGE=""
 trap - EXIT
-echo "prepared factory seed: version=$VERSION commit=$COMMIT bundle_sha256=$BUNDLE_SHA output=$SEED"
+echo "prepared factory seed: version=$VERSION product_commit=$PRODUCT_COMMIT source_commit=$COMMIT bundle_sha256=$BUNDLE_SHA output=$SEED"
