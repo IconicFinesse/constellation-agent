@@ -132,7 +132,9 @@ sessions, and trail stay core.
   (`attachCommandPalette`, one per input, fixed above the input) renders
   that list: `↑`/`↓` move, Tab completes, Enter on an exact name runs it
   (Enter on a partial completes), Esc / click-elsewhere closes, a click
-  runs. The palette's keydown listener must stay attached BEFORE the
+  runs. One palette is open at a time across both inputs (module-level
+  `paletteCloser`), and the list clamps to the viewport top (a composer
+  low on a short viewport must never clip the first rows). The palette's keydown listener must stay attached BEFORE the
   composer's Enter-to-send listener (init attaches it first; the citizen
   pill does the same before `pillGo`'s listener) — an exact-name Enter
   calls `stopImmediatePropagation()`.

@@ -1161,20 +1161,28 @@ export function createStore(host: ModuleHostApi): ModuleStore {
  *  move, Tab completes the name, Enter on an exact name runs it (Enter on
  *  a partial completes it), Escape or a click elsewhere closes, a click on
  *  a row runs it. The selected row's summary shows as the preview line.
- *  Attached to BOTH composer inputs (routed textarea + citizen pill). */
+ *  Attached to BOTH composer inputs (routed textarea + citizen pill). One
+ *  palette open at a time (module-level closer — the two inputs never
+ *  show two lists), and the list clamps to the viewport when the composer
+ *  sits low on a short viewport. */
+let paletteCloser: (() => void) | null = null;
 function attachCommandPalette(surface: ChatSurface, input: HTMLInputElement | HTMLTextAreaElement): void {
   let pal: HTMLElement | null = null;
   let matches: CommandSpec[] = [];
   let index = 0;
   let query = '';
 
-  const close = (): void => { if (pal) { pal.remove(); pal = null; } matches = []; index = 0; query = ''; };
+  const close = (): void => { if (pal) { pal.remove(); pal = null; } matches = []; index = 0; query = ''; if (paletteCloser === close) paletteCloser = null; };
   const place = (): void => {
     if (!pal) return;
     const r = input.getBoundingClientRect();
+    const vh = window.innerHeight;
+    const h = pal.offsetHeight;
+    let bottom = vh - r.top + 6;
+    if (vh - bottom - h < 8) bottom = Math.max(8, vh - h - 8); // clamp: never clip the top rows
     pal.style.left = `${Math.max(8, r.left)}px`;
     pal.style.width = `${Math.max(300, r.width)}px`;
-    pal.style.bottom = `${Math.max(8, window.innerHeight - r.top + 6)}px`;
+    pal.style.bottom = `${bottom}px`;
   };
   const draw = (): void => {
     if (!pal) return;
@@ -1222,7 +1230,7 @@ function attachCommandPalette(surface: ChatSurface, input: HTMLInputElement | HT
     if (q !== query) { query = q; index = 0; }
     matches = next;
     if (index >= matches.length) index = 0;
-    if (!pal) { pal = document.createElement('div'); pal.className = 'command-palette'; document.body.appendChild(pal); }
+    if (!pal) { paletteCloser?.(); pal = document.createElement('div'); pal.className = 'command-palette'; document.body.appendChild(pal); paletteCloser = close; }
     draw();
   };
   input.addEventListener('input', open);
