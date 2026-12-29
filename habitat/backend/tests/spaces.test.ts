@@ -133,7 +133,7 @@ test('files: the read surface is confined to the layer', () => {
   fs.writeFileSync(path.join(l2, 'modules', 'x', 'a.txt'), 'hello');
   fs.writeFileSync(path.join(l2, 'img.png'), Buffer.from([0x89, 0x50, 0x00]));
   
-  const root = listFiles(l2, 'L1');
+  const root = listFiles(l2, 'L2');
   assert.ok(root && root.entries.some((e) => e.name === 'modules' && e.dir));
   const read = readFileText(l2, 'modules/x/a.txt');
   assert.ok(read && 'content' in read && read.content === 'hello');

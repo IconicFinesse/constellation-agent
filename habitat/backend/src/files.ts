@@ -1,22 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// File surface over the two layers (Phase 3 Step 5 reads; Fidelity
-// Step 7 writes, per D-F-1; two-layer form since the Filesystem
-// Layout Fix, 2026-12-17). The file explorer module is a full
-// manager over this surface: reads, writes, renames, copies,
-// deletes, editor reads, and ZIP downloads — Brauk's hands in the UI
-// under admin auth. The agent's writes still ride its gated tools.
-//
-// Paths are layer-prefixed: `L1/…` is the writable layer (the data
-// root), `L0/…` is the system layer (the image's /opt/ca tree,
-// READ-ONLY — it ships in the image), and the empty path is the
-// virtual root listing the two layers. Bare relative paths resolve
-// as L1 (internal callers and the agent's tools speak data-root
-// paths). A real L1 folder named "L0" is shadowed by the prefix —
-// the same trade v1 made. Confinement is the whole contract, per
-// layer: `..`, absolute paths, and symlink escapes all fail, and
-// every write verb refuses L0 by name.
+// File surface over three layers: L0 is the read-only CA runtime,
+// L1 is the editable product checkout at <dataDir>/system, and L2 is
+// private lived-in state at <dataDir>. Bare relative paths remain L2.
+// Product writes are committed through system-layer.ts after validation;
+// this lower-level door refuses direct L1 mutations so nothing bypasses it.
 
 export interface FileEntry { name: string; dir: boolean; size: number }
 export interface FileListing { path: string; entries: FileEntry[] }
@@ -30,22 +19,51 @@ let l0Root = '/opt/ca';
 export function setL0Root(dir: string): void { l0Root = dir; }
 export function getL0Root(): string { return l0Root; }
 
-interface Layered { root: string; inner: string; layer: 'L0' | 'L1'; readonly: boolean }
+export const SYSTEM_SUBDIR = 'system';
+export function systemRootFor(dataDir: string): string { return path.join(dataDir, SYSTEM_SUBDIR); }
+
+interface Layered { root: string; inner: string; layer: 'L0' | 'L1' | 'L2'; readonly: boolean }
+const PRIVATE_RESERVED = new Set([SYSTEM_SUBDIR, '.system-state', '.module-cache', '.git', '.service']);
+export function isPrivateReserved(inner: string): boolean {
+  const first = inner.replace(/^\/+/, '').split('/')[0];
+  return PRIVATE_RESERVED.has(first);
+}
 function layered(dataDir: string, rel: string): Layered | null {
   if (typeof rel !== 'string') return null;
   const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (clean === 'L0' || clean.startsWith('L0/')) return { root: l0Root, inner: clean.slice(3), layer: 'L0', readonly: true };
-  if (clean === 'L1' || clean.startsWith('L1/')) return { root: dataDir, inner: clean.slice(3), layer: 'L1', readonly: false };
-  return { root: dataDir, inner: clean, layer: 'L1', readonly: false };
+  if (clean === 'L0' || clean.startsWith('L0/')) {
+    let inner = clean.slice(3);
+    // Test fixtures and a host runtime may carry L0/AGENTS.md directly.
+    if ((inner === 'AGENTS.md') && !fs.existsSync(path.join(l0Root, inner)) && fs.existsSync(path.join(l0Root, 'root', 'AGENTS.md'))) inner = 'root/AGENTS.md';
+    return { root: l0Root, inner, layer: 'L0', readonly: true };
+  }
+  if (clean === 'L1' || clean.startsWith('L1/')) {
+    const inner = clean === 'L1' ? '' : clean.slice(3);
+    // L1 reads only product-owned tree roots; private paths never traverse here.
+    if (inner && !['modules', 'authoring', 'starter', 'root'].some((p) => inner === p || inner.startsWith(p + '/'))) return null;
+    if (inner.startsWith('modules/') && !inner.startsWith('modules/_core')) {
+      const rest = inner.slice('modules/'.length);
+      if (rest === '' || rest !== '_core' && !rest.startsWith('_core/')) return null;
+    }
+    return { root: systemRootFor(dataDir), inner, layer: 'L1', readonly: false };
+  }
+  const inner = clean === 'L2' ? '' : clean.startsWith('L2/') ? clean.slice(3) : clean;
+  if (inner === 'modules/_core' || inner.startsWith('modules/_core/')) {
+    return { root: systemRootFor(dataDir), inner, layer: 'L1', readonly: false };
+  }
+  if (isPrivateReserved(inner)) return null;
+  return { root: dataDir, inner, layer: 'L2', readonly: false };
 }
 
-export const L0_READONLY_ERROR = 'L0 is read-only — the system layer ships in the image and cannot be changed from here';
+export const L0_READONLY_ERROR = 'L0 is read-only — the CA runtime cannot be changed from here';
+export const L1_VALIDATED_ERROR = 'L1 product files are edited through validated system changesets, not direct file writes';
 
 function confined(dataDir: string, rel: string): string | null {
   if (typeof rel !== 'string') return null;
   const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
   if (clean.split('/').some((seg) => seg === '..')) return null;
-  const root = fs.realpathSync(dataDir);
+  let root: string;
+  try { root = fs.realpathSync(dataDir); } catch { return null; }
   const target = path.join(root, clean);
   if (target !== root && !target.startsWith(root + path.sep)) return null;
   if (fs.existsSync(target)) {
@@ -75,12 +93,21 @@ export function listDirConfined(rootDir: string, rel: string): FileListing | nul
 export function listFiles(dataDir: string, rel: string): FileListing | null {
   const clean = (rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
   if (clean === '') {
-    // The virtual root: the two layers, v1's top-level shape.
-    return { path: '', entries: [{ name: 'L0', dir: true, size: 0 }, { name: 'L1', dir: true, size: 0 }] };
+    return { path: '', entries: [
+      { name: 'L0', dir: true, size: 0 },
+      { name: 'L1', dir: true, size: 0 },
+      { name: 'L2', dir: true, size: 0 },
+    ] };
   }
   const lay = layered(dataDir, rel);
   if (!lay) return null;
-  const listing = listDirConfined(lay.root, lay.inner);
+  let listing = listDirConfined(lay.root, lay.inner);
+  if (listing && lay.layer === 'L0' && lay.inner === '' && !fs.existsSync(path.join(lay.root, 'AGENTS.md')) && fs.existsSync(path.join(lay.root, 'root', 'AGENTS.md'))) {
+    listing = { ...listing, entries: [...listing.entries, { name: 'AGENTS.md', dir: false, size: 0 }].sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1)) };
+  }
+  if (listing && lay.layer !== 'L2' && lay.inner === '') listing = { ...listing, entries: listing.entries.filter((e) => !e.name.startsWith('.')) };
+  if (listing && lay.layer === 'L2') listing = { ...listing, entries: listing.entries.filter((e) => !isPrivateReserved(e.name)) };
+  if (listing && lay.layer === 'L1' && lay.inner === 'modules') listing = { ...listing, entries: listing.entries.filter((e) => e.name === '_core') };
   return listing ? { ...listing, path: rel } : null;
 }
 
@@ -170,13 +197,13 @@ export function readFileTextLines(dataDir: string, rel: string, offset: number, 
 }
 
 /**
- * A bounded sketch of the writable layer's top levels (Fidelity 5B,
+ * A bounded sketch of the private layer's top levels (Fidelity 5B,
  * situated context): names only, directories first, children capped
  * per directory, machinery directories skipped. This is the map the
  * agent gets every turn — contents still take a deliberate file_read.
  */
 export function homeSketch(dataDir: string): { text: string; entries: number } | null {
-  const SKIP = new Set(['.module-cache', '.git']);
+  const SKIP = new Set(['.module-cache', '.git', '.system-state', SYSTEM_SUBDIR]);
   const MAX_TOP = 32;
   const MAX_CHILDREN = 8;
   let top: fs.Dirent[];
@@ -190,7 +217,7 @@ export function homeSketch(dataDir: string): { text: string; entries: number } |
     .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
     .slice(0, MAX_TOP);
   if (!visible.length) return null;
-  const lines: string[] = ['Your home — the writable layer, top levels:'];
+  const lines: string[] = ['Your home — the private layer, top levels:'];
   let entries = 0;
   for (const e of visible) {
     entries += 1;
@@ -239,17 +266,18 @@ function confinedParent(dataDir: string, rel: string): { dir: string; name: stri
 
 export function writeFileText(dataDir: string, rel: string, content: string): WriteResult {
   const lay = layered(dataDir, rel);
-  if (!lay) return fail('path is outside the writable layer or its folder does not exist');
+  if (!lay) return fail('path is outside the private layer or its folder does not exist');
   if (lay.readonly) return fail(L0_READONLY_ERROR);
+  if (lay.layer === 'L1') return fail(L1_VALIDATED_ERROR);
   const p = confinedParent(lay.root, lay.inner);
-  if (!p) return fail('path is outside the writable layer or its folder does not exist');
+  if (!p) return fail('path is outside the private layer or its folder does not exist');
   const target = path.join(p.dir, p.name);
   if (fs.existsSync(target) && fs.statSync(target).isDirectory()) return fail('a folder with that name exists');
   if (fs.existsSync(target)) {
     // Overwriting through a symlink that escapes is a write outside.
     const real = fs.realpathSync(target);
     const root = fs.realpathSync(lay.root);
-    if (real !== root && !real.startsWith(root + path.sep)) return fail('the file resolves outside the writable layer');
+    if (real !== root && !real.startsWith(root + path.sep)) return fail('the file resolves outside the private layer');
   }
   fs.writeFileSync(target, content, 'utf8');
   return { ok: true };
@@ -257,10 +285,11 @@ export function writeFileText(dataDir: string, rel: string, content: string): Wr
 
 export function createFolder(dataDir: string, rel: string): WriteResult {
   const lay = layered(dataDir, rel);
-  if (!lay) return fail('path is outside the writable layer or its folder does not exist');
+  if (!lay) return fail('path is outside the private layer or its folder does not exist');
   if (lay.readonly) return fail(L0_READONLY_ERROR);
+  if (lay.layer === 'L1') return fail(L1_VALIDATED_ERROR);
   const p = confinedParent(lay.root, lay.inner);
-  if (!p) return fail('path is outside the writable layer or its folder does not exist');
+  if (!p) return fail('path is outside the private layer or its folder does not exist');
   const target = path.join(p.dir, p.name);
   if (fs.existsSync(target)) return fail('something with that name already exists');
   fs.mkdirSync(target);
@@ -270,13 +299,14 @@ export function createFolder(dataDir: string, rel: string): WriteResult {
 export function renamePath(dataDir: string, from: string, to: string): WriteResult {
   const fromLay = layered(dataDir, from);
   const toLay = layered(dataDir, to);
-  if (!fromLay || !toLay) return fail('path is outside the writable layer');
+  if (!fromLay || !toLay) return fail('path is outside the private layer');
   if (fromLay.readonly || toLay.readonly) return fail(L0_READONLY_ERROR);
+  if (fromLay.layer === 'L1' || toLay.layer === 'L1') return fail(L1_VALIDATED_ERROR);
   if (fromLay.layer !== toLay.layer) return fail('cannot move between layers — copy instead');
   const src = confined(fromLay.root, fromLay.inner);
   if (src === null || !fs.existsSync(src)) return fail('source not found');
   const p = confinedParent(toLay.root, toLay.inner);
-  if (!p) return fail('destination is outside the writable layer or its folder does not exist');
+  if (!p) return fail('destination is outside the private layer or its folder does not exist');
   const dest = path.join(p.dir, p.name);
   if (fs.existsSync(dest)) return fail('something with that name already exists at the destination');
   if (dest === src || dest.startsWith(src + path.sep)) return fail('a folder cannot move into itself');
@@ -288,6 +318,7 @@ export function copyPaths(dataDir: string, froms: string[], toDirRel: string): W
   const destLay = layered(dataDir, toDirRel || '');
   if (!destLay) return fail('destination folder not found');
   if (destLay.readonly) return fail(L0_READONLY_ERROR);
+  if (destLay.layer === 'L1') return fail(L1_VALIDATED_ERROR);
   const destDir = confined(destLay.root, destLay.inner || '');
   if (destDir === null || !fs.existsSync(destDir) || !fs.statSync(destDir).isDirectory()) return fail('destination folder not found');
   for (const from of froms) {
@@ -310,6 +341,7 @@ export function deletePaths(dataDir: string, rels: string[]): WriteResult {
     const lay = layered(dataDir, rel);
     if (!lay) return fail(`not found: ${rel}`);
     if (lay.readonly) return fail(L0_READONLY_ERROR);
+    if (lay.layer === 'L1') return fail(L1_VALIDATED_ERROR);
     const root = fs.realpathSync(lay.root);
     const target = confined(lay.root, lay.inner);
     if (target === null || target === root || !fs.existsSync(target)) return fail(`not found: ${rel}`);

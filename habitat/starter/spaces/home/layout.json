@@ -1,0 +1,5 @@
+{
+  "welcome": { "position": "0,0", "size": "8x3" },
+  "clock": { "position": "8,0", "size": "4x3" },
+  "trail": { "position": "0,3", "size": "12x2" }
+}

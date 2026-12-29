@@ -3,7 +3,7 @@
 // AGENTS.md files where the root is the project rail, child docs own
 // subtrees, the agent reads the chain root→target before editing, and
 // updates the nearest doc after meaningful changes. This module is the
-// engine's half of that discipline for the writable layer:
+// engine's half of that discipline for the private layer:
 //
 //   - seedLayerRail: L1's root AGENTS.md, written once when absent and
 //     never overwritten (the dashboard layout's seeding rule). Edits by
@@ -18,7 +18,70 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const LAYER_RAIL = `# AGENTS.md — the writable layer (L1) rail
+export const LAYER_RAIL = `# AGENTS.md — the private layer (L2) rail
+
+This is L2, the lived-in private layer. It runs on DOX: AGENTS.md files
+are binding work contracts for their subtrees.
+
+## Read before editing
+
+1. Read this rail and the product rail at L1/root/AGENTS.md.
+2. Walk from here to the tree you will touch and read every AGENTS.md
+   along the route; the nearest doc is the local contract.
+3. If docs conflict, the closer doc governs local details.
+
+## Update after editing
+
+Every meaningful change requires a DOX pass: update the closest owning
+AGENTS.md when purpose, scope, contracts, structure, or operating rules
+change; refresh affected indexes; remove stale text immediately.
+
+## This layer — private, never pushed
+
+- \`modules/<author>/<name>/\` — your own modules (never \`_core\`).
+- \`spaces/\` — your spaces and their records/widgets.
+- \`skills/\` — know-how; each is its own SKILL.md.
+- \`memory/\` — canonical memory. Edit entries through the memory door.
+- \`starforge/\` — bench records and briefs.
+- \`brauk/\` — the user's home. Act as he directs.
+- \`dashboard/\` — homepage layout record. No delete verb exists.
+- \`workspaces/\`, \`uploads/\` — sandbox outputs and user attachments.
+- \`sessions/\`, \`engine-log/\` — system records. Never hand-edit.
+- \`.service/\` — auth and provider keys. Never read, write, copy, or export.
+- \`.module-cache/\`, \`.system-state/\`, \`.git/\` — generated machinery.
+
+## The other layers
+
+L1 (the editable system layer) holds shipped \`_core\` modules, the
+authoring kit, starter assets, and the product rail at
+\`L1/root/AGENTS.md\`. Change product files through validated system
+changesets (\`system_edit\`, or routed file tools), never by hand-copying
+a module into L2. L0 is the read-only CA runtime (program files only).
+
+## Child DOX Index
+
+- \`modules/<author>/<name>/AGENTS.md\` — each private module's contract.
+- \`L1/authoring/development/SKILL.md\` — the authoring kit.
+`;
+
+export function seedLayerRail(dataDir: string): boolean {
+  const file = path.join(dataDir, 'AGENTS.md');
+  try {
+    fs.writeFileSync(file, LAYER_RAIL, { flag: 'wx' });
+    return true;
+  } catch {
+    // One-time exact migration of the unchanged 0.81-era seeded rail.
+    try {
+      if (fs.readFileSync(file, 'utf8') === LEGACY_LAYER_RAIL) {
+        fs.writeFileSync(file, LAYER_RAIL, 'utf8');
+        return true;
+      }
+    } catch { /* absent or unreadable: not ours to force */ }
+    return false; // exists (the normal case) or unwritable — either way, not ours to force
+  }
+}
+
+const LEGACY_LAYER_RAIL = `# AGENTS.md — the writable layer (L1) rail
 
 This layer runs on DOX: AGENTS.md files are binding work contracts for
 their subtrees. This file is the root contract for everything in L1.
@@ -78,16 +141,6 @@ its contract there. Read L0 docs for reference; do work in L1.
   are built here, including their doc discipline.
 `;
 
-export function seedLayerRail(dataDir: string): boolean {
-  const file = path.join(dataDir, 'AGENTS.md');
-  try {
-    fs.writeFileSync(file, LAYER_RAIL, { flag: 'wx' });
-    return true;
-  } catch {
-    return false; // exists (the normal case) or unwritable — either way, not ours to force
-  }
-}
-
 const DOC_CAP = 1500;
 const BLOCK_CAP = 6000;
 
@@ -95,11 +148,11 @@ export interface DoxDoc { display: string; content: string }
 
 /** The AGENTS.md chain from a layer root down a relative path: the
  *  root doc first, then each level's doc that exists, nearest last. */
-export function readChain(rootDir: string, relParts: string[]): DoxDoc[] {
+export function readChain(rootDir: string, relParts: string[], prefixLabel = 'L2'): DoxDoc[] {
   const docs: DoxDoc[] = [];
   let cur = rootDir;
-  let display = 'L1';
-  const rootDoc = readDoc(path.join(cur, 'AGENTS.md'), 'L1/AGENTS.md');
+  let display = prefixLabel;
+  const rootDoc = readDoc(path.join(cur, 'AGENTS.md'), `${prefixLabel}/AGENTS.md`);
   if (rootDoc) docs.push(rootDoc);
   for (const part of relParts) {
     cur = path.join(cur, part);
@@ -127,7 +180,10 @@ function capDoc(content: string): string {
  *  chain when the turn sits in a space or on a bench. Null when no rail
  *  exists (a layer that predates seeding and could not be seeded). */
 export function buildDoxContext(deps: { dataDir: string; spaceId?: string; benchId?: string }): { text: string; note: string } | null {
-  const docs = readChain(deps.dataDir, []);
+  const docs: DoxDoc[] = [];
+  const productRail = readDoc(path.join(deps.dataDir, 'system', 'root', 'AGENTS.md'), 'L1/root/AGENTS.md');
+  if (productRail) docs.push(productRail);
+  docs.push(...readChain(deps.dataDir, []));
   if (!docs.length) return null;
   const seen = new Set(docs.map((d) => d.display));
   const addChain = (relParts: string[]): void => {

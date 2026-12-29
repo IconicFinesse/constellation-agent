@@ -2,7 +2,7 @@
 
 A **skill** is a file you (or the admin) write once so a hard-won
 procedure is never re-derived: `skills/<name>/SKILL.md` in the
-writable layer. Skills are how your capabilities compound — modules
+private layer (L2). Skills are how your capabilities compound — modules
 change what you *are*; skills change what you *know how to do*.
 
 ## The shape

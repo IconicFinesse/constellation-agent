@@ -1,5 +1,5 @@
 // Memory core (Phase 4): the agent's memory as open files in the
-// writable layer — L1 `memory/*.include.md`, in v1's format exactly.
+// writable private layer — L1 `memory/*.include.md`, v1's format exactly.
 // A heading is a section; a bullet or plain line is an entry; entries
 // are addressed by their raw line number, and every write is built
 // from the file's original lines so untouched content survives

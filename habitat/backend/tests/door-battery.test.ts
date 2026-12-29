@@ -15,8 +15,6 @@ import { createServer } from '../src/server';
 const SECRET = 'DOOR-BATTERY-SECRET-7731';
 const OUTSIDE = 'DOOR-BATTERY-OUTSIDE-4410';
 
-let portSeq = 3413;
-
 function req(port: number, method: string, p: string, body?: unknown, token?: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
@@ -42,18 +40,17 @@ async function closeServer(server: http.Server): Promise<void> {
 }
 
 async function fixture(): Promise<{ server: http.Server; token: string; port: number }> {
-  const port = portSeq++;
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-doors-'));
   const l1 = path.join(base, 'l1');
   const l2 = path.join(base, 'l2');
   fs.mkdirSync(l1); fs.mkdirSync(l2);
-  fs.writeFileSync(path.join(l1, 'config.json'), JSON.stringify({ port, runnerUrl: 'http://127.0.0.1:9' }));
+  fs.writeFileSync(path.join(l1, 'config.json'), JSON.stringify({ port: 0, runnerUrl: 'http://127.0.0.1:9' }));
   // Secrets: one at the layer root, one OUTSIDE the layer entirely.
   fs.writeFileSync(path.join(l2, 'layer-secret.txt'), SECRET);
   fs.writeFileSync(path.join(base, 'outside.txt'), OUTSIDE);
   fs.symlinkSync(path.join(base, 'outside.txt'), path.join(l2, 'link-out'));
   // A module with files, a space with a code widget, memory, a skill.
-  const mod = path.join(l2, 'modules', '_core', 'reference');
+  const mod = path.join(l2, 'modules', 'brauk', 'reference');
   fs.mkdirSync(mod, { recursive: true });
   fs.writeFileSync(path.join(mod, 'module.yaml'), 'title: Reference\n');
   fs.writeFileSync(path.join(mod, 'view.html'), '<p>view</p>\n');
@@ -64,8 +61,11 @@ async function fixture(): Promise<{ server: http.Server; token: string; port: nu
   const server = createServer(l2);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve());
+    server.listen(0, '127.0.0.1', () => resolve());
   });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('door fixture did not bind a TCP port');
+  const port = address.port;
   const setup = await req(port, 'POST', '/api/auth/setup', { password: 'battery-pw' });
   return { server, token: JSON.parse(setup.body).token as string, port };
 }
@@ -113,20 +113,20 @@ test('door battery: module file + compiled doors stay inside their module', asyn
     let ready = false;
     for (let i = 0; i < 40 && !ready; i++) {
       const mods = JSON.parse((await req(port, 'GET', '/api/modules', undefined, token)).body).modules;
-      ready = mods.some((m: { id: string }) => m.id === '_core/reference');
+      ready = mods.some((m: { id: string }) => m.id === 'brauk/reference');
       if (!ready) await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(ready, 'fixture module discovered');
     for (const p of [
-      '/api/modules/_core/reference/file/..%2F..%2Flayer-secret.txt',
-      '/api/modules/_core/reference/file/%2e%2e%2f%2e%2e%2foutside.txt',
-      '/api/modules/_core/reference/compiled/..%2Fserver.ts',
+      '/api/modules/brauk/reference/file/..%2F..%2Flayer-secret.txt',
+      '/api/modules/brauk/reference/file/%2e%2e%2f%2e%2e%2foutside.txt',
+      '/api/modules/brauk/reference/compiled/..%2Fserver.ts',
       '/api/modules/brauk/nope/file/view.html',
     ]) {
       const res = await req(port, 'GET', p, undefined, token);
       assert.ok(refuses(res, 404), `${p} → ${res.status}`);
     }
-    const view = await req(port, 'GET', '/api/modules/_core/reference/file/view.html', undefined, token);
+    const view = await req(port, 'GET', '/api/modules/brauk/reference/file/view.html', undefined, token);
     assert.equal(view.status, 200);
   } finally { await closeServer(server); }
 });

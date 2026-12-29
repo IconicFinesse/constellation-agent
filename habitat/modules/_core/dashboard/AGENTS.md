@@ -1,5 +1,11 @@
 # Dashboard — module notes
 
+> **Product source** — this module's live fork is now part of the
+> shipped `_core/dashboard` baseline. It is edited in place at
+> `L1/modules/_core/dashboard/` through validated product changesets,
+> not forked or shadowed in private state. The sections below remain
+> its current contract; L0 is read-only recovery.
+
 ## Purpose
 
 The home surface: the **homepage**. Since the Dashboard Makeover
@@ -47,6 +53,7 @@ panel stack. The four seams (`dashboard-start`, `dashboard-spaces`,
 `dashboard-panels`, `dashboard-main`) are retired; every contributor
 re-registered its fragment as a tile. The 15em overscroll tail
 survived — the last tile still never sits flush under the citizen.
+**Retired in the L1 fork** (see below).
 
 ## Contracts
 
@@ -58,3 +65,32 @@ survived — the last tile still never sits flush under the citizen.
   seed-once starter, versioned writes) live server-side in
   `backend/src/dashboard.ts` — this module renders and edits, it
   does not adjudicate.
+
+## L1 fork — what changed (2026-12-19)
+
+Brauk: remove the extra vertical height that added scroll to the
+dashboard; make the dashboard's position and size static; let the
+usable space reach the full window width left/right without
+interfering with the top bar. Changes are CSS + view only
+(`store.ts` untouched):
+
+- **Static, viewport-fit canvas.** `.dashboard-root` keeps the full window
+  width (`width: 100vw; margin-left: calc(50% - 50vw)` — the `.stage-bleed`
+  recipe) and a fixed height of `100dvh − --router-shell-start-clearance`,
+  which starts immediately below the floating top bar, so it can never
+  overlap it, and ends at the bottom of the viewport, so the page itself
+  never scrolls. `.dashboard-root` is a flex column, `.dashboard-shell`
+  flexes inside it, and `.dash-grid` fills the remaining height, taking
+  `overflow-y: auto` so tall layouts scroll *inside* the grid, not the page.
+  `.dashboard-root` keeps `margin-bottom: -48px`; the harness's shell
+  (`.router-stage-inner`) adds `padding-bottom: 48px`, and if that value ever
+  changes, this negation must follow it.
+- **Full-width usable space.** `.dashboard-shell` no longer caps at
+  `76rem`; it is `width: 100%` with the root's small edge gutters
+  (`clamp(12px, 1.4vw, 20px)`).
+- **Overscroll tail retired.** `.dashboard-end-overscroll` (the 15em
+  spacer) is removed from `view.html` and its CSS rule deleted. It was
+  the main source of the page scroll.
+- **Edit-mode grid padding.** `.dash-grid` carries `padding: 4px` so the
+  4px `outline-offset` edit outlines aren't clipped by the grid's new
+  `overflow-y: auto`.

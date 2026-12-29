@@ -28,26 +28,22 @@ export interface DashboardLayout {
   tiles: TilePlacement[];
 }
 
-/** The starter layout: today's dashboard (0.70.0) re-expressed as
- *  tiles, in today's order. Seeded once, on first read of a habitat
- *  with no layout; from then on the record belongs to the user. */
-export const STARTER_LAYOUT: DashboardLayout = {
-  version: 1,
-  tiles: [
-    { instance: 'welcome', type: '_core/dashboard-welcome:welcome', span: 4 },
-    { instance: 'spaces', type: '_core/spaces:spaces', span: 4 },
-    { instance: 'launchpad', type: '_core/panels:launchpad', span: 4 },
-    { instance: 'approvals', type: '_core/approvals:approvals', span: 2 },
-    { instance: 'reference', type: '_core/reference:reference', span: 2 },
-    { instance: 'space-atlas', type: 'brauk/space-atlas:space-atlas', span: 2 },
-    { instance: 'memory-atlas', type: 'brauk/memory-atlas:memory-atlas', span: 2 },
-    { instance: 'starlog', type: 'brauk/starlog:starlog', span: 2 },
-    { instance: 'files', type: '_core/file-explorer:files', span: 2 },
-    { instance: 'time-travel', type: '_core/time-travel:time-travel', span: 2 },
-    { instance: 'documentation', type: '_core/documentation:documentation', span: 2 },
-    { instance: 'skills', type: '_core/skills:skills', span: 2 },
-  ],
-};
+/** Read the starter layout from the editable product tree (or the
+ *  dev-tree copy in tests). Fresh habitats get this once; existing
+ *  layouts are never overwritten. */
+export function starterLayout(dataDir: string): DashboardLayout {
+  const candidates = [path.join(dataDir, 'system', 'starter', 'dashboard', 'layout.json')];
+  let up = __dirname;
+  for (let i = 0; i < 6; i++) {
+    candidates.push(path.join(up, 'starter', 'dashboard', 'layout.json'));
+    up = path.dirname(up);
+  }
+  const file = candidates.find((p) => fs.existsSync(p));
+  if (!file) throw new Error('starter dashboard layout is missing from L1');
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as DashboardLayout;
+  if (typeof parsed !== 'object' || parsed === null || parsed.version !== 1 || !Array.isArray(parsed.tiles)) throw new Error('starter dashboard layout is not a version-1 layout');
+  return parsed;
+}
 
 const TYPE_RE = /^[a-z0-9_-]+\/[a-z0-9_-]+:[a-z][a-z0-9_-]*$/;
 const INSTANCE_RE = /^[a-z][a-z0-9-]*$/;
@@ -110,8 +106,9 @@ function layoutFile(dataDir: string): string {
 export function readLayout(dataDir: string): DashboardLayout {
   const file = layoutFile(dataDir);
   if (!fs.existsSync(file)) {
-    writeLayoutRaw(dataDir, STARTER_LAYOUT, 'dashboard seed');
-    return structuredClone(STARTER_LAYOUT);
+    const starter = starterLayout(dataDir);
+    writeLayoutRaw(dataDir, starter, 'dashboard seed');
+    return structuredClone(starter);
   }
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as DashboardLayout;
   if (typeof parsed !== 'object' || parsed === null || parsed.version !== 1 || !Array.isArray(parsed.tiles)) {

@@ -1,6 +1,6 @@
 # _core/spaces — module notes
 
-The spaces canvas. Spaces are data (folders in the writable layer,
+The spaces canvas. Spaces are data (folders in the private layer,
 owned by the backend's SpacesStore); this module is their window.
 
 - `layout.ts` is a faithful port of v1's `layout.js` + the size half of

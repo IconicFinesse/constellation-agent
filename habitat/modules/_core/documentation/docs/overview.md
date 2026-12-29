@@ -2,32 +2,32 @@
 
 Constellation Agent is **modules all the way down**. The application
 you are looking at — the dashboard, the chat, the panels, this page —
-is composed at runtime from modules. There is no hardcoded app
-underneath them; remove a module and its surfaces go with it.
+is composed at runtime from modules. The backend engine and window
+shell are boot machinery; the shipped product modules are editable
+source.
 
 ## The shape of the system
 
-- **The backend** (the engine) lives in a container: the agent, its
-  tools, its records. It holds the provider key, runs the turn loop,
-  keeps the trail, and enforces the consent gate.
-- **The window** is a thin host in the browser. It discovers modules,
-  composes their surfaces into seams, and brokers every call they make
-  to the backend. The window holds no truth of its own — every view
-  re-derives from backend records.
-- **Modules** live in two roots: the shipped image (read-only,
-  replaced whole by an update) and the writable layer (yours — it
-  survives updates). The writable root wins per file when both carry
-  the same path.
+- **The backend** (the engine) lives in L0: the agent, tools, gate,
+  records, and module host. It holds no Docker socket.
+- **The window** is a thin browser host in L0. It discovers modules,
+  composes their surfaces, and brokers every call. It holds no truth.
+- **Modules** come from two roots. Private L2 modules are authored in
+  `modules/<author>/<name>/`. Shipped `_core` modules live in the L1
+  product checkout and are edited in place rather than copied. L0 holds
+  no product modules.
 
 ## Layers
 
-- **L0** — the system layer: the image (backend, window, shipped
-  modules). Read-only, and browsable from the Files page.
-- **L1** — the one writable layer: config, the `.service` corner,
-  the agent's world (modules, spaces, sessions, the trail,
-  workspaces), and the user's `brauk/` home. The `modules/` and
-  `spaces/` trees in L1 are git-versioned; every change is a commit
-  (see Time Travel).
+- **L0** — the CA program image: backend, window, compiler, module
+  host, `VERSION`. Read-only and browsable; no product copy.
+- **L1** — editable product source at `/l1/system`: shipped `_core`
+  modules, authoring kit, starter assets, and product rail. It is
+  provisioned and updated by the host from GitHub release bundles, with
+  validated changesets and staged updates (see **The Layers**).
+- **L2** — private lived-in state at `/l1`: config, `.service/`, private
+  modules, spaces, memory, skills, sessions, trail, workspaces, and
+  `brauk/`. It has its own git history with no public remote.
 
 ## Doors
 

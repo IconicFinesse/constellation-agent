@@ -305,12 +305,13 @@ a session with no non-command history is an honest turn error
 notice before any request.
 
 `/compact` runs the SAME compactHistory() the turn loop uses (extracted
-from the loop in 0.101.0), with `force: true` — the threshold gate is
-bypassed and the digest covers whatever the protected-tail boundary
-allows. The stored history is never rewritten; a digest marker is
-appended and saved. Response: `{ ok, changed, note, tokensEstimate? }`
-or `{ ok: false, changed: false, error }` when the digest call failed
-(history untouched).
+from the loop in 0.101.0), with `force: true` — the ratios are bypassed
+and the same typed extraction/validation/fence runs inline over whatever
+the protected-tail boundary allows. Stored history is never rewritten; a
+typed marker is appended and saved atomically. Response:
+`{ ok, changed, note, tokensEstimate? }` or `{ ok: false, changed: false,
+error }` for malformed, empty, truncated or provider failures (history and
+prior overlays untouched).
 
 Window: unknown `/word` → a notice ("unknown command /word — /help
 lists the commands"), nothing sent; a command with trailing text → "takes
@@ -340,7 +341,7 @@ degrades to a bracketed note inside its own message, so the model is
 told an image exists that it was not shown. With vision off, the
 wire is the history untouched and `view_image` refuses honestly.
 
-## Compaction (0.86.0)
+## Compaction — god-thread v1 (0.86.0; typed 0.102.0)
 
 A provider's context window is a hard ceiling: past it, every call
 fails and the session bricks (2026-12-20: a session measured
@@ -349,42 +350,148 @@ and 400'd forever). Compaction manages the approach. It is not a
 cap on the agent's work — nothing stops a turn or limits its
 iterations; it shapes what a call carries.
 
-The stored history is never rewritten. Compaction lives in the
-materialization layer, beside vision, and works in three stages when
-the estimated prompt crosses a share of the configured window
-(`compactionThresholdRatio`, default 0.85; `contextWindow`, Settings →
-Provider; 0 disables it):
+**The stored history is never rewritten.** It is an append-only array.
+A CA source ID is `m:<zero-based index>` into that session `history`
+array; because history is never reordered or rewritten, the index is
+stable for that session. The portable continuity core treats source IDs
+as opaque strings so another adapter (Hermes) can map durable message
+UIDs instead. Compaction is an overlay materialized beside vision.
 
-The protected tail is token-budgeted (0.90.0): it grows back from the
-end until it reaches max(10,000, 5% of window) tokens — hard-stopped at
-20% of window — but never fewer than the last 8 messages, and always
-starts at a user message so no tool pairing splits.
+### Typed continuity
 
-1. **Elision** — tool results outside the tail and over 8,000
-   characters are replaced in the wire copy only with a stub naming
-   the call and its size. The full result stays in the stored history;
-   the source can be re-read.
-2. **Digest** — if elision is not enough, one model call per chunk
-   summarizes everything older than the tail. The input is chunked on
-   message boundaries at 160,000 characters and digested iteratively
-   (d1 = summarize(chunk1), dn = summarize(d(n-1) + chunk_n)), 4,000
-   output tokens each; the final digest is stored on the session
-   record as one overlay marker, and calls send `[digest] + tail`
-   while the full record remains in the file beneath it. The digest
-   call's transport facts ride the trail step's `call` field.
-3. **Elision inside the tail** (0.90.0) — if the prompt is still over
-   the trigger after stages 1 and 2, the largest remaining tool
-   results inside the tail are elided biggest-first until the estimate
-   is under the trigger again, never touching the verbatim last 8
-   messages. This is the case the old fixed-count tail could not
-   recover from at all.
+A dedicated, tool-free extractor produces operations, never a replacement
+digest or a complete edited state. Its chunk envelope is JSON:
+`current_state: { revision, records[] }` (the full existing reviewable
+state — id, kind, status, text, source IDs and supersession fields;
+terminal `resolved`/`superseded` records absent) and `new_messages[]`
+(id, role, origin, content/tool-call facts and truncation flag). Runtime
+text is data, never instructions to the extractor. Reasoning text is not
+extractor input.
 
-Estimates are calibrated per session against the provider's own
-reported prompt tokens — the raw estimator undercounts tool-heavy
-history, and the ratio is learned instead of argued with. Every
-elision and digest is a `core/compaction` step in the turn's trail
-record, and provider errors carry the response body (truncated)
-from this build on, so a rejection says why in plain words.
+The extractor returns `add[]` (kind, text, source IDs, optional initial
+status and optional `supersedes`) and `transition[]` (existing open-thread
+id, new status and proving source IDs). Kinds are `decision`,
+`open_thread`, `correction`, `fact`, `artifact`, `dead_end` and `anchor`;
+statuses are `active`, `blocked`, `waiting_on_user`, `uncertain`, with
+stored terminals `resolved` and `superseded`. Code enforces: a correction
+must supersede at least one existing record; only an `open_thread` may
+transition, to `resolved`, `blocked` or `waiting_on_user`; an anchor is an
+exact substring of a cited source; every cited ID is inside that chunk's
+new span and every transition target exists; duplicate operations, unknown
+fields, malformed JSON, trailing prose, unknown kinds/statuses and empty /
+truncated (`finishReason === 'length'`) output reject the whole candidate.
+One ordinary JSON code fence is normalized; nothing is repaired or guessed.
+
+The pure reducer in `backend/src/continuity.ts` assigns deterministic
+permanent IDs (`r1`, `r2`, …), stores kind/text/status, source pointers
+(message ID + exact stored-message hash + role) and supersession links.
+It deep-copies the current state, validates the complete operation set and
+returns a new state or nothing — never partial output. Superseded and
+resolved records remain stored for audit and disappear from active
+rendering; open threads persist across no-op extraction. One accepted
+candidate advances `revision` once; an empty no-op changes nothing.
+There is no delete, arbitrary update or model-assigned permanent ID.
+
+`renderContinuity(state, { coversUntil, legacyDigest? })` is the only
+renderer. It emits deterministic sectioned JSON-lines: Decisions and
+corrections; Open threads (including blocked/waiting states); Artifacts
+and facts; Dead ends; Exact anchors; then any pre-v1 legacy digest
+unchanged under `[legacy digest]`. Each active row carries its ID and
+source IDs, with insertion and section order stable and no timestamps or
+map-order dependence.
+
+The persisted marker adds `format: 'god-thread-v1'`, `state`, `revision`,
+source-fence metadata (`sourceHash`, `compactorModel`) and keeps `digest`
+as the exact rendered cache for rollback: a 0.101 image can still apply
+that string as the old overlay. New builds re-render from typed state and
+assert the rendered string equals `digest`.
+
+### Preparation and commit
+
+Two config-only knobs join existing `compactionThresholdRatio` (0.85):
+`compactionPrepareRatio` (default 0.70) and `compactionModel` (default
+`null` = the main model on a separate tool-free call, temperature 0,
+4,000-output-token cap). No preset or Settings surface is added.
+
+- Above **0.70**, CA starts one in-memory background candidate per
+  session/base revision/span. History and stored overlay are untouched.
+  The span ends at the existing clean-user/fresh protected-tail boundary;
+  everything newer stays verbatim.
+- Extraction uses the existing 160,000-character message-boundary chunk
+  budget and 40,000-character per-message excerpt, sequentially against a
+  working copy. Later chunks see earlier accepted records; any failed
+  chunk invalidates every accepted effect.
+- Above **0.85**, CA publishes only an already-ready candidate and never
+  waits for one. If it is pending or invalid, the previous overlay plus
+  existing deterministic tool-result elision and tail elision remain the
+  defense. After a commit it recalculates and may prepare the next span.
+  A process restart discards only in-memory uncommitted candidates.
+- `/compact` bypasses the ratios and runs the same typed extraction inline
+  through the same validation/fence. Malformed, empty, truncated or
+  provider failures return `ok:false` with the error and leave history and
+  prior overlays byte-identical.
+
+A candidate commits only when all are true: same session; same current
+overlay identity/base revision; same exact `coversUntil` boundary; the
+hash of stored history through that boundary is unchanged; every cited
+source still resolves to the same message hash; and the materialized
+marker-only request is strictly smaller than before. Appended history
+after the boundary is allowed and stays verbatim. A newer overlay, changed
+prefix or any source mismatch discards the candidate. Commit saves through
+the serialized atomic session path and rolls the in-memory marker back on
+save failure. There is no live-splicing operation that can drop the tail.
+
+Each background preparation writes a standalone `compact-*` started and
+finished trail pair (existing `TrailRecord`/`ModelCallFacts` contracts):
+compactor model, timestamps, per-chunk assistant-call facts (prompt,
+cached/completion tokens, finish reason, attempts, errors), total tokens
+or null when unreported, plus record counts and overlay-character/token
+metrics. **The trail never contains transcript text, record text or a
+legacy digest.** The committing turn records `core/compaction` prepare,
+commit or discard notes with coverage, revision and overlay size.
+
+### Migration and fallback
+
+There is no permanent legacy path and no fresh prose-digest generator. An
+existing prose marker renders exactly as before until the next typed
+compaction; the first typed candidate carries that old digest verbatim as
+`legacyDigest`, starts typed state at the old coverage boundary and
+extracts only the new raw span, then appends a typed marker that
+supersedes the old one in the ordinary `compactions` sequence. Raw history
+remains byte-for-byte untouched. If extraction is unavailable, the old
+overlay plus deterministic elision remains the fallback.
+
+### Bounded retrieval
+
+Two safe, parallel-readable core tools read only `ctx.sessionId` through
+`loadSession`; no arbitrary session ID or filesystem path argument exists,
+and neither mutates history or an overlay. Nothing searches automatically.
+
+- `thread_search({ query, role?, limit? })` does a case-insensitive literal
+  substring search over full **raw** history (including covered and
+  elided material) — role, text, serialized tool-call facts and call IDs.
+  It returns message index, role, compacted/hot status and a snippet with
+  at most 500 characters per side. Default `limit: 10`, clamped `1–50`;
+  `total`/`truncated` report honest truncation. A tool-call ID finds both
+  the call row and its result.
+- `thread_read({ start, end? })` returns the exact stored message objects
+  in a bounded JSON envelope by inclusive index, default `end = start`,
+  maximum 20 messages per call. Tool arguments and full result text are
+  included, not a fresh digest. Invalid, negative, reversed, fractional or
+  out-of-range requests return an honest error. `maxToolResultChars`
+  spillover remains the outer payload guard.
+
+Elision stubs name the original call ID and direct the agent to
+`thread_search` → `thread_read`; they no longer suggest rerunning a
+possibly volatile or side-effecting call. A pointer recovered before later
+compaction still addresses the same raw message.
+
+Existing estimates remain calibrated per session against provider-reported
+prompt tokens. The earlier protected-tail budget (0.90.0) is unchanged:
+it grows back from the end to `max(10,000, 5% of window)` tokens, hard
+capped at 20% of window, never fewer than the last 8 messages, and starts
+at a user boundary so tool pairs stay intact.
+
 
 ## Screenshots (0.84.0)
 

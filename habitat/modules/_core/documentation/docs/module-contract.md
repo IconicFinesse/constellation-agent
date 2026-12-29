@@ -87,25 +87,21 @@ What the host hands every store, beyond the brokered API:
   loaded; refuses names that fail the module-name rule and any
   module that already exists.
 
-## Forking a shipped module (0.81.0)
+## Changing a shipped module
 
-Module resolution is per file — a writable file shadows the shipped
-file at the same path — but the supported way to *change* a shipped
-module is the gated core tool `module_fork`: it copies the module's
-whole tree from the image into `modules/_core/<name>/` in the
-writable layer, versions every file, and rescans, so the copy
-becomes the live module in one step. It refuses a name with no
-shipped module and any copy that already exists.
+Shipped `_core` modules are editable product source in L1
+(`/l1/system/modules/_core/<name>/`), not forks copied into the
+private layer. Never create a private `modules/_core` shadow: the
+loader ignores that author namespace in L2. Edit the shipped module in
+place with `system_status` and a gated `system_edit` changeset (or a
+routed single-file L1 write). Each changeset validates manifest,
+server halve, browser store and panel stores before committing once
+and activating. `system_reset` restores one module to the accepted release. Product history is real git history; Admin → System
+handles pending releases per module or whole-product and exports
+a bundle for PR work. See **The System Layer** for the update and
+recovery contract.
 
-A fork is a takeover, not a subscription: **the copy stops tracking
-the shipped version**, and later image updates do not flow into it.
-The copy's `.forked.json` records the provenance — the source
-module, the image version it was taken from, and a hash of the
-source tree — and the Admin Modules tab marks the module as forked.
-The shipped tree stays fully readable through the file tools'
-`L0/` paths (`file_list L0/modules/_core`, `file_read L0/…`;
-writes to `L0/` are refused), so a fork can be diffed against the
-current shipped module at any time. Hand-shadowing individual files
-remains possible as machinery, but it is not the convention: a
-module split across layers is hard to read and silently
-half-updated.
+A private module at `modules/<author>/<name>/` remains the normal place
+for a new user module (`module_scaffold`); it never shadows `_core`.
+Module resolution is L2 private → L1 system product; L0 carries no
+product modules, so `_core` is accepted from L1 only.

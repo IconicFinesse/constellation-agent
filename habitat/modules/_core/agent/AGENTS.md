@@ -1,5 +1,11 @@
 # Agent — module notes
 
+> **Product source** — this module's live fork is now part of the
+> shipped `_core/agent` baseline. It is edited in place at
+> `L1/modules/_core/agent/` through validated product changesets, not
+> forked or shadowed in private state. The L1 sections below remain
+> its current contract; L0 is read-only recovery.
+
 ## Purpose
 
 The chat surface: the agent as a citizen of its own app (v1's
@@ -10,7 +16,8 @@ sessions, and trail stay core.
 ## Surfaces
 
 - View (routed): session bar (picker + new), thread, consent bar,
-  composer, footer (model · history tokens · settings/about/reset).
+  composer, footer (model · history tokens · context chip · settings/
+  about/reset).
 - Citizen view (`citizenView: citizen.html`, surface `citizen`): the
   floating presence — avatar, compact mode (bubble + composer pill),
   full panel — mounted by the host into a chrome-less root. The shell
@@ -18,9 +25,9 @@ sessions, and trail stay core.
   present; the click-to-install launcher is retired, and the root is
   a fixed, click-through layer above the stage so the stage can
   never eat the citizen's clicks). State
-  (position, dock, mode, hidden edge, panel height, hint) persists in
-  localStorage `ca2-agent-presence`; the session id is shared with the
-  routed mount via `ca2-agent-session`. The visual-parity pass
+  (position, dock, mode, hidden edge, panel height, panel width, hint)
+  persists in localStorage `ca2-agent-presence`; the session id is
+  shared with the routed mount via `ca2-agent-session`. The visual-parity pass
   (2026-12-17) gave the citizen v1's dock form: rest docked
   bottom-left (presence record v2 — older records reset once to the
   v1 defaults), the compact bar carries grip + "Ready." status +
@@ -33,6 +40,17 @@ sessions, and trail stay core.
   event order), and re-renders from the session record when the turn
   settles. Settled state wins — the stream is a preview, never the
   record.
+- Context logic (`context.ts`, added 2026-12-20): pure helpers for the
+  context window display — `buildContextInfo` derives the breakdown from
+  the prompt snapshot + session history + trail, `buildContextDisplay`
+  builds the footer chip and its detail popover.
+- Citizen behaviour (`citizen.ts`, split out 2026-12-29d): presence
+  load/save, the slash-command palette (`attachCommandPalette`) and
+  `setupCitizen` (drag, edge-hide, peek, panel geometry, resize grips)
+  live here. `store.ts` keeps the chat surface and calls `setupCitizen`
+  through the `CitizenSurface` shape. `store-citizen.ts` is still the
+  manifest store entry: it wraps the base store and positions the
+  compact column.
 
 ## Contracts
 
@@ -42,114 +60,422 @@ sessions, and trail stay core.
 - Stream events are the typed TurnEvent names: text arrives as
   `assistant-delta` (a `delta` listener sat dead from Phase 2 until
   Fidelity Step 3 — the settled re-render masked it), outcomes as
-  `turn-end`. A failed turn's `turn-end` carries `error` (0.91.0) —
-  the error box shows that text, with a Retry button re-sending
-  `lastUserText`. Execution cards pair settled calls with their results by
+  `turn-end`. Execution cards pair settled calls with their results by
   `tool_call_id`; live cards carry status only and fill in at settle.
 - Markdown renders through `host.markdown.render` ONLY (the host's
   one renderer since 0.78.0; the module-local markdown.ts is retired):
   sentinel-escape before `marked`, restore after, unsafe link targets
   stripped. Never assign model text to innerHTML by another path.
+  This includes the compact reply preview (2026-12-27b): its body is a
+  `host.markdown.render` element, never `textContent`/innerHTML.
 - Holds render in the consent bar (the action named, from /api/holds'
   args), never as anonymous chips.
 - Attachments: files upload via POST /api/uploads (the admin's hands),
   ride the chat payload as refs, and are recorded on the user history
-  entry; the agent reads them with its own gated tools. Three ways
-  in, one pending row: the attach button, drag-and-drop onto the
-  thread, and paste into the composer (0.85.1 — only file-carrying
-  pastes are intercepted; generic clipboard names like `image.png`
-  are renamed `pasted-<timestamp>`).
-- Images render in the thread (0.85.0): a tool result's `imageRef`
-  (screenshots, view_image) and image attachments show as pictures
-  under their card/chip via `GET /api/image/<path>` — the login
-  cookie authenticates the `<img>`. What the model sees, the user
-  sees; never reduce an image result to text-only in the thread.
+  entry; the agent reads them with its own gated tools.
 - Sends during a running turn QUEUE (v1 behavior) and fire in order at
   settle; they never preempt and never vanish.
-- Live parity (0.93.0): live text renders markdown on each rAF flush
-  (plain text is the fallback), live cards title from the backend's
-  `argsSummary` and show the `dispatch` event's `durationMs`, settled
-  `<pre>` previews cap at 4,000 chars with a remainder note, and the
-  footer's usage line comes from `/api/sessions/:id/usage` (the last
-  recorded ModelCallFacts), falling back to the chars/4 estimate when
-  that read fails.
-- Live cards are complete (0.99.0): `dispatch-start` carries the full
-  `args` JSON and `dispatch` the `output` text, so an expanded live card
-  shows arguments and result immediately; a step of two or more tool
-  calls folds into one grouped row (`N tool calls — names · time`),
-  expanding to the individual cards.
-- Reasoning (0.94.0): a stored `msg.reasoning` renders as a collapsed
-  `Thinking` block above the answer (settled from the message, live from
-  `assistant-reasoning-delta` into `.thinking-text`); the answer row
-  follows it. Each fresh live reasoning segment (0.99.3) opens a new
-  step and clears the live group boundary (`liveGroup`/`lastLiveCard`)
-  so cards never fold into an earlier step's group.
-- Stream-error banner (0.100.1): a `turn-end` error the stream already
-  delivered is never overwritten by the catch's generic line, and a real
-  stream rejection names the underlying exception
-  (`The stream broke (<message>) — check the trail for the record.`).
-  Server-side the `/api/chat` SSE does carry the turn-end error text
-  (covered by `tests/truncated.test.ts` end-to-end).
-- Empty session, empty bubble (0.99.4): `showEmpty()` clears
-  `lastAssistantText` (the source of `latestReply` → `#citizen-bubble`),
-  and `resync()` calls `onSettled` so the compact bubble refreshes after
-  a cross-mount session switch — a new/empty session never shows the
-  previous session's answer.
-- The copy action rides only an answer (0.99.2): `.assistant-message-actions`
-  is appended only when `msg.content` is non-empty — a tool-only step
-  (thinking + cards) renders no empty actions row, so tool groups sit
-  close together.
-- Scroll follows the book, not the stream (0.99.1): live updates
-  (`follow()`) only scroll while the reader is pinned to the bottom
-  (within 32 px) — scrolling up mid-turn un-pins, returning to the
-  bottom re-pins, and a reader who scrolled away keeps their place
-  across the settle re-render (`readerAway`). Reasoning deltas and the
-  turn-end used to force the scroll unconditionally and locked the
-  thread to the bottom while the model worked.
 - Holds decide through the core endpoint with `{ approved: boolean }`.
 - Citizen positioning is AVATAR-anchored (checkpoint fix, 2026-12-17):
   the cluster box changes width when the dock flips or the panel opens,
-  so placement goes through the avatar's rect (`moveAvatarTo`), mode
-  toggles re-anchor the avatar to its pre-toggle spot, and `apply()`
-  ends with a keep-on-screen clamp. Edge-hide engages only from
-  compact mode, decided by the POINTER's drop position (within 10px
-  of the left/right/top edge) — the clamp holds the avatar's own rect
-  off the edge on the dock side, so the rect can't carry the intent.
-  Never during a full-mode drag.
+  so placement goes through the avatar's box (`avatarBox` →
+  `moveAvatarBoxTo`), mode toggles re-anchor the avatar to its
+  pre-toggle spot, and `apply()` ends with a keep-on-screen clamp.
+  Edge-hide engages only from compact mode, decided by the POINTER's
+  drop position (within 10px of the left/right/top edge) — the clamp
+  holds the avatar's own rect off the edge on the dock side, so the
+  rect can't carry the intent. Never during a full-mode drag.
+  (2026-12-29d: the snap zone is `EDGE_SNAP = 16px` on all four edges,
+  plus a quick outward flick from within `FLICK_DIST = 48px`; the
+  pointer decides and the same rule stays compact-only.)
 - Context seams ride `localStorage`, read at send time: `ca2-space`
   (the open space's id → `spaceId`) and `ca2-bench` (Starforge's
   active bench → `benchId`). The Starforge page sets/clears
   `ca2-bench`; the core adopts the bench's own session and primes
   the turn server-side.
-- Layout: the frame is document-flow since Fidelity Pass Step 2, so the
-  routed root bounds itself (`height: calc(100dvh - clearance - 40px)`
+- Layout: the frame is document-flow since Fidelity Pass Step 2, so
+  the routed root bounds itself (`height: calc(100dvh - clearance - 40px)`
   in style.css) and the thread pane scrolls internally. The overlay
   mount's height comes from the shell's overlay container instead.
-- Slash commands (0.101.0): a leading `/` in EITHER composer (routed
-  textarea or citizen pill) is a command, never typed text. The catalog
-  comes from `GET /api/commands` (`loadCommands()`; built-in
-  `FALLBACK_COMMANDS` if the fetch fails) and the palette
-  (`attachCommandPalette`, one per input, fixed above the input) renders
-  that list: `↑`/`↓` move, Tab completes, Enter on an exact name runs it
-  (Enter on a partial completes), Esc / click-elsewhere closes, a click
-  runs. One palette is open at a time across both inputs (module-level
-  `paletteCloser`), and the list clamps to the viewport top (a composer
-  low on a short viewport must never clip the first rows). The palette is
-  the top layer: `z-index: 2147483600` in style.css — it is a document.body
-  child, so anything lower sits under `.citizen-root` (2147482000) and the
-  app surfaces; never drop it back to a small z-index. The palette's
-  keydown listener must stay attached BEFORE the
-  composer's Enter-to-send listener (init attaches it first; the citizen
-  pill does the same before `pillGo`'s listener) — an exact-name Enter
-  calls `stopImmediatePropagation()`.
-- `handleSlash()` is the ONE entry point (send() intercepts a leading `/`
-  before the queue so `/stop` acts mid-turn). Client commands run in the
-  store: `/retry` (`send(lastUserText)`), `/stop` (`abortCtl.abort()`),
-  `/new` (setSession(null) + showEmpty), `/usage` (GET usage →
-  `usageLine`), `/help` (notice listing the catalog). `/compact` POSTs
-  `/api/sessions/:id/compact`; turn-kind commands (`/nudge`) ride
-  `send('/nudge', [], 'nudge')` so `/api/chat` carries `command` — the
-  history row is `/nudge`, the engine maps it to a system instruction on
-  the wire. Unknown `/word` and trailing args → a `.command-note` notice,
-  nothing sent. Notices never enter history. `/nudge` and `/compact`
-  refuse while a turn runs with a notice; `/retry` waits.
+- **Compact reply preview (2026-12-27b):** the bubble is a dark glass
+  card (`.citizen-compact` owns the 24rem width; the card and the pill
+  below it are both `width: 100%`): header (avatar + CONSTELLATION
+  label + hide X), body = rendered markdown clamped at 7.5rem with
+  `.is-clamped` adding a bottom fade (measured after render with
+  scrollHeight > clientHeight, so the fade only appears when there is
+  more to read), footer "Open chat ↗" which opens full mode (anchors in
+  the preview are swallowed). Hide sets `bubbleDismissed` until the next
+  settled reply OR until `#citizen-preview` (the chat-bubble button in
+  the compact pill) restores it — `syncPreviewBtn()` shows that button
+  whenever a reply exists, the card is hidden, the cluster is in
+  compact mode, not edge-hidden, and no turn is running. It never hides
+  the pill. The card is shown only in compact mode, not edge-hidden.
+
+## L1 fork — what changed (2026-12-19)
+
+Citizen (floating chat) improvements, all in `store.ts` / `citizen.html`
+/ `style.css`:
+
+- **Panel-head drag.** The full panel's `.citizen-panel-head` is a drag
+  handle too (buttons in the head keep their clicks). Avatar and pill
+  grip keep the avatar-anchored drag; the head uses a plain grab anchor
+  so the panel does not jump. Cursor `grab`/`grabbing`, `touch-action:
+  none`, `user-select: none` on the head.
+- **Escape closes full mode** back to compact and returns focus to the
+  avatar. The window `keydown` listener and the `resize` listener
+  (`apply()`) are removed in the cleanup returned by `setupCitizen`
+  and called from `unmount`.
+- **Composer focus on open.** `setMode('full')` focuses `#agent-input`
+  (`preventScroll: true`).
+- **Status follows the real send state.** `ChatSurface.onBusy` fires
+  from `setSendState`; the old `#agent-send` click listener that set
+  "Working…" unconditionally (empty send left it stuck) is gone.
+- **Throttled markdown live preview.** The live text run is a
+  `message-markdown` element rendered through `host.markdown.render`
+  at most once per ~140 ms (AUD-PERF-001: per-delta full parse is
+  quadratic), and flushed at `dispatch-start`. `.live-text.message-markdown`
+  sets `white-space: normal` (the rendered HTML carries its own).
+- **Follow only when pinned.** The thread auto-scrolls during streaming
+  only while the reader is within 32px of the bottom; scrolling up
+  un-pins, returning to the bottom re-pins. The `scroll` listener is
+  removed when the turn settles.
+- **Cross-mount sync via `host.events`.** Each mount has an
+  `instanceId`; `_core.agent.session` (session picked/created) and
+  `_core.agent.settled` (turn finished) are emitted with `{ source }`
+  and the other mount adopts the session and re-renders from the record
+  (`adoptSession` + `resync`). Unsubscribed in `unmount`. A mount never
+  reacts to its own events, and a busy mount ignores sync until settle.
+- **Width resize.** `#citizen-resize-x` rides the panel's OUTER edge
+  (away from the avatar; `.dock-left` → right, `.dock-right` → left) and
+  persists `width` in the presence record (default 392, clamp 280..viewport−140;
+  superseded by the 2026-12-27 fit — see below).
+- **Height grip moved to the TOP edge** (`#citizen-resize` in
+  `citizen.html`: `.citizen-resize` is now `top: -8px`, `align-items:
+  flex-end`, `margin-bottom: 2px` on the pill; `touch-action: none`).
+  Drag UP to grow: the handler inverts dy (`startH + (startY -
+  mv.clientY)`). Because the cluster is bottom-aligned with the avatar,
+  the handler re-anchors the avatar to its pre-drag rect after every
+  height change and re-runs `keepOnScreen()` — the bottom stays put and
+  the top edge rises. (The 12-19 caps — 85% viewport, `−140` — were
+  replaced on 2026-12-27; see below.)
+  Presence record stays `v: 2`; `width` is an additive field — older
+  records take the default.
+
+Untouched: stream event names, hold/decide endpoints, attachment flow,
+queue behavior, edge-hide rules, session key, routed view.
+
+## L1 fork — context window display (2026-12-20)
+
+Both mounts (routed view and citizen panel) share one footer, so the
+display lands in both by construction. Files: `context.ts` (new),
+`store.ts` (footer wiring), `style.css` (`.agent-ctx-*`).
+
+- **Collapsed state = a chip in the footer's RIGHT cluster** (after the
+  spacer, right before the Settings/About/New-session buttons — the
+  floating citizen overlaps the footer's left end on the routed page, so
+  the left slot is not usable). Mini stacked bar (34×6) + the percent
+  (`4%`). Hover title and aria-label carry the full `~4.5k / 128k · 4%`.
+  `aria-expanded` reflects the popover.
+- **Clicked state = the detail popover** (`.agent-ctx-panel`), opening
+  upward above the chip and anchored to its RIGHT edge (`right: 0`):
+  `CONTEXT WINDOW` (uppercase tracked label) + `4.5k / 128k · 4%`
+  (tabular numbers); the stacked bar; the legend rows (swatch · label ·
+  `~value`) in bar order — Messages & other, Workspace files, Tool
+  schemas, Skills catalog, Memory, System instructions; `View context ›`
+  (navigates to Admin → Prompt tab: `#/m/_core/admin?tab=Prompt`); a
+  divider; `Latest run` with `In X · Out Y · Cached Z` (`—` when the
+  trail carries no usage for the session's latest finished turn).
+- **Derivation (nothing invented; see context.ts):**
+  - Snapshot sections map to categories by name: `Stable prefix` →
+    System instructions; `skills catalog` → Skills; `memory:*` →
+    Memory; `files` / `dox` / `spaces` / `space:*` → Workspace files;
+    everything else (`attachments`, unknown) → Messages & other.
+  - Messages & other = non-history section tokens + an estimate of the
+    LIVE session history (chars ÷ 4, tool-call name + arguments
+    counted — the engine's snapshot history section does not count
+    arguments, so a session with tool calls grows the figure modestly).
+  - Tool schemas is not in the snapshot; it is derived from the trail's
+    FIRST assistant-turn call of the snapshot's turn:
+    `tools = firstPromptTokens − (other snapshot sections + history
+    estimate at the snapshot's message count)`, clamped ≥ 0; `—` when
+    no usage-bearing first call is on record. The residual this
+    absorbs (request template overhead) lands in Tool schemas.
+  - Window: `contextWindowFor(model)` — `gemini` → 1M, `claude` →
+    200k, else 128k. Overridable per browser with localStorage
+    `ca2-context-window` (token count; no UI).
+  - Latest run: the last assistant-turn call with `promptTokens` /
+    `completionTokens` in the session's most recent FINISHED trail
+    turn (`In` = prompt_tokens, `Out` = completion_tokens,
+    `Cached` = cached_tokens).
+  - With no snapshot yet (a session whose first turn hasn't settled):
+    no chip is rendered — never a fabricated figure.
+- **Behaviour:** footer renders are generation-serialized (existing
+  `footerGen`); the extra reads (prompt snapshot, trail) are
+  fail-isolated `.catch(() => null)`. The surface remembers the last
+  loaded history (`lastHistory`) so a footer re-render without a
+  history argument (the post-init `renderFooter()`, the New-session
+  button, the settled re-render) still counts the history-derived
+  tokens instead of dropping the "Messages & other" row to empty.
+  Open state lives in `ChatSurface.contextOpen` so a settle re-render
+  keeps the popover open. Outside pointerdown (capture) or Escape
+  closes it; the cleanup is stored in `contextCleanup` and released on
+  re-render, close, and `dispose()`. The panel is `role="dialog"` and
+  its content is all `textContent` (no HTML paths).
+- **Deep-link params on the agent route** (convenience over the same
+  state the picker and chip produce): `#/m/_core/agent?s=<sessionId>`
+  adopts that session; `#/m/_core/agent?ctx=open` starts the context
+  card open. Parsed once in `init()` from `location.hash`.
+- **Colours** are the data graphic's own constants in context.ts
+  (`#4d8dff`, `#ff4d5a`, `#35d07f`, `#f5a524`, `#38d6c9`, `#8b929e`) —
+  not kit tokens, because they encode categories (the bar/legend pair
+  read the same `CATS` entry).
+
+## L1 fork — panel-top ceiling + dynamic fit (2026-12-27)
+
+Changes in `store.ts` (citizen `setupCitizen`) and `style.css`:
+
+- **`topLimit()`** is the open panel's top collision edge — measured
+  from the live `.menu-bar.topbar` rect (`bar.bottom + 8px`, room for
+  the grip's 8px overhang). Falls back to `+8` if the bar is absent.
+  Compact mode keeps the old `8px` viewport inset (edge-top hide).
+  `keepOnScreen()` clamps `cr.top` to `topLimit()`, not 8. The fixed
+  caps (`85% viewport`, `window.innerHeight − 140`) are gone.
+- **`flip-y` — v1's invert.** While the avatar's center is in the TOP
+  half of the viewport, the panel flips vertically so it hangs DOWN from
+  the avatar's top edge and keeps its size: `cluster.classList.flip-y` +
+  `panel.classList.flip-y` (`flex-direction: column-reverse` → composer/
+  footer at the TOP, thread below, panel head at the bottom). CSS also
+  moves the height grip to the panel's BOTTOM edge
+  (`.citizen-panel.flip-y .citizen-resize { top:auto; bottom:-8px }`) and
+  the context popover opens DOWNWARD (`.citizen-panel.flip-y
+  .agent-ctx-panel { bottom:auto; top:calc(100% + 10px) }`). The `flipped`
+  flag in `setupCitizen` is the single source of truth (mirrors the
+  classes).
+- **Avatar-box maths (`avatarBox` / `moveAvatarBoxTo`) — layout
+  geometry.** The avatar's `citizen-avatar-float` animation moves its
+  `getBoundingClientRect()` by several px, which would feed the
+  animation into fit/placement math. Box math reads `clusterRect +
+  avatar.offsetLeft/Top/offsetWidth/Height` (plus `cx`) instead. All
+  re-anchoring (`setMode`, drags, grips) goes through it.
+  `clusterOrigin()` (cluster's `getBoundingClientRect()`) gives the
+  panel's offset frame in `layoutPanel`.
+- **The panel is absolutely positioned inside the cluster**
+  (`style.css`: `.citizen-panel { position: absolute }`, base width/height
+  are only the pre-JS fallback). The cluster box in full mode is therefore
+  just the avatar — panel geometry can never feed back into the avatar
+  anchor, and a `dock-left`/`dock-right` flip no longer teleports the
+  avatar (the panel's horizontal position is computed, not flexed).
+  The cluster's `pointer-events: none` / `> * { pointer-events: auto }`
+  contract carries over, so the panel stays clickable outside the
+  avatar's box.
+- **`computeGeom(snap)` / `layoutPanel({snap, animate})` — continuous
+  dynamic fit (replaces the earlier fitPanel + FLIP tween).** The panel's
+  `left / top / width / height` are set inline as a pure function of the
+  avatar's current box, every pointermove:
+  - **vertical blend**: `f = clamp01(0.5 + (midY − avatar.cy) / BAND_Y)`,
+    `cy = (avatar.top + avatar.bottom) / 2`. `f = 0` normal (panel sits
+    above the avatar: `top = avatar.bottom − height`), `f = 1` flipped
+    (panel hangs below: `top = avatar.top`). `BAND_Y = 160px` centred on
+    the viewport midline — the top position is `lerp(avatar.bottom −
+    height, avatar.top, f)`, so the panel SLIDES to the inverted side
+    while dragging (no snap at the midline).
+  - **horizontal blend**: `h = clamp01(0.5 + (avatar.cx − midX) /
+    BAND_X)`, `BAND_X = 160px`. `h = 0` dock-left (`left = avatar.right
+    + 10`), `h = 1` dock-right (`left = avatar.left − 10 − width`);
+    `left = lerp(...)`, so a dock side change slides too.
+  - **size never blends**: height = `fitDim(p.height, max(availN,
+    availF), 240)` where `availN = avatar.bottom − topLimit()`, `availF
+    = innerHeight − 8 − avatar.top`; width = `fitDim(p.width,
+    max(availL, availR), 280)` where `availL = innerWidth − 8 −
+    (avatar.right + 10)`, `availR = avatar.left − 10 − 8`. Size comes
+    from the LARGER availability so there is no dip through the blend
+    band; it shrinks only when neither orientation has room.
+  - **Bounds proof:** both endpoint boxes are inside the viewport (the
+    avatar is kept on screen and the fitted size is clamped to the
+    available space), and the blended box is the linear interpolation of
+    two in-bounds positions with a common size — every intermediate box
+    stays inside the viewport. (Verified over an avatar-position grid:
+    0 out-of-bounds cases, both the earlier blended-size variant and this
+    one.)
+  - **During a drag**: `layoutPanel()` (snap=false) — direct, no CSS
+    transition; the pointer is the clock, so it tracks tightly and never
+    lags or blurs past the borders.
+  - **On drop / open / resize**: `layoutPanel({snap: true})` collapses
+    any residual midline blend to the nearest orientation; `apply({
+    animatePanel: true})` on drop sets a short
+    `left/top/width/height 180ms ease` transition (cleared after 210ms)
+    so that settle glides. `cancelPanelTransition()` clears it on drag/grip
+    start and on panel hide.
+  - `setFlip(g.f >= 0.5)` keeps the `flip-y` class in step with the
+    blended orientation.
+- **`keepOnScreen()`** clamps the cluster (the avatar) to
+  `topLimit()/EDGE`; the panel follows from the avatar's position.
+- **Grips are orientation-aware and absolute.** Height grip drags from
+  the RENDERED size (`panel.offsetHeight`): normal → dy inverted, cap
+  `anchorBottom − topLimit()`; flipped → dy normal (drag down to grow),
+  cap `innerHeight − 8 − avatar.top`. The width grip reads
+  `panel.offsetWidth` and can stretch to the far edge. Both call
+  `layoutPanel({snap: true})` (the avatar does not move).
+- **Dock class live flip** (cluster `.dock-left`/`.dock-right`) still
+  follows the avatar's side on drag; it now only controls the avatar
+  mirror and the width-grip edge, since the panel position is computed.
+- **History note:** an intermediate version used a time-based FLIP
+  transform tween (`translate(dx,dy) scale(sx,sy)` over 220ms). It was
+  removed: it lagged the pointer during drags (jitter) and animated
+  through out-of-bounds intermediate frames. The geometry-driven absolute
+  box above replaced it.
+
+## L1 fork — compact reply preview redesign (2026-12-27b)
+
+The compact-state bubble was a plain white card (`background: #fff`,
+`textContent`, 260-char slice) — loud against the dark glass UI, and it
+showed raw markdown and cut mid-sentence. Now it is a dark glass card
+that reads like the citizen itself. Files: `citizen.html` (bubble
+markup), `style.css` (`citizen-bubble*`, `citizen-compact`,
+`citizen-hint`, `citizen-preview`), `store.ts` (`updateBubble`,
+`syncPreviewBtn`, `onBusy`/`onSettled` wiring, listeners).
+
+- **Markup**: `#citizen-bubble` changed from a single `<button>` (text)
+  to a `div` card: `.citizen-bubble-head` (avatar img, `CONSTELLATION`
+  tracked label, `#citizen-bubble-dismiss` X), then
+  `#citizen-bubble-open` (`role="button" tabindex="0"`: the body
+  `#citizen-bubble-body` + footer `.citizen-bubble-foot` "Open chat ↗").
+  The X sits outside the open region so a hide never opens the panel.
+- **Rendering**: `updateBubble` writes `host.markdown.render(text)` into
+  the body (the one markdown path — never innerHTML) and runs a
+  `requestAnimationFrame` measure (`scrollHeight > clientHeight + 2`) to
+  toggle `.is-clamped`; the fade mask (3.2rem, to 95% opaque at the
+  bottom edge) appears only when the body is actually truncated.
+  Headings/paragraph margins and code blocks are restyled inside
+  `.citizen-bubble-body .message-markdown` to the compact scale (13px,
+  tighter rhythm, capped pre height).
+- **Width**: the 24rem width moved from `.citizen-pill` to
+  `.citizen-compact` (so the card and the pill line up exactly); the pill
+  and bubble are `width: 100%`.
+- **Behaviour**: `#citizen-bubble-open` click (and Enter/Space) opens
+  full mode; anchors in the preview are swallowed (`preventDefault`) so
+  a link tap opens the conversation instead of navigating. Dismiss sets
+  `bubbleDismissed` (reset when a turn settles). A running turn
+  (`surface.onBusy(true)`) sets `bubbleBusy` and hides the stale preview
+  so the old answer never lingers over the composer while the next one
+  is being made. When the preview appears it hides the first-run hint
+  (the card is its own invitation) and re-runs `keepOnScreen()` (a
+  dragged, top-anchored cluster can grow upward into the viewport edge).
+  Visibility is otherwise unchanged: compact mode only, not while
+  edge-hidden, only when a reply exists.
+- **Restore button (`#citizen-preview`)**: a chat-bubble icon button in
+  the compact pill (between the input and the teal send; `.citizen-preview`,
+  same 2.3rem ghost circle as `.citizen-more`). `syncPreviewBtn()` shows
+  it exactly when a reply exists, the card is hidden, mode is compact,
+  not edge-hidden, and no turn is running — so hiding the preview is
+  never a dead end. Clicking clears `bubbleDismissed` and calls
+  `updateBubble()`. It hides again as soon as the card is back, the
+  cluster is edge-hidden or full, or a turn starts; the next settled
+  reply also resets `bubbleDismissed` (the new card shows on its own).
+- **Hint restyled**: `.citizen-hint` (the one-time "Drag me, tap me.")
+  swapped its white pill for the same dark glass (`rgba(11,18,34,0.9)`,
+  strong border, blur) so no white box remains in compact state.
+  The first-run hint timer is created once and cleared in the cleanup.
+
+## L1 fork — compact preview stays anchored (2026-12-29)
+
+Bug fix: hiding the reply preview or restoring it via `#citizen-preview`
+pushed the avatar and the compact pill up/down. Cause: the preview card
+was an in-flow flex child above the pill; a dragged cluster is
+top-anchored (`left/top` inline, `bottom: auto`), so adding/removing the
+card changed the cluster's height and moved everything below it.
+Fix (CSS only, in `citizen.html`'s `<style>` block; no store.ts change):
+
+- `.citizen-compact` is the card's containing block (`position: relative`).
+- `.citizen-cluster .citizen-bubble` is OUT OF FLOW: `position: absolute;
+  left: 0; right: 0; bottom: calc(100% + 8px); width: auto; z-index: 2`.
+  It floats just above the pill at the compact column's full width.
+- The compact column's layout height is now always just the pill; the
+  cluster's height is max(pill, avatar) — unchanged by card visibility,
+  content height, or the hide/restore toggle. Toggling the preview no
+  longer moves the avatar or pill.
+- Consequence: `keepOnScreen()` in `updateBubble` no longer sees the
+  card's height (cluster rect excludes the absolute child), so a cluster
+  dragged very close to the top edge can have the card extend above the
+  viewport; the avatar/pill stay put by design.
+
+## L1 fork — compact mode uses the panel's dynamic geometry (2026-12-29b)
+
+Bug fix: while dragging the avatar, the expanded panel tracked the avatar
+smoothly (continuous blended geometry), but the compact column only
+updated once the pointer was released.
+
+- `module.yaml` points `store` at the new `store-citizen.ts` wrapper
+  around `store.ts` (base store untouched). The wrapper attaches after
+  `setupCitizen` and gives `.citizen-compact` the SAME avatar-anchored
+  blended geometry as the open panel: vertical blend `f` across `BAND_Y`
+  (bottom-aligned → top-aligned in the upper half), horizontal blend `h`
+  across `BAND_X` (dock-left → dock-right), width fitted to the larger
+  side availability (`fitDim`, min 200), updated on every pointermove
+  during an avatar/grip drag (window bubble phase — after the base store
+  has moved the cluster), and snapped with the same short 180ms
+  transition on drop / resize / mode change. The live dock class flips
+  during compact drags too (avatar mirror).
+- `citizen.html` inline style: `.citizen-compact` is now
+  `position: absolute` (out of the cluster flex flow, like
+  `.citizen-panel`), so the cluster box is just the avatar in compact
+  mode as well; the reply preview stays absolute inside it. `store.ts`'s
+  base drag handler still moves the cluster and sets `p.dock` on drop,
+  but its compact-only-on-drop dock update is superseded by the wrapper's
+  live layout.
+- **Smooth vertical blend (2026-12-29c):** the compact reply bubble's
+  vertical side is blended continuously too, not toggled by a class at
+  the midline. `store-citizen.ts` sets the bubble's `top` inline as
+  `lerp(-8 - bubbleHeight, pillHeight + 8, f)`: above the pill in the
+  lower half, below it in the upper half, sliding smoothly through the
+  same `f` band the panel uses (the pill itself stays avatar-anchored).
+  A `ResizeObserver` + class `MutationObserver` on `#citizen-bubble`
+  re-position it when the preview appears, dismisses, or resizes. The
+  drop transition includes the bubble's `top` (180ms). No `flip-y`
+  class is toggled on the compact column.
+
+## L1 fork — edge-hide refinements (2026-12-29d)
+
+The drag-off-the-screen-edge mechanism was improved end to end, and the
+citizen behaviour was split into `citizen.ts` (presence load/save, the
+command palette attach, `setupCitizen`); `store.ts` keeps `ChatSurface`
+and imports `setupCitizen`, `attachCommandPalette`. All edge styling for
+this pass lives in `citizen.html`'s inline `<style>` block (after
+`style.css` in the cascade):
+
+- **Exact sliver + resize re-flush.** Edge-hide now places the cluster
+  FLUSH against its screen edge (`flushToEdge()` in `apply()`): the CSS
+  transform's 34px sliver is exactly 34px — the in-drag 8px `EDGE` clamp
+  no longer stacks on top of it. On viewport resize (`apply()` via
+  `onWinResize`) a hidden cluster re-flushes to the new edge instead of
+  stranding off-screen.
+- **All four edges + flick.** `edgeAtPoint(x, y, EDGE_SNAP)` picks the
+  nearest edge within `EDGE_SNAP = 16px` (corners go to the closest;
+  `edge-bottom` is now reachable). On drop a quick outward flick
+  (`>= 0.7 px/ms` within the last 100ms, pointer within `FLICK_DIST =
+  48px` of that edge) also arms edge-hide. Still compact mode only.
+- **Restore ≠ open chat.** Pressing a hidden sliver restores the avatar
+  on pointerdown, and the click that follows is swallowed (`suppressClick`
+  for one tick): a press restores, a second tap toggles compact/full.
+  Keyboard Enter/Space on the focused hidden avatar still restores via
+  the click handler's hidden-edge branch.
+- **Live drag intent.** While a compact drag brings the pointer into the
+  snap zone, `setEdgeIntent()` adds `edge-intent` + `edge-intent-<side>`
+  to the cluster: a thin accent strip on that screen edge (`::after`,
+  `position: fixed`) and a drop-shadow glow on the avatar. Cleared on
+  drop, pointercancel (`pointercancel` now ends the drag cleanly) and in
+  `apply()`.
+- **Peek.** `pointerenter`/`pointerleave` peeking is unchanged, but the
+  peek transform is directional now: the avatar slides 8px in from its
+  own edge (`edge-left.is-peeking` → `translate(8px, 0)`, etc.).
+  `focus`/`blur` on the avatar also peeks while hidden, so Tab reaches
+  a keyboard path to the avatar. The base `.citizen-cluster { transition:
+  transform 220ms ease }` (inline) lets a restore glide in; reduced
+  motion disables it.
+- **Deterministic edge rotation.** Edge rotations in the inline style
+  are repeated with the `.dock-right` combination so the edge orientation
+  always beats the dock mirror regardless of specificity/order.
+- **Compact wrapper sync.** `store-citizen.ts` observes the cluster's
+  class list and re-fits the compact column the moment the cluster
+  leaves the edge-hidden state (press-restore, keyboard, resize, load) —
+  the wrapper is no longer blind to non-drag restores.

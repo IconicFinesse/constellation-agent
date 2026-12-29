@@ -1,0 +1,88 @@
+# The System Layer
+
+The system layer lets Constellation Agent improve its own shipped
+product code without forking it or baking a new image for every change.
+
+## What is editable
+
+L1 is a sparse git working tree at `/l1/system`. Its paths are exactly:
+
+- `modules/_core/**` — all shipped modules, including `_core/agent` and
+  `_core/dashboard`;
+- `authoring/**` — the authoring kit and templates;
+- `starter/**` — default dashboard layout and starter home-space assets;
+- `root/AGENTS.md` — the product rail.
+
+L0 carries the CA program only: backend, window, compiler, module host,
+and `VERSION`. It carries no product modules, docs, authoring kit,
+starter trees, or product bundle. L2 remains private state. None of
+Brauk's modules, spaces, sessions, memory, profile, `.service/`, or
+other private files enter L1.
+
+## Editing and validation
+
+Use the gated `system_edit` tool with a list of `{path, content}` (or
+`content: null` to delete) and a commit message. Use `system_status` for
+a read-only summary. One-file `file_write`/`file_delete` aimed at L1 use
+the same mechanism. Private `file_write` stays direct L2 behaviour.
+
+A changeset makes a staging worktree, applies all files, validates every
+changed module's manifest/server/browser stores (and the full server
+scan), commits once, activates live, and rescans once. A compile,
+manifest, or load error returns before live changes. This catches code
+and registration failures; browser visual/runtime defects still need
+dogfood or recovery.
+
+Product modules are not forked or shadowed in private `modules/_core`.
+Use `system_reset` to restore one shipped module from the last accepted
+release. The old work remains a commit. Product work is real git commits
+suitable for normal branches and PRs.
+
+## GitHub and host imports
+
+GitHub is the official top-level source of the product, controlled by
+Brauk, Iris, and Nell. CA never connects to GitHub, never pushes, and
+does not use GitHub to store its own state. CA's L2 data and local L1
+commits stay local; normal volume backups protect the estate.
+
+The release path is one-way from GitHub to CA:
+
+1. A human prepares a release bundle on the host from a clean source
+   commit with `habitat/drills/prepare-product-release.sh`.
+2. The host installs or updates L1 with `habitat/drills/import-product.sh`
+   (or the one-shot `import-product.js` container command), mounting the
+   bundle read-only. The runtime image has no product copy.
+3. On an empty L1 the import provisions the checkout from the bundle.
+   On an existing L1 it fast-forwards an unedited checkout, or stages and
+   validates the offered release with local commits preserved.
+4. Conflicts, dirty trees, and invalid candidates leave live untouched.
+
+If the runtime is started with a host release mounted at
+`CA_RELEASE_DIR`, the Admin **System** tab can show that offered release
+and apply or defer it on the next start in the same way. Without a
+mounted release, normal CA starts from the installed L1 release and has
+no network update path.
+
+## Export handoff
+
+The Admin **System** tab shows release/local commits and diffs, allows
+per-module **Take shipped** or **Reset to accepted**, whole-product
+restore, and bundle export. Export contains public product history plus
+local product commits only, never private state or L2 data. A person —
+Brauk, Iris, or Nell — fetches the bundle into an ordinary source
+checkout, pushes a branch, and opens a PR. This is a review handoff, not
+CA saving its state to GitHub.
+
+## Recovery
+
+No product recovery copy lives in L0. Ordinary mistakes recover from L1
+git history, Time Travel, or per-module reset. If L1 is destroyed,
+re-provision it from the official GitHub source with a host release
+bundle. That restores the last official release; unexported local
+product commits are lost unless saved as an export bundle or volume
+snapshot. L2 is recovered from normal backups.
+
+`CA_RECOVERY=1` still starts the program with L1/L2 modules disabled for
+troubleshooting; it does not supply fallback product modules. Use the
+host import command to repair or restore the product, or restart without
+the flag.

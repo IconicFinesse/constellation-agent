@@ -4,8 +4,8 @@
 
 The living example of the module contract: one safe tool with namespaced
 storage, one view + store pair, one open seam. It exists to be read and
-copied (its source is also seeded into the writable layer at
-`authoring/reference-module/` by the authoring kit). It is deliberately
+copied (its source is also shipped as product source at
+`L1/authoring/reference-module/` alongside the kit). It is deliberately
 quiet: no hooks, nothing gated, no prompt presence.
 
 ## Surfaces

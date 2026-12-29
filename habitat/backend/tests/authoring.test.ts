@@ -1,25 +1,33 @@
-// Phase 2B Step 4: the authoring kit seeds into the writable layer,
-// version-stamped and idempotent.
+// The editable authoring kit is product source; only the private skill
+// catalog seeds additively from its skills-seed folder.
 import { test } from 'node:test';
 import * as assert from 'node:assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { seedAuthoring, KIT_VERSION } from '../src/authoring';
+import { kitRoot, seedSkills } from '../src/authoring';
 
-test('authoring kit seeds, stamps, and leaves a current kit alone', () => {
+test('kitRoot comes only from L1 product authoring, never a factory fallback', () => {
   const l2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-kit-'));
-  const first = seedAuthoring(l2, '/opt/ca/modules');
-  assert.equal(first, 'seeded');
-  const skill = path.join(l2, 'authoring', 'development', 'SKILL.md');
-  assert.ok(fs.existsSync(skill), 'development skill seeded');
-  assert.match(fs.readFileSync(skill, 'utf8'), /modules all the way\s+down/);
-  assert.ok(fs.existsSync(path.join(l2, 'authoring', 'development', 'module-template', 'module.yaml')), 'template seeded');
-  assert.ok(fs.existsSync(path.join(l2, 'authoring', 'reference-module', 'module.yaml')), 'reference source seeded');
-  assert.equal(fs.readFileSync(path.join(l2, 'authoring', '.kit-version'), 'utf8').trim(), KIT_VERSION);
+  const factory = path.join(l2, 'factory');
+  fs.mkdirSync(path.join(factory, 'authoring', 'development'), { recursive: true });
+  fs.writeFileSync(path.join(factory, 'authoring', 'development', 'SKILL.md'), 'factory kit\n');
+  assert.equal(kitRoot(l2), null);
+  const product = path.join(l2, 'system', 'authoring', 'development');
+  fs.mkdirSync(product, { recursive: true });
+  fs.writeFileSync(path.join(product, 'SKILL.md'), 'product kit\n');
+  assert.equal(kitRoot(l2), path.join(l2, 'system', 'authoring'));
+});
 
-  // An agent-side edit to the seeded copy survives while the version stands.
-  fs.appendFileSync(skill, '\n<!-- agent note -->\n');
-  assert.equal(seedAuthoring(l2, '/opt/ca/modules'), 'current');
-  assert.match(fs.readFileSync(skill, 'utf8'), /agent note/);
+test('seedSkills is additive and never overwrites an edited private skill', () => {
+  const l2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-skills-'));
+  const kit = path.join(l2, 'kit');
+  const seed = path.join(kit, 'skills-seed', 'demo');
+  fs.mkdirSync(seed, { recursive: true });
+  fs.writeFileSync(path.join(seed, 'SKILL.md'), '---\nname: demo\ndescription: demo skill\n---\nbody\n');
+  assert.deepEqual(seedSkills(l2, kit), ['demo']);
+  const dest = path.join(l2, 'skills', 'demo', 'SKILL.md');
+  fs.appendFileSync(dest, '\n<!-- private edit -->\n');
+  assert.deepEqual(seedSkills(l2, kit), []);
+  assert.match(fs.readFileSync(dest, 'utf8'), /private edit/);
 });

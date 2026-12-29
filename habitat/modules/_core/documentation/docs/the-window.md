@@ -4,8 +4,8 @@ The window is a **module host**: a thin shell that discovers
 modules, mounts their surfaces into seams, and brokers every call
 they make to the backend. Almost nothing the user sees is built
 into the shell — the dashboard, chat, spaces, admin, and settings
-are all modules, most of them shipped, some written by the user or
-the agent into the writable layer.
+are all modules, most of them shipped editable L1 product source,
+some written by the user or the agent into private L2.
 
 ## Module anatomy
 

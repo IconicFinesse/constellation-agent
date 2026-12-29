@@ -1,49 +1,77 @@
-# The Writable Layer
+# The Layers
 
-Two layers, one of them writable:
+The habitat has three layers, each with one owner and one write path.
 
-- **L0 — the system layer.** The image itself: the backend, the
-  window, the shipped modules. Read-only — it changes only when a
-  new image ships. The Files page can browse and read it (reading a
-  shipped module is often the fastest way to understand it), but no
-  write reaches it.
-- **L1 — the writable layer.** Everything else, in one volume:
-  config, the protected `.service/` corner (the auth record and the
-  provider key live there), the agent's trees — modules, spaces,
-  memory, skills, sessions, uploads, its own profile — and
-  **`brauk/`, the user's own home folder** for free-form files.
+| Layer | Address | Holds | Changes through |
+|---|---|---|---|
+| **L0** | `/opt/ca` and `L0/…` | Read-only CA program: backend, window, compiler, module host, `VERSION` | A new program image only; no product copy lives here |
+| **L1** | `/l1/system` and `L1/…` | Editable product source: shipped `_core` modules, `authoring/`, `starter/`, and the `root/AGENTS.md` rail | Host import from GitHub release, validated product changesets |
+| **L2** | `/l1` and `L2/…` | Private lived-in state: config, `.service/`, private modules, spaces, memory, skills, sessions, uploads, `brauk/` | Direct private writes, versioned in the private repository |
 
-Until 2026-12-17 the writable side was split into an L1 admin zone
-and an L2 agent world. In a single-user system the split protected
-nothing the service didn't already mediate, so it was collapsed:
-one volume, one home, and the file manager shows both layers from
-a single root.
+The Files page and file tools address all three explicitly. `L0/` is
+browsable and read-only. `L1/` is editable product source but direct
+write verbs route through the candidate validator and product commit.
+`L2/` is private and never added as a remote to the public product
+repository. Bare paths remain private (L2); an old `L1/` address is
+never a synonym for private state.
 
-## Versioning
+## Product history and host updates
 
-Six trees in L1 are tracked in a single git repository rooted at
-the layer: `modules/`, `spaces/`, `memory/`, `skills/`,
-`starforge/`, and `dashboard/`. Every change — the agent's writes,
-module installs, file-manager edits, admin removals — lands as a
-commit with a message naming what made it. (`brauk/` is plain
-storage, deliberately outside the tracked set.)
+L1 is a real sparse checkout of the public source repository at
+`/l1/system`, on branch `live`. `refs/ca2/seeded` names the last
+accepted release. Product edits are ordinary commits whose files are
+limited to `modules/_core/**`, `authoring/**`, `starter/**`, and
+`root/AGENTS.md`.
 
-### Time Travel
+GitHub is the top-level product source, authored and pushed by Brauk,
+Iris, and Nell — never by CA. The runtime image carries no product
+bundle. A host command prepares a release bundle from a clean GitHub
+checkout and mounts it read-only for provisioning or updating L1. An
+unedited product fast-forwards; with local commits the release is
+staged, validated, and merged with local work preserved. Conflicts,
+dirty trees, or invalid candidates leave live untouched. Deferred
+releases do not rewrite local work.
 
-The [Time Travel](../..) page reads that record. **Travel**
-hard-resets the layer to a chosen commit: pending changes are
-committed first (never silently eaten) and the head you leave is
-preserved so you can travel forward again. **Revert** undoes one
-commit as a new history point, leaving the original in the record.
+**Admin → System** shows live/accepted/offered commits and changed
+paths, serves release and local diffs, offers per-module **Take shipped**
+and **Reset to accepted**, whole-product restore to `seeded`, and
+**Export product bundle**. Resets are new commits; old work remains in
+history. An export is a review handoff: a person fetches it into an
+ordinary source checkout, pushes a branch, and opens a PR. CA has no
+network remote and never pushes.
+
+An explicit `CA_RECOVERY=1` start disables product and private modules
+for troubleshooting but supplies no L0 fallback modules. Restart without
+the flag after repairing or restoring L1 from a host release. Rollback
+to an old image on a migrated volume uses the paired volume snapshot.
+
+## Private versioning
+
+Six private trees are tracked in a git repository rooted at L2:
+`modules/` (never `_core`), `spaces/`, `memory/`, `skills/`,
+`starforge/`, and `dashboard/`. Every private change lands as a private
+commit. The product checkout at `system/` has its own repository and is
+hidden from private paths.
+
+[Time Travel](../..) has a Private/System/Both selector. **Travel**
+hard-resets only the selected repository and preserves the head left
+behind. **Revert** lands an inverse commit. System travel/revert is
+validated as a candidate before activation. The two repositories never
+move each other.
+
+## Starter assets
+
+Product starter dashboard layout and starter home-space widgets live at
+`L1/starter/`. They seed only when private counterparts are missing.
+Editing starter source changes defaults for future private layouts; it
+never overwrites a lived-in dashboard, home space, or skill. The
+dashboard's *Restore starter* action copies the active product starter
+into the private layout as a normal private write.
 
 ## Backups
 
-A weekly timer snapshots L1 to the host's backup directory,
-keeping the four most recent. The backup is a tarball of files,
-not a database dump — restoring is extracting it back into place.
-(Backups from before 2026-12-17 hold an `l1` + `l2` pair; the `l2`
-tree is what became L1's content.)
-
-> Sessions and the trail live in L1 but outside the tracked trees:
-> they are the engine's working records, not user content, and they
-> do not enter the git history.
+The weekly timer snapshots the whole L1 named volume, including
+`system/`, private trees, sessions, and the trail, keeping the four most
+recent. Restoring extracts the tarball into a fresh volume. Sessions
+and the engine trail remain outside both tracked trees and are never
+hand-edited or rewritten.

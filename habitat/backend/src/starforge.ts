@@ -74,8 +74,8 @@ const BUILTIN_CHARTER = [
   'in the Starforge page; you update it by writing benches/<id>/brief.md under',
   'starforge/ — condense on save, never just append forever).',
   'Module guidance lives in the authoring kit (authoring/development/SKILL.md) —',
-  'read it before module work. Two standing rules: write in the writable layer',
-  'only, and verify every write by reading it back AND listing the module folder',
+  'read it before module work. Write private modules in L2; edit shipped product modules in place through validated system changesets (never fork _core).',
+  'Verify every write by reading it back AND listing the module folder',
   '(a file can read back perfectly at the wrong path).',
 ].join('\n');
 

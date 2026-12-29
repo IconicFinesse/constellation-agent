@@ -16,6 +16,8 @@ services:
       - /tmp
     environment:
       - RUNNER_URL=http://runner:3300
+      # Explicit operator troubleshooting boot with product/private modules disabled.
+      - CA_RECOVERY=${CA_RECOVERY:-0}
     depends_on:
       - runner
     ports:

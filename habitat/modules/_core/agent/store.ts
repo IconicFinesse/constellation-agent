@@ -1,4 +1,6 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
+import { buildContextInfo, buildContextDisplay, type PromptSnapshot, type TrailRecordLite, type ChatMsgLite } from './context.js';
+import { attachCommandPalette, setupCitizen } from './citizen.js';
 
 // The agent module's store — the chat surface AND the floating citizen
 // (Fidelity Pass Step 3, restoring v1's onscreen_agent). One store, two
@@ -8,6 +10,45 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // session record is the truth; settled state wins. Tool events read the
 // backend's TYPED fields (tool / status / approved) — never the old
 // name/ok/decision names.
+//
+// L1 fork (2026-12-19, from ca2-habitat 0.81.0): the citizen improvements —
+// panel-head drag, Escape closes full, composer focus on open, busy status
+// driven by the real send state, throttled markdown in the live preview,
+// follow-only-when-pinned scrolling, cross-mount session/settle sync via
+// host.events, width resize on the panel's outer edge, and the height grip
+// moved to the panel's TOP edge (drag up to grow; bottom stays anchored).
+// L1 fork (2026-12-20): the context window display — a summary chip in the
+// footer (percentage + mini bar) that opens the detailed card (stacked bar,
+// per-category token estimates, Latest run In/Out/Cached) — see context.ts.
+// Also in this fork: deep-link params on the agent route — ?s=<sessionId>
+// adopts that session, ?ctx=open starts the context card open.
+// L1 fork (2026-12-27): the open panel's top collision edge is the top
+// bar (topLimit), and dragging the avatar dynamically fits the panel —
+// height between the top bar and the cluster's bottom edge, width to the
+// viewport edge on the far side of the dock. Placement/fit math reads the
+// avatar's LAYOUT box (avatarBox), not its animated bounding rect. In the
+// upper half the panel flips vertically (flip-y, v1's invert): it hangs
+// DOWN from the avatar's top edge — composer top, thread below, head
+// bottom, height grip on the bottom. The panel is ABSOLUTELY positioned
+// inside the cluster (the cluster box is just the avatar) and its box is
+// recomputed directly from the avatar position every frame (computeGeom /
+// layoutPanel): orientation and dock BLEND across a band around the
+// midlines, so dragging slides smoothly and every intermediate box stays
+// inside the viewport by construction. At drop the box settles to the
+// nearest orientation with a short CSS transition.
+// L1 fork (2026-12-27b): the compact reply preview redesigned — the white
+// textContent bubble is now a dark glass card: name header + dismiss, the
+// reply rendered through host.markdown.render (the one markdown path),
+// clamped with a soft fade when there is more, and an "Open chat" footer.
+// It hides while a turn is running, re-clamps the cluster when it appears,
+// and hides the hint. A dismissed preview can be brought back with the
+// #citizen-preview bubble button in the compact pill (shown while a reply
+// exists and the card is hidden), so dismiss is never a dead end.
+// L1 fork (2026-12-29d): the floating citizen's behavior (presence,
+// command palette attach, setupCitizen and the edge-hide mechanism) now
+// lives in citizen.ts; this file keeps the chat surface. Edge-hide gained
+// flush-to-edge slivers, live drag intent, flick/four-edge arming, safe
+// sliver restore, keyboard peek and resize/fit sync.
 
 interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string; outcome?: string; argsSummary?: string; args?: string; output?: string; durationMs?: number }
 interface AttachmentRef { name: string; path: string; size: number }
@@ -77,14 +118,16 @@ function capResultPreview(text: string): string {
   return `${text.slice(0, RESULT_PREVIEW_CHARS)}\n… ${text.length - RESULT_PREVIEW_CHARS} more chars (full output in the session record)`;
 }
 
-/** Session usage (0.93.0): the footer's truth line, from
- *  /api/sessions/:id/usage — model · 42k/512k ctx (8%) · cache 87% · 1.2 s */
+/** Session usage (0.93.0), from /api/sessions/:id/usage — the real
+ *  configured context window and the last call's facts. The context card
+ *  renders them (2026-12-27: the footer keeps only the model name). */
 interface SessionUsage {
   model?: string;
   contextWindow?: number;
   lastTokens?: number | null;
   lastCall?: { ttftMs?: number | null; generationMs?: number | null; promptTokens?: number | null; cachedTokens?: number | null; completionTokens?: number | null } | null;
 }
+
 
 /** Slash commands (0.101.0): the catalog GET /api/commands serves — same
  *  shape as the backend's CommandSpec. `kind` says how the window runs it:
@@ -99,7 +142,7 @@ interface CommandSpec {
 }
 
 /** The palette's fallback if GET /api/commands fails — the server's
- *  catalog is the source of truth; this list only keeps the palette alive. */
+ *  catalog is the source of truth; this list keeps the palette alive. */
 const FALLBACK_COMMANDS: CommandSpec[] = [
   { name: 'nudge', summary: 'Continue from where the model left off — no new message.', kind: 'turn' },
   { name: 'retry', summary: 'Send your last message again.', kind: 'client' },
@@ -110,37 +153,25 @@ const FALLBACK_COMMANDS: CommandSpec[] = [
   { name: 'help', summary: 'List the available commands.', kind: 'client' },
 ];
 
-/** Leading-slash parse (mirror of the backend's parseSlash): a command
- *  only when the text starts with '/' and a name follows. */
+/** Leading-slash parse (mirror of the backend's parseSlash). */
 function parseCommandText(text: string): { name: string; rest: string } | null {
   const m = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!m) return null;
   return { name: m[1].toLowerCase(), rest: (m[2] ?? '').trim() };
 }
 
-const COMMAND_KIND_LABEL: Record<CommandSpec['kind'], string> = {
-  turn: 'starts a turn',
-  server: 'backend action',
-  client: 'window action',
-};
-
-function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${Math.round(n / 1000)}k`;
-  return String(n);
-}
-
-function usageLine(u: SessionUsage, fallbackModel: string): string {
+/** One usage line for /usage (this fork has no footer usageLine — the
+ *  context card owns those numbers). Same facts: model · ctx · cache · s. */
+function usageSummary(u: SessionUsage): string {
   const parts: string[] = [];
-  if (u.model || fallbackModel) parts.push(u.model || fallbackModel);
+  if (u.model) parts.push(u.model);
   const c = u.lastCall ?? null;
   const prompt = typeof c?.promptTokens === 'number' ? c.promptTokens : null;
   const win = typeof u.contextWindow === 'number' ? u.contextWindow : 0;
-  if (prompt !== null && win > 0) parts.push(`${fmtTokens(prompt)}/${fmtTokens(win)} ctx (${Math.round((prompt / win) * 100)}%)`);
+  const fmt = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+  if (prompt !== null && win > 0) parts.push(`${fmt(prompt)}/${fmt(win)} ctx (${Math.round((prompt / win) * 100)}%)`);
   if (prompt !== null && prompt > 0 && typeof c?.cachedTokens === 'number') parts.push(`cache ${Math.round((c.cachedTokens / prompt) * 100)}%`);
-  if (c && (typeof c.ttftMs === 'number' || typeof c.generationMs === 'number')) {
-    parts.push(`${(((c.ttftMs ?? 0) + (c.generationMs ?? 0)) / 1000).toFixed(1)} s`);
-  }
+  if (c && (typeof c.ttftMs === 'number' || typeof c.generationMs === 'number')) parts.push(`${(((c.ttftMs ?? 0) + (c.generationMs ?? 0)) / 1000).toFixed(1)} s`);
   return parts.join(' · ');
 }
 
@@ -386,10 +417,12 @@ class ChatSurface {
   /** Slash commands (0.101.0): the catalog from GET /api/commands (the
    *  fallback list until the fetch lands, or if it fails). */
   private commands: CommandSpec[] = FALLBACK_COMMANDS;
-  /** History length of the loaded session — /nudge needs something to
-   *  continue (0 = empty session). */
-  private historyCount = 0;
+  private lastHistory: ChatMsg[] = [];
+  private contextOpen = false;
+  private contextCleanup: (() => void) | null = null;
   onSettled: (() => void) | null = null;
+  onBusy: ((busy: boolean) => void) | null = null;
+  instanceId = '';
 
   constructor(private host: ModuleHostApi, private els: SurfaceEls) {
     try { this.currentId = localStorage.getItem(SESSION_KEY); } catch { /* private mode */ }
@@ -400,12 +433,39 @@ class ChatSurface {
   get latestReply(): string { return this.lastAssistantText; }
   get catalog(): CommandSpec[] { return this.commands; }
 
+  private emit(name: string, detail: Record<string, unknown>): void {
+    try { this.host.events.emit(name, { ...detail, source: this.instanceId }); } catch { /* signals are best-effort */ }
+  }
+
   private setSession(id: string | null): void {
+    const prev = this.currentId;
     this.currentId = id;
     try {
       if (id) localStorage.setItem(SESSION_KEY, id);
       else localStorage.removeItem(SESSION_KEY);
     } catch { /* private mode */ }
+    if (prev !== id) this.emit('_core.agent.session', { sessionId: id });
+  }
+
+  /** Take another mount's session choice without re-emitting it. */
+  adoptSession(id: string | null): void {
+    if (this.currentId === id) return;
+    this.currentId = id;
+    try {
+      if (id) localStorage.setItem(SESSION_KEY, id);
+      else localStorage.removeItem(SESSION_KEY);
+    } catch { /* private mode */ }
+    if (this.els.select) this.els.select.value = id ?? '';
+  }
+
+  /** Re-render from the record without changing state (cross-mount sync). */
+  async resync(): Promise<void> {
+    if (this.currentId) await this.renderHistory(this.currentId);
+    else this.showEmpty();
+    await this.refreshSessions(this.currentId ?? undefined);
+    // Let the citizen bubble follow the re-render (0.99.4) — a switch to an
+    // empty session clears it instead of showing the old reply.
+    this.onSettled?.();
   }
 
   async init(): Promise<void> {
@@ -463,19 +523,28 @@ class ChatSurface {
         return new File([f], `pasted-${stamp}${files.length > 1 ? `-${i + 1}` : ''}.${ext}`, { type: f.type });
       }));
     });
+    // Deep-link params (2026-12-20): ?s=<sessionId> adopts that session,
+    // ?ctx=open starts the context card open — pure convenience over the
+    // same state the picker and the chip produce.
+    try {
+      const m = /\?(.*)$/.exec(location.hash);
+      const q = new URLSearchParams(m?.[1] ?? '');
+      const want = q.get('s');
+      if (want) this.adoptSession(want);
+      if (q.get('ctx') === 'open') this.contextOpen = true;
+    } catch { /* no params */ }
     await this.refreshSessions();
     if (this.currentId) await this.renderHistory(this.currentId);
-    else this.showEmpty();
-    await this.renderFooter();
+    else { this.showEmpty(); await this.renderFooter(); }
   }
 
   private showEmpty(): void {
     this.els.thread.innerHTML = '';
     this.els.thread.appendChild(el('div', 'empty', 'Send a message to start the onscreen agent thread.'));
+    this.lastHistory = [];
     // A new/empty session has no reply (0.99.4): the compact bubble read
     // this leftover text and showed the previous session's answer.
     this.lastAssistantText = '';
-    this.historyCount = 0;
   }
 
   /* ---------- slash commands (0.101.0) ---------- */
@@ -528,7 +597,6 @@ class ChatSurface {
       this.setSession(null);
       if (this.els.select) this.els.select.value = '';
       this.showEmpty();
-      void this.renderFooter();
       this.addCommandNote('started a new session');
       this.els.input.focus();
       return true;
@@ -544,9 +612,7 @@ class ChatSurface {
       const sid = this.currentId;
       const usage = await this.host.api.get<SessionUsage>(`/api/sessions/${encodeURIComponent(sid)}/usage`).catch(() => null);
       if (!usage) { this.addCommandNote("could not read this session's usage"); return true; }
-      let model = '';
-      try { model = (await this.host.api.get<{ model: string }>('/api/admin/provider')).model; } catch { /* fallback */ }
-      this.addCommandNote(usageLine(usage, model) || 'no calls recorded for this session yet');
+      this.addCommandNote(usageSummary(usage) || 'no calls recorded for this session yet');
       return true;
     }
     if (spec.name === 'compact') {
@@ -556,7 +622,6 @@ class ChatSurface {
       try {
         const r = await this.host.api.post<{ ok: boolean; changed: boolean; note?: string; error?: string }>(`/api/sessions/${encodeURIComponent(sid)}/compact`, {});
         this.addCommandNote(r.ok ? (r.note ?? 'compacted') : `compact failed: ${r.error ?? 'unknown error'}`);
-        if (r.ok && r.changed) void this.renderFooter();
       } catch (err) {
         this.addCommandNote(`compact failed: ${err instanceof Error ? err.message : 'request failed'}`);
       }
@@ -564,7 +629,7 @@ class ChatSurface {
     }
     if (spec.kind === 'turn') {
       if (this.sending) { this.addCommandNote('a turn is already running — /stop it first or wait'); return true; }
-      if (spec.name === 'nudge' && (!this.currentId || this.historyCount === 0)) {
+      if (spec.name === 'nudge' && (!this.currentId || this.lastHistory.length === 0)) {
         this.addCommandNote('nothing to nudge yet — send a message first');
         return true;
       }
@@ -630,8 +695,8 @@ class ChatSurface {
       thread.appendChild(el('div', 'empty', 'Could not load that session record.'));
       return;
     }
-    this.historyCount = history.length;
     if (!history.length) { this.showEmpty(); return; }
+    this.lastHistory = history;
     let prevRole = '';
     let i = 0;
     this.lastAssistantText = '';
@@ -694,9 +759,9 @@ class ChatSurface {
           stack.appendChild(run);
           i = j - 1;
         }
-        // Copy belongs to an answer (0.99.2): a tool-only assistant message
-        // (thinking + cards, no text) has nothing to copy and the empty
-        // actions row just stretched the gap between tool groups.
+        // Copy belongs to an answer (0.99.2): a tool-only assistant
+        // message (thinking + cards, no text) has nothing to copy and the
+        // empty actions row just stretched the gap between tool groups.
         if (msg.content) {
           const actions = el('div', 'assistant-message-actions');
           const copy = el('button', 'assistant-message-action') as HTMLButtonElement;
@@ -747,24 +812,53 @@ class ChatSurface {
     // and interleaved runs around the provider fetch used to append
     // two footer rows (the parity campaign's double-row nit, 2026-12-17).
     const gen = ++this.footerGen;
+    // The history is the surface's last loaded one when the caller does
+    // not pass it (a re-render must never drop the history-derived tokens).
+    const hist = history ?? this.lastHistory;
     let model = '';
     try { model = (await this.host.api.get<{ model: string }>('/api/admin/provider')).model; } catch { /* footer is furniture */ }
+    if (gen !== this.footerGen) return; // superseded while fetching
+    // Context window display (2026-12-20): derived from the prompt
+    // snapshot, the session history and the trail's token facts.
+    // Extra reads are fail-isolated — absence hides the chip.
+    const sessionId = this.currentId;
     // 0.93.0: the truthful usage line — model · 42k/512k ctx (8%) · cache
     // 87% · 1.2 s — from the trail's recorded ModelCallFacts. Best-effort:
     // a failed fetch leaves the old chars/4 estimate in place.
-    const sid = this.currentId;
-    const usage = sid
-      ? await this.host.api.get<SessionUsage>(`/api/sessions/${encodeURIComponent(sid)}/usage`).catch(() => null)
-      : null;
+    const [promptRes, trailRes, usageRes] = await Promise.all([
+      sessionId
+        ? this.host.api.get<{ prompt: PromptSnapshot }>(`/api/sessions/${encodeURIComponent(sessionId)}/prompt`).catch(() => null)
+        : Promise.resolve(null),
+      this.host.api.get<{ records: TrailRecordLite[] }>('/api/trail?limit=200').catch(() => null),
+      sessionId
+        ? this.host.api.get<SessionUsage>(`/api/sessions/${encodeURIComponent(sessionId)}/usage`).catch(() => null)
+        : Promise.resolve(null),
+    ]);
     if (gen !== this.footerGen) return; // superseded while fetching
+    const ctxInfo = sessionId
+      ? buildContextInfo(sessionId, model, promptRes?.prompt ?? null, trailRes?.records ?? [], hist as ChatMsgLite[], usageRes)
+      : null;
+    // 2026-12-27: the footer is the model alone — context %, cache and
+    // call time live in the context card (one place, no double display).
     footer.innerHTML = '';
-    let tokens = 0;
-    if (history) for (const m of history) tokens += Math.ceil((m.content?.length ?? 0) / 4);
-    const usageText = usage ? usageLine(usage, model) : '';
-    const infoText = usageText || [model, tokens ? `≈${tokens.toLocaleString()} tokens of history` : ''].filter(Boolean).join(' · ');
-    const info = el('span', 'agent-footer-info', infoText);
+    this.unbindContextOutside();
+    const info = el('span', 'agent-footer-info', model || '');
     footer.appendChild(info);
     footer.appendChild(el('span', 'agent-footer-spacer'));
+    // The chip rides the RIGHT cluster (before the buttons): in the routed
+    // page the floating citizen overlaps the footer's left end.
+    if (ctxInfo) {
+      const display = buildContextDisplay(ctxInfo, this.contextOpen, {
+        onToggle: (open) => {
+          this.contextOpen = open;
+          if (open) this.bindContextOutside(display.wrap, display);
+          else this.unbindContextOutside();
+        },
+        onView: () => this.host.navigate('#/m/_core/admin?tab=Prompt'),
+      });
+      footer.appendChild(display.wrap);
+      if (this.contextOpen) this.bindContextOutside(display.wrap, display);
+    }
     const mk = (iconName: string, title: string, fn: () => void): HTMLButtonElement => {
       const b = el('button', 'agent-footer-btn') as HTMLButtonElement;
       b.type = 'button';
@@ -782,6 +876,35 @@ class ChatSurface {
       this.showEmpty();
       void this.renderFooter();
     }));
+  }
+
+  /** Close the context popover on outside click or Escape. */
+  private bindContextOutside(wrap: HTMLElement, display: { setOpen(open: boolean): void }): void {
+    this.unbindContextOutside();
+    const close = (): void => {
+      display.setOpen(false);
+      this.contextOpen = false;
+      this.unbindContextOutside();
+    };
+    const onDown = (ev: MouseEvent): void => {
+      if (!wrap.isConnected) { this.unbindContextOutside(); return; }
+      if (ev.target instanceof Node && wrap.contains(ev.target)) return;
+      close();
+    };
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
+    this.contextCleanup = () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }
+
+  private unbindContextOutside(): void {
+    this.contextCleanup?.();
+    this.contextCleanup = null;
   }
 
   /* ---------- the holds bar (v1's consent presentation) ---------- */
@@ -890,9 +1013,9 @@ class ChatSurface {
     const progressLabel = el('span', '', 'Thinking…');
     progress.append(spin, progressLabel);
     live.appendChild(progress);
+
     // Follow new content only while the reader is pinned to the bottom:
-    // scrolling up mid-turn un-pins; coming back to the bottom re-pins
-    // (2026-12-27 — the live run used to yank the reader back down).
+    // scrolling up mid-turn un-pins; coming back to the bottom re-pins.
     let pinned = true;
     const nearBottom = (): boolean => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 32;
     const follow = (): void => { if (pinned) scroll.scrollTop = scroll.scrollHeight; };
@@ -902,24 +1025,34 @@ class ChatSurface {
 
     let textSeg: HTMLElement | null = null;
     let textBuf = '';
-    let rafPending = false;
+    let flushTimer: number | null = null;
     let thinkingSeg: HTMLElement | null = null;
     let thinkingBuf = '';
     let liveGroup: HTMLElement | null = null;
     let lastLiveCard: HTMLElement | null = null;
+    let lastFlush = 0;
     const cardByCall = new Map<string, HTMLElement>();
     let turnSessionId: string | null = this.currentId;
     let errorShown = '';
 
-    const flush = () => {
-      rafPending = false;
-      if (textSeg) {
-        // Live markdown (0.93.0): the preview renders like the settled view
-        // does; plain text stays the fallback if the render throws.
-        try { textSeg.replaceChildren(this.host.markdown.render(textBuf || ' ')); }
-        catch { textSeg.textContent = textBuf; }
-      }
+    // The live preview renders markdown like the settled view does, but
+    // THROTTLED: a full parse per SSE delta is quadratic (AUD-PERF-001) —
+    // one render per ~140ms keeps the preview honest without the cost.
+    const flushText = (): void => {
+      flushTimer = null;
+      lastFlush = Date.now();
+      if (!textSeg) return;
+      textSeg.replaceChildren(this.host.markdown.render(textBuf || ' '));
       follow();
+    };
+    const scheduleFlush = (): void => {
+      const since = Date.now() - lastFlush;
+      if (since >= 140) {
+        if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
+        flushText();
+      } else if (flushTimer === null) {
+        flushTimer = window.setTimeout(flushText, 140 - since);
+      }
     };
     const openTextSeg = (): HTMLElement => {
       if (!textSeg) {
@@ -960,7 +1093,7 @@ class ChatSurface {
             lastLiveCard = null;
             openTextSeg();
             textBuf += evt.text;
-            if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
+            scheduleFlush();
           } else if (evt.type === 'assistant-reasoning-delta' && typeof evt.text === 'string') {
             // Reasoning capture (0.94.0): thinking streams into a collapsed
             // block above the answer; the answer row arrives after it.
@@ -977,8 +1110,12 @@ class ChatSurface {
             thinkingBuf += evt.text;
             const body = thinkingSeg.querySelector('.thinking-text');
             if (body) body.textContent = thinkingBuf;
-            follow(); // pinned-gated: reasoning no longer yanks the reader down
+            follow(); // pinned-gated (2026-12-27): reasoning used to yank the reader down
           } else if (evt.type === 'dispatch-start') {
+            // Close the current text run before the card: flush what is
+            // buffered, then start a fresh run after the card.
+            if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
+            flushText();
             textSeg = null; textBuf = '';
             thinkingSeg = null; thinkingBuf = '';
             const card = executionCard(evt.tool ?? 'tool', typeof evt.args === 'string' ? evt.args : '', null, 'running', typeof evt.argsSummary === 'string' ? evt.argsSummary : undefined);
@@ -1033,8 +1170,9 @@ class ChatSurface {
       }
     }
     this.abortCtl = null;
+    if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
     // A reader who scrolled away mid-turn keeps their place across the
-    // settle re-render.
+    // settle re-render (2026-12-27).
     const readerAway = pinned ? null : scroll.scrollTop;
     scroll.removeEventListener('scroll', onScroll);
     progress.remove();
@@ -1067,9 +1205,9 @@ class ChatSurface {
       }
       thread.appendChild(box);
     }
-    // Pin-gated: a reader who scrolled away is not yanked back at settle.
-    follow();
+    scroll.scrollTop = scroll.scrollHeight;
     this.onSettled?.();
+    this.emit('_core.agent.settled', { sessionId: turnSessionId });
     const next = this.queue.shift();
     if (next) await this.send(next.text, next.files);
   }
@@ -1081,41 +1219,13 @@ class ChatSurface {
     btn.appendChild(icon(sending ? 'stop' : 'send'));
     btn.title = sending ? 'Stop' : 'Send';
     this.els.thread.querySelectorAll('.error-retry').forEach((b) => { (b as HTMLButtonElement).disabled = sending; });
+    this.onBusy?.(sending);
   }
 
   dispose(): void {
+    this.unbindContextOutside();
     this.abortCtl?.abort();
   }
-}
-
-/* ============================ the citizen ============================ */
-
-interface Presence {
-  v?: number;
-  x: number | null; y: number | null;
-  dock: 'left' | 'right';
-  mode: 'compact' | 'full';
-  hiddenEdge: 'left' | 'right' | 'top' | 'bottom' | null;
-  height: number;
-  hintSeen: boolean;
-}
-
-function loadPresence(): Presence {
-  // v2 (visual-parity pass): the rest state is v1's — docked bottom-left
-  // in compact mode. A pre-v2 record resets once to those defaults.
-  const d: Presence = { v: 2, x: null, y: null, dock: 'left', mode: 'compact', hiddenEdge: null, height: 590, hintSeen: false };
-  try {
-    const raw = localStorage.getItem(PRESENCE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Presence>;
-      if (parsed.v === 2) return { ...d, ...parsed };
-    }
-  } catch { /* fresh state */ }
-  return d;
-}
-
-function savePresence(p: Presence): void {
-  try { localStorage.setItem(PRESENCE_KEY, JSON.stringify(p)); } catch { /* private mode */ }
 }
 
 function surfaceEls(root: HTMLElement): SurfaceEls | null {
@@ -1139,322 +1249,45 @@ function surfaceEls(root: HTMLElement): SurfaceEls | null {
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let surface: ChatSurface | null = null;
+  let cleanupCitizen: (() => void) | null = null;
+  let unsubs: (() => void)[] = [];
+  const instanceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   return {
     async mount(stageEl) {
       const els = surfaceEls(stageEl);
       if (!els) return;
       surface = new ChatSurface(host, els);
+      surface.instanceId = instanceId;
       const cluster = stageEl.querySelector('#citizen-cluster');
-      if (cluster) setupCitizen(host, surface, stageEl, cluster as HTMLElement);
+      if (cluster) cleanupCitizen = setupCitizen(host, surface, stageEl, cluster as HTMLElement);
+      // Cross-mount sync: the routed page and the citizen are two surfaces
+      // of ONE conversation over window events. A session chosen or a turn
+      // settled in one is reflected in the other without a reload.
+      unsubs = [
+        host.events.on('_core.agent.session', (detail) => {
+          const d = detail as { sessionId?: string | null; source?: string } | null;
+          if (!surface || d?.source === instanceId) return;
+          surface.adoptSession(d?.sessionId ?? null);
+          if (!surface.busy) void surface.resync();
+        }),
+        host.events.on('_core.agent.settled', (detail) => {
+          const d = detail as { sessionId?: string | null; source?: string } | null;
+          if (!surface || d?.source === instanceId) return;
+          if (surface.busy) return;
+          if (d?.sessionId) surface.adoptSession(d.sessionId);
+          void surface.resync();
+        }),
+      ];
       await surface.init();
       surface.onSettled?.(); // let the citizen bubble reflect the loaded history
     },
     unmount() {
+      for (const u of unsubs) { try { u(); } catch { /* ignore */ } }
+      unsubs = [];
+      cleanupCitizen?.();
+      cleanupCitizen = null;
       surface?.dispose();
       surface = null;
     },
   };
-}
-
-/** Slash command palette (0.101.0): a floating list above the composer,
- *  open while the input is a leading '/' with no whitespace. Arrow keys
- *  move, Tab completes the name, Enter on an exact name runs it (Enter on
- *  a partial completes it), Escape or a click elsewhere closes, a click on
- *  a row runs it. The selected row's summary shows as the preview line.
- *  Attached to BOTH composer inputs (routed textarea + citizen pill). One
- *  palette open at a time (module-level closer — the two inputs never
- *  show two lists), and the list clamps to the viewport when the composer
- *  sits low on a short viewport. */
-let paletteCloser: (() => void) | null = null;
-function attachCommandPalette(surface: ChatSurface, input: HTMLInputElement | HTMLTextAreaElement): void {
-  let pal: HTMLElement | null = null;
-  let matches: CommandSpec[] = [];
-  let index = 0;
-  let query = '';
-
-  const close = (): void => { if (pal) { pal.remove(); pal = null; } matches = []; index = 0; query = ''; if (paletteCloser === close) paletteCloser = null; };
-  const place = (): void => {
-    if (!pal) return;
-    const r = input.getBoundingClientRect();
-    const vh = window.innerHeight;
-    const h = pal.offsetHeight;
-    let bottom = vh - r.top + 6;
-    if (vh - bottom - h < 8) bottom = Math.max(8, vh - h - 8); // clamp: never clip the top rows
-    pal.style.left = `${Math.max(8, r.left)}px`;
-    pal.style.width = `${Math.max(300, r.width)}px`;
-    pal.style.bottom = `${bottom}px`;
-  };
-  const draw = (): void => {
-    if (!pal) return;
-    const sel = matches[index];
-    pal.innerHTML = '';
-    for (let i = 0; i < matches.length; i++) {
-      const c = matches[i];
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = `command-row${i === index ? ' is-selected' : ''}`;
-      row.dataset.name = c.name;
-      const name = document.createElement('span');
-      name.className = 'command-name';
-      name.textContent = `/${c.name}${c.args ? ` ${c.args}` : ''}`;
-      row.appendChild(name);
-      row.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(c); });
-      row.addEventListener('mouseenter', () => { if (index !== i) { index = i; draw(); } });
-      pal.appendChild(row);
-    }
-    const prev = document.createElement('div');
-    prev.className = 'command-preview';
-    prev.textContent = sel ? `${sel.summary} · ${COMMAND_KIND_LABEL[sel.kind]}` : '';
-    pal.appendChild(prev);
-    place();
-  };
-  const complete = (c: CommandSpec): void => {
-    input.value = `/${c.name}${c.args ? ' ' : ''}`;
-    close();
-  };
-  const run = (c: CommandSpec): void => {
-    close();
-    input.value = '';
-    void surface.handleSlash(`/${c.name}`);
-  };
-  const pick = (c: CommandSpec): void => {
-    // Click = run the command (no core command takes arguments in 0.101.0).
-    if (c.args) complete(c); else run(c);
-  };
-  const open = (): void => {
-    const raw = input.value;
-    if (!raw.startsWith('/') || /\s/.test(raw)) { close(); return; }
-    const q = raw.slice(1).toLowerCase();
-    const next = surface.catalog.filter((c) => c.name.startsWith(q));
-    if (!next.length) { close(); return; }
-    if (q !== query) { query = q; index = 0; }
-    matches = next;
-    if (index >= matches.length) index = 0;
-    if (!pal) { paletteCloser?.(); pal = document.createElement('div'); pal.className = 'command-palette'; document.body.appendChild(pal); paletteCloser = close; }
-    draw();
-  };
-  input.addEventListener('input', open);
-  // Runs BEFORE the composer's Enter-to-send handler (attached first, and an
-  // exact-name Enter stops propagation).
-  input.addEventListener('keydown', (ev: KeyboardEvent) => {
-    if (!pal) return;
-    if (ev.key === 'ArrowDown') { ev.preventDefault(); index = (index + 1) % matches.length; draw(); }
-    else if (ev.key === 'ArrowUp') { ev.preventDefault(); index = (index - 1 + matches.length) % matches.length; draw(); }
-    else if (ev.key === 'Tab') { ev.preventDefault(); complete(matches[index]); }
-    else if (ev.key === 'Enter' && !ev.shiftKey) {
-      const sel = matches[index];
-      const typed = input.value.slice(1).toLowerCase();
-      if (sel && sel.name === typed && !sel.args) { ev.preventDefault(); ev.stopImmediatePropagation(); run(sel); }
-      else if (sel) { ev.preventDefault(); ev.stopImmediatePropagation(); complete(sel); }
-    } else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); close(); }
-  });
-  document.addEventListener('pointerdown', (ev) => {
-    if (!pal) return;
-    const t = ev.target as Node | null;
-    if (t && (t === input || pal.contains(t))) return;
-    close();
-  });
-  window.addEventListener('resize', close);
-}
-
-/* The floating presence: avatar, compact mode, edge-hide, free placement.
-   v1's onscreen_agent behavior, in the citizen root the host provides. */
-function setupCitizen(host: ModuleHostApi, surface: ChatSurface, root: HTMLElement, cluster: HTMLElement): void {
-  const p = loadPresence();
-  const avatar = root.querySelector('#citizen-avatar') as HTMLButtonElement;
-  const panel = root.querySelector('#citizen-panel') as HTMLElement;
-  const compact = root.querySelector('#citizen-compact') as HTMLElement;
-  const bubble = root.querySelector('#citizen-bubble') as HTMLElement;
-  const hint = root.querySelector('#citizen-hint') as HTMLElement;
-  const pillInput = root.querySelector('#citizen-input') as HTMLInputElement;
-  const pillSend = root.querySelector('#citizen-send') as HTMLButtonElement;
-  const resize = root.querySelector('#citizen-resize') as HTMLElement;
-
-  // Positioning is AVATAR-anchored (checkpoint fix, 2026-12-17): the cluster
-  // box changes width whenever the dock flips or the panel opens, so placing
-  // the box by its own corner teleports the avatar by the sibling column's
-  // width. Every placement therefore goes through the avatar's rect, and a
-  // keep-on-screen pass guarantees the whole cluster — panel included —
-  // stays inside the viewport from any drop point.
-  const placeCluster = (left: number, top: number): void => {
-    p.x = Math.round(left); p.y = Math.round(top);
-    cluster.style.left = `${p.x}px`;
-    cluster.style.top = `${p.y}px`;
-    cluster.style.right = 'auto';
-    cluster.style.bottom = 'auto';
-  };
-  const moveAvatarTo = (left: number, top: number): void => {
-    const cr = cluster.getBoundingClientRect();
-    const ar = avatar.getBoundingClientRect();
-    placeCluster(cr.left + (left - ar.left), cr.top + (top - ar.top));
-  };
-  const keepOnScreen = (): void => {
-    if (p.x === null || p.y === null || p.hiddenEdge) return;
-    const cr = cluster.getBoundingClientRect();
-    let dx = 0; let dy = 0;
-    if (cr.bottom > window.innerHeight - 8) dy = (window.innerHeight - 8) - cr.bottom;
-    if (cr.top + dy < 8) dy = 8 - cr.top;
-    if (cr.right > window.innerWidth - 8) dx = (window.innerWidth - 8) - cr.right;
-    if (cr.left + dx < 8) dx = 8 - cr.left;
-    if (dx !== 0 || dy !== 0) placeCluster(cr.left + dx, cr.top + dy);
-  };
-
-  const apply = (): void => {
-    if (p.x !== null && p.y !== null) {
-      cluster.style.left = `${p.x}px`;
-      cluster.style.top = `${p.y}px`;
-      cluster.style.right = 'auto';
-      cluster.style.bottom = 'auto';
-    }
-    cluster.classList.toggle('dock-left', p.dock === 'left');
-    cluster.classList.toggle('dock-right', p.dock === 'right');
-    panel.classList.toggle('hidden', p.mode !== 'full' || !!p.hiddenEdge);
-    compact.classList.toggle('hidden', p.mode !== 'compact' || !!p.hiddenEdge);
-    panel.style.height = `${Math.min(p.height, Math.max(240, window.innerHeight - 140))}px`;
-    cluster.classList.remove('edge-left', 'edge-right', 'edge-top', 'edge-bottom');
-    if (p.hiddenEdge) cluster.classList.add(`edge-${p.hiddenEdge}`);
-    avatar.classList.toggle('is-hidden-edge', !!p.hiddenEdge);
-    keepOnScreen();
-    savePresence(p);
-  };
-
-  const updateBubble = (): void => {
-    const text = surface.latestReply.trim();
-    bubble.classList.toggle('hidden', p.mode !== 'compact' || !!p.hiddenEdge || !text);
-    if (text) bubble.textContent = text.length > 260 ? `${text.slice(0, 260)}…` : text;
-  };
-  surface.onSettled = updateBubble;
-
-  const setMode = (mode: 'compact' | 'full'): void => {
-    // Opening/closing the panel changes the cluster's width; re-anchor the
-    // avatar to the exact spot it occupied so the toggle never moves it.
-    const before = avatar.getBoundingClientRect();
-    p.mode = mode;
-    apply();
-    updateBubble();
-    if (p.x !== null && !p.hiddenEdge) {
-      moveAvatarTo(before.left, before.top);
-      keepOnScreen();
-      savePresence(p);
-    }
-  };
-
-  avatar.addEventListener('click', () => {
-    if (suppressClick) return;
-    p.hintSeen = true;
-    hint.classList.add('hidden');
-    if (p.hiddenEdge) { p.hiddenEdge = null; apply(); return; }
-    setMode(p.mode === 'compact' ? 'full' : 'compact');
-  });
-  bubble.addEventListener('click', () => setMode('full'));
-  root.querySelector('#citizen-compact-btn')?.addEventListener('click', () => setMode('compact'));
-
-  const statusEls = [root.querySelector('#citizen-status'), root.querySelector('#citizen-head-status')]
-    .filter((n): n is HTMLElement => !!n);
-  const setStatus = (working: boolean): void => {
-    for (const s of statusEls) s.textContent = s.id === 'citizen-status' ? (working ? 'Working…' : 'Ready.') : (working ? 'Working…' : 'Ready');
-  };
-  const settledBefore = surface.onSettled;
-  surface.onSettled = (): void => { setStatus(false); settledBefore?.(); };
-
-  // Slash commands (0.101.0): the citizen pill gets the same palette as
-  // the routed composer; its key listener attaches before the Enter
-  // listener below so Enter accepts a palette row.
-  attachCommandPalette(surface, pillInput);
-  const pillGo = (): void => {
-    const text = pillInput.value.trim();
-    if (!text) return;
-    pillInput.value = '';
-    setStatus(true);
-    void surface.send(text);
-  };
-  pillSend.addEventListener('click', pillGo);
-  pillInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') pillGo(); });
-  root.querySelector('#agent-send')?.addEventListener('click', () => setStatus(true));
-  root.querySelector('#citizen-more')?.addEventListener('click', () => setMode('full'));
-  root.querySelector('#citizen-expand')?.addEventListener('click', () => host.navigate('#/m/_core/agent'));
-
-  // Wheel over the avatar scrolls the thread (v1's forwarding).
-  avatar.addEventListener('wheel', (ev) => {
-    ev.preventDefault();
-    const scroller = root.querySelector('#agent-scroll');
-    if (scroller) scroller.scrollTop += ev.deltaY;
-  }, { passive: false });
-
-  // Drag by the avatar: the grab point stays under the pointer (avatar-
-  // anchored, see above), dock follows the avatar's side, and edge-hide
-  // engages only from COMPACT mode with the avatar itself at the edge —
-  // an open panel is never swallowed by a drag (checkpoint fix, 2026-12-17).
-  let suppressClick = false;
-  const onDragStart = (ev: PointerEvent): void => {
-    const handle = ev.currentTarget as HTMLElement;
-    // Pressing a hidden edge's sliver restores it immediately — the
-    // restore never waits on a clean click landing (0.44.2).
-    if (p.hiddenEdge) { p.hiddenEdge = null; apply(); updateBubble(); }
-    const ar = avatar.getBoundingClientRect();
-    const grabDX = ev.clientX - ar.left; const grabDY = ev.clientY - ar.top;
-    let moved = false;
-    handle.setPointerCapture(ev.pointerId);
-    const onMove = (mv: PointerEvent): void => {
-      if (!moved && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 5) return;
-      moved = true;
-      suppressClick = true;
-      p.hiddenEdge = null;
-      moveAvatarTo(mv.clientX - grabDX, mv.clientY - grabDY);
-      keepOnScreen();
-      savePresence(p);
-    };
-    const onUp = (up: PointerEvent): void => {
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onUp);
-      if (!moved) return;
-      window.setTimeout(() => { suppressClick = false; }, 50);
-      const r = avatar.getBoundingClientRect();
-      p.dock = r.left + r.width / 2 < window.innerWidth / 2 ? 'left' : 'right';
-      p.hiddenEdge = null;
-      if (p.mode === 'compact') {
-        // Edge intent is read from the POINTER, not the avatar's rect:
-        // the on-screen clamp holds the cluster inside the viewport
-        // during the drag, so the avatar itself may never reach the
-        // edge (its sibling column leads on the dock side) — the
-        // pointer is what the user actually put at the edge (0.44.3).
-        if (up.clientX <= 10) p.hiddenEdge = 'left';
-        else if (up.clientX >= window.innerWidth - 10) p.hiddenEdge = 'right';
-        else if (up.clientY <= 10) p.hiddenEdge = 'top';
-      }
-      apply();
-    };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp);
-  };
-  avatar.addEventListener('pointerdown', onDragStart);
-  (root.querySelector('#citizen-grip') as HTMLElement | null)?.addEventListener('pointerdown', onDragStart);
-
-  // Peek: approaching a hidden edge's sliver offers the agent back.
-  cluster.addEventListener('pointerenter', () => cluster.classList.add('is-peeking'));
-  cluster.addEventListener('pointerleave', () => cluster.classList.remove('is-peeking'));
-
-  // The resize grip: the panel's height is the user's (persisted).
-  resize.addEventListener('pointerdown', (ev) => {
-    const startY = ev.clientY; const startH = p.height;
-    resize.setPointerCapture(ev.pointerId);
-    const onMove = (mv: PointerEvent): void => {
-      p.height = Math.min(Math.max(startH + (mv.clientY - startY), 240), Math.round(window.innerHeight * 0.85));
-      panel.style.height = `${p.height}px`;
-    };
-    const onUp = (): void => {
-      resize.removeEventListener('pointermove', onMove);
-      resize.removeEventListener('pointerup', onUp);
-      savePresence(p);
-    };
-    resize.addEventListener('pointermove', onMove);
-    resize.addEventListener('pointerup', onUp);
-  });
-
-  apply();
-  updateBubble();
-  if (!p.hintSeen) {
-    hint.classList.remove('hidden');
-    window.setTimeout(() => hint.classList.add('hidden'), 6000);
-  }
 }

@@ -111,13 +111,15 @@ export async function dispatchTool(
     if (ctx.signal?.aborted) throw new AbortError('tool call aborted');
     const abort = abortLeg(ctx.signal);
     let raw: string | { text: string; sandboxTaskId?: string | null; sandboxExitCode?: number | null; image?: { path: string; mime: string } | null };
+    let toolTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       raw = await Promise.race([
         manifest.execute(args, ctx),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`tool timed out after ${manifest.timeoutMs}ms`)), manifest.timeoutMs)),
+        new Promise<never>((_, reject) => { toolTimer = setTimeout(() => reject(new Error(`tool timed out after ${manifest.timeoutMs}ms`)), manifest.timeoutMs); }),
         abort.leg,
       ]);
     } finally {
+      if (toolTimer) clearTimeout(toolTimer);
       abort.done();
     }
     if (typeof raw === 'string') {

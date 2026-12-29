@@ -5,7 +5,7 @@
   "description": "Constellation Agent 2.0 backend service (Phase 1). Node stdlib only at runtime; TypeScript is a build-time dependency.",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test --test-force-exit dist-test/tests/*.test.js"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

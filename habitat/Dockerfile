@@ -2,7 +2,7 @@
 # L0: the shipped system layer. Replaced whole by an image update; never written at runtime.
 # Debian 13, headless, minimal — preconfigured for CA's job, not a general-purpose PC.
 
-# --- build stage: compile the TypeScript backend (discarded after build) ---
+# --- build stage: compile and test the TypeScript backend (discarded after build) ---
 FROM debian:13-slim AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs npm git \
@@ -12,9 +12,24 @@ COPY backend/ ./backend/
 COPY window/ ./window/
 COPY authoring/ ./authoring/
 COPY modules/ ./modules/
+COPY starter/ ./starter/
+COPY root/ ./root/
 COPY runner/ ./runner/
 RUN cd backend && npm ci --no-audit --no-fund && npm run build && timeout 900 npm test && node --test ../runner/web.test.mjs
 RUN cd window && npm ci --no-audit --no-fund && npm run build
+# Validate the product trees that will be bundled by host provisioning.
+# This is a build-time check only; no product tree is copied into L0.
+RUN node - <<'NODE'
+const path = require('path');
+const { ModuleHost } = require('/build/backend/dist/modules');
+const host = new ModuleHost({
+  productRoot: '/build/modules',
+  writableRoot: '/tmp/ca-build-validator',
+  dataDir: '/tmp/ca-build-validator',
+  cacheDir: '/tmp/ca-build-cache',
+});
+host.validateAll().then(() => console.log('shipped product modules validated')).catch((err) => { console.error(err); process.exit(1); });
+NODE
 
 # --- runtime stage ---
 FROM debian:13-slim
@@ -41,10 +56,7 @@ COPY --from=build /build/window/dist /opt/ca/window/dist
 COPY --from=build /build/backend/node_modules/typescript /opt/ca/compiler/typescript
 COPY --from=build /build/backend/module-types/ca-broker.d.ts /opt/ca/broker.d.ts
 COPY --from=build /build/backend/module-types/ca-host.d.ts /opt/ca/host.d.ts
-COPY --from=build /build/authoring /opt/ca/authoring
-COPY modules/ /opt/ca/modules/
-COPY root/AGENTS.md /opt/ca/AGENTS.md
-RUN echo "ca2-habitat 0.101.2" > /opt/ca/VERSION \
+RUN echo "ca2-habitat 0.104.0" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 

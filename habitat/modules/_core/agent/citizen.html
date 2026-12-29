@@ -1,4 +1,43 @@
 <div class="citizen-cluster" id="citizen-cluster">
+  <style>
+  /* 2026-12-29: the compact reply preview is OUT OF FLOW so hiding/showing
+     it never resizes the cluster or moves the avatar/pill. It floats just
+     above the pill inside .citizen-compact (the containing block).
+     2026-12-29b: .citizen-compact is OUT OF FLOW too — store-citizen.ts
+     positions it with the same avatar-anchored blended geometry as the
+     open panel (left/top/width set inline every pointermove), and blends
+     the reply bubble's top continuously from above the pill (lower half)
+     to below it (upper half).
+     2026-12-29d: edge-hide refinements — the cluster's transform transition
+     is on the base class so restoring from an edge glides in, peek slides
+     in 8px from its own edge, edge rotations explicitly win over the dock
+     mirror, and the drag-to-edge intent strip/glow shows where a release
+     will tuck the avatar. */
+  .citizen-cluster .citizen-compact { position: absolute; }
+  .citizen-cluster .citizen-bubble { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); width: auto; z-index: 2; }
+
+  .citizen-cluster { transition: transform 220ms ease; }
+  .citizen-cluster.edge-left.is-peeking { transform: translate(8px, 0) !important; }
+  .citizen-cluster.edge-right.is-peeking { transform: translate(-8px, 0) !important; }
+  .citizen-cluster.edge-top.is-peeking { transform: translate(0, 8px) !important; }
+  .citizen-cluster.edge-bottom.is-peeking { transform: translate(0, -8px) !important; }
+
+  .citizen-cluster.edge-left .citizen-avatar img,
+  .citizen-cluster.edge-left.dock-right .citizen-avatar img { transform: rotate(90deg); }
+  .citizen-cluster.edge-right .citizen-avatar img,
+  .citizen-cluster.edge-right.dock-right .citizen-avatar img { transform: rotate(-90deg); }
+  .citizen-cluster.edge-top .citizen-avatar img,
+  .citizen-cluster.edge-top.dock-right .citizen-avatar img { transform: rotate(180deg); }
+
+  .citizen-cluster.edge-intent::after { content: ""; position: fixed; z-index: 70; pointer-events: none; background: var(--color-accent-primary); box-shadow: 0 0 14px 2px var(--color-accent-primary); opacity: 0.9; }
+  .citizen-cluster.edge-intent-left::after { left: 0; top: 0; bottom: 0; width: 3px; }
+  .citizen-cluster.edge-intent-right::after { right: 0; top: 0; bottom: 0; width: 3px; }
+  .citizen-cluster.edge-intent-top::after { top: 0; left: 0; right: 0; height: 3px; }
+  .citizen-cluster.edge-intent-bottom::after { bottom: 0; left: 0; right: 0; height: 3px; }
+  .citizen-cluster.edge-intent .citizen-avatar img { filter: drop-shadow(0 0 10px rgba(77, 141, 255, 0.85)); }
+
+  @media (prefers-reduced-motion: reduce) { .citizen-cluster { transition: none; } }
+  </style>
   <div class="citizen-panel hidden" id="citizen-panel">
     <div class="citizen-panel-head">
       <img class="citizen-head-avatar" src="/static/astronaut_no_bg.webp" alt="">
@@ -25,13 +64,25 @@
     </div>
     <input id="agent-file" type="file" multiple hidden>
     <div class="citizen-resize" id="citizen-resize" title="Drag to resize"></div>
+    <div class="citizen-resize-x" id="citizen-resize-x" title="Drag to resize"></div>
   </div>
   <div class="citizen-compact" id="citizen-compact">
-    <button class="citizen-bubble hidden" id="citizen-bubble" type="button"></button>
+    <div class="citizen-bubble hidden" id="citizen-bubble">
+      <div class="citizen-bubble-head">
+        <img class="citizen-bubble-avatar" src="/static/astronaut_no_bg.webp" alt="">
+        <span class="citizen-bubble-name">Constellation</span>
+        <button class="citizen-bubble-dismiss" id="citizen-bubble-dismiss" type="button" title="Hide preview" aria-label="Hide reply preview"><x-icon>close</x-icon></button>
+      </div>
+      <div class="citizen-bubble-open" id="citizen-bubble-open" role="button" tabindex="0" aria-label="Open the chat">
+        <div class="citizen-bubble-body" id="citizen-bubble-body"></div>
+        <div class="citizen-bubble-foot"><span>Open chat</span><x-icon>arrow_outward</x-icon></div>
+      </div>
+    </div>
     <div class="citizen-pill">
       <span class="citizen-grip" id="citizen-grip" title="Drag to move"><x-icon>drag_indicator</x-icon></span>
       <span class="citizen-status" id="citizen-status">Ready.</span>
       <input id="citizen-input" type="text" placeholder="Message Constellation" aria-label="Message">
+      <button id="citizen-preview" class="citizen-preview hidden" type="button" title="Show reply preview" aria-label="Show reply preview"><x-icon>chat_bubble</x-icon></button>
       <button id="citizen-send" class="citizen-pill-send" type="button" title="Send"><x-icon>arrow_upward</x-icon></button>
       <button id="citizen-more" class="citizen-more" type="button" title="Open chat"><x-icon>more_horiz</x-icon></button>
     </div>

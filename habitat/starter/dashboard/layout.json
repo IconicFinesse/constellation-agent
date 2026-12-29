@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "tiles": [
+    { "instance": "welcome", "type": "_core/dashboard-welcome:welcome", "span": 4 },
+    { "instance": "spaces", "type": "_core/spaces:spaces", "span": 4 },
+    { "instance": "launchpad", "type": "_core/panels:launchpad", "span": 4 },
+    { "instance": "approvals", "type": "_core/approvals:approvals", "span": 2 },
+    { "instance": "reference", "type": "_core/reference:reference", "span": 2 },
+    { "instance": "space-atlas", "type": "brauk/space-atlas:space-atlas", "span": 2 },
+    { "instance": "memory-atlas", "type": "brauk/memory-atlas:memory-atlas", "span": 2 },
+    { "instance": "starlog", "type": "brauk/starlog:starlog", "span": 2 },
+    { "instance": "files", "type": "_core/file-explorer:files", "span": 2 },
+    { "instance": "time-travel", "type": "_core/time-travel:time-travel", "span": 2 },
+    { "instance": "documentation", "type": "_core/documentation:documentation", "span": 2 },
+    { "instance": "skills", "type": "_core/skills:skills", "span": 2 }
+  ]
+}

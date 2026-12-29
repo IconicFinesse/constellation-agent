@@ -50,6 +50,13 @@ export interface CaConfig {
   /** Compaction trigger (0.90.0): compact when the estimated prompt
    *  crosses this share of contextWindow (D-C-2: default 0.85). */
   compactionThresholdRatio: number;
+  /** God-thread preparation (0.102.0): prepare a candidate when the
+   *  estimate crosses this share of contextWindow (default 0.70).
+   *  Config-only tuning in v1. */
+  compactionPrepareRatio: number;
+  /** Dedicated compactor route (0.102.0). null = the main model on a
+   *  separate call; string = explicit extractor model, config-only. */
+  compactionModel: string | null;
   /** Reasoning replay (0.94.0): whether stored assistant thinking traces
    *  are echoed back to the provider on later calls. 'auto' (default)
    *  echoes them only on tool_calls turns; 'always' on every stored
@@ -83,6 +90,8 @@ export const CONFIG_DEFAULTS: CaConfig = {
   temperature: null,
   maxToolResultChars: 60_000,
   compactionThresholdRatio: 0.85,
+  compactionPrepareRatio: 0.70,
+  compactionModel: null,
   replayReasoning: 'auto',
   memoryInjectMaxChars: 12_000,
   visionMaxAgeMessages: 12,
@@ -118,6 +127,8 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) cfg.temperature = Math.min(2, Math.max(-2, raw.temperature));
   if (typeof raw.maxToolResultChars === 'number' && raw.maxToolResultChars >= 0) cfg.maxToolResultChars = Math.floor(raw.maxToolResultChars);
   if (typeof raw.compactionThresholdRatio === 'number' && raw.compactionThresholdRatio > 0 && raw.compactionThresholdRatio < 1) cfg.compactionThresholdRatio = Math.min(0.99, Math.max(0.05, raw.compactionThresholdRatio));
+  if (typeof raw.compactionPrepareRatio === 'number' && raw.compactionPrepareRatio > 0 && raw.compactionPrepareRatio < 1) cfg.compactionPrepareRatio = Math.min(0.99, Math.max(0.05, raw.compactionPrepareRatio));
+  if (typeof raw.compactionModel === 'string' && raw.compactionModel.trim()) cfg.compactionModel = raw.compactionModel.trim();
   if (raw.replayReasoning === 'auto' || raw.replayReasoning === 'always' || raw.replayReasoning === 'never') cfg.replayReasoning = raw.replayReasoning;
   if (typeof raw.memoryInjectMaxChars === 'number' && raw.memoryInjectMaxChars >= 0) cfg.memoryInjectMaxChars = Math.floor(raw.memoryInjectMaxChars);
   if (typeof raw.visionMaxAgeMessages === 'number' && raw.visionMaxAgeMessages >= 0) cfg.visionMaxAgeMessages = Math.floor(raw.visionMaxAgeMessages);

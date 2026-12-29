@@ -12,28 +12,30 @@ something here reads as complicated, the contract is wrong, not you; say so.
 
 ## Where modules live
 
-A module is a folder at `modules/<author>/<name>/`. Its identity is its path.
-There are two roots:
+A module is a folder at `modules/<author>/<name>/`. There are three
+layer roots:
 
-- **Shipped** (in the image, read-only): the modules you were built with.
-  `_core` is the first-party author namespace.
-- **Writable** (your home layer, `modules/`): yours. Dropping a folder in IS
-  installing it — there is no registry, no install step. The host notices on
-  its own (a watcher rescans; a restart also rescans).
+- **Private L2** (`modules/<author>/<name>/` in your home): your own
+  modules. Dropping a folder in installs it; the host rescans. `_core`
+  is reserved and never discovered from private state.
+- **System L1 product** (`L1/modules/_core/<name>/`): shipped modules,
+  the authoring kit (`L1/authoring/`), starter assets (`L1/starter/`),
+  and the product rail (`L1/root/AGENTS.md`). This is editable source,
+  not an image-only copy.
+- **Runtime L0** (`L0/…`): read-only CA program; it carries no product
+  modules or recovery copy.
 
-Resolution is **per file**: a file in the writable root shadows the same
-relative file in the shipped root — that is the machinery underneath.
-But the supported way to change a shipped module is a **whole-module
-fork**: call `module_fork` with the module's name and the host copies
-the entire module into your layer at `modules/_core/<name>/`, where it
-becomes the live module. Never hand-shadow single files of a shipped
-module — a module split across layers is hard to read, easy to break,
-and silently half-updated when the image changes. A forked copy
-**stops tracking the shipped version**: later image updates do not
-flow into it. Its `.forked.json` records the image version and source
-hash it was taken from, and the shipped tree is readable any time via
-`L0/` paths (`file_list L0/modules/_core`, `file_read L0/…`) — diff
-your copy against the current shipped one whenever you need to.
+To change a shipped module, read its AGENTS.md and edit it in place with
+a gated `system_edit` changeset (multi-file, one commit; content null
+deletes) or a routed L1 `file_write`. The candidate compiles and loads
+before it becomes live; an invalid change is refused without touching
+live. There is no `module_fork` and no `.forked.json`: never copy `_core`
+into private state. `system_status` shows state, diffs and changes;
+`system_reset` restores one shipped module to the accepted release.
+Admin → System offers pending release review, Take shipped, reset, and
+bundle export. Product commits are ordinary git history for branches
+and PRs; the computer never pushes to GitHub. See
+`L1/modules/_core/documentation/docs/system-layer.md`.
 
 ## The anatomy
 
@@ -122,9 +124,7 @@ approves, write).
 ## DOX
 
 This habitat runs on DOX: AGENTS.md files are binding work contracts
-for their subtrees. The writable layer's root contract is the
-`AGENTS.md` at the layer root — it arrives in your context every turn
-as the `[dox]` section. For module work that means:
+for their subtrees. The private layer's root contract is L2/AGENTS.md; the product rail is L1/root/AGENTS.md. Both arrive in your context as the `[dox]` section. For module work that means:
 
 - Before editing an existing module, read its `AGENTS.md` (and the
   layer rail) — the module's doc is its local contract.

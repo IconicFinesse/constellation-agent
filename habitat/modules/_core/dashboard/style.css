@@ -1,24 +1,41 @@
-/* Dashboard canvas (Dashboard Makeover Step 3): the homepage is a
-   dense-packing grid of tiles — 4 columns on a wide shell, spans of
-   1 / 2 / 4. The grid is what kills v1's two structural complaints:
-   no horizontal chip scroller (the Launchpad tile wraps), and no
-   stacked full-width sections stranding dead space (tiles pack).
-   Tile CONTENT styles live in each contributing module's own sheet;
-   this sheet owns the grid, the tile chrome, and the edit-mode
-   furniture (Step 5). */
+/* Dashboard canvas (Dashboard Makeover Step 3; L1 fork 2026-12-19):
+   the homepage is a STATIC viewport-fit surface — the full window width
+   on the left/right, a fixed height starting below the floating top bar
+   (100dvh minus the shell's start clearance) and ending at the bottom
+   of the viewport. The page itself never scrolls; the tile grid fills
+   the remaining height and scrolls internally only when it overflows.
+   The 15em overscroll tail of the shipped copy is retired. Tile CONTENT
+   styles live in each contributing module's own sheet; this sheet owns
+   the grid, the tile chrome, and the edit-mode furniture (Step 5). */
 .dashboard-root {
-  --dashboard-end-overscroll: 15em;
-  min-height: 100%;
-  padding: clamp(20px, 3vw, 34px) clamp(14px, 2.5vw, 28px) clamp(26px, 4vw, 40px);
+  /* Full window width: the .stage-bleed recipe (cancel the shell's
+     centered column + side padding). */
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  /* Cancel .router-stage-inner's 48px bottom padding so the document
+     is exactly one viewport tall — no page scroll. */
+  margin-bottom: -48px;
+  height: calc(100dvh - var(--router-shell-start-clearance));
+  /* Small gutter only: the usable space reaches nearly edge to edge.
+     The top padding keeps the first row clear of the floating bar,
+     which sits above the root's top edge at the start clearance. */
+  padding: clamp(14px, 1.2vw, 18px) clamp(12px, 1.4vw, 20px) clamp(12px, 1.4vw, 18px);
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 .dashboard-shell {
   position: relative;
-  display: grid;
-  gap: clamp(1rem, 2.4vw, 1.5rem);
-  width: min(100%, 76rem);
-  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(0.75rem, 1.6vw, 1.1rem);
+  width: 100%;
+  margin: 0;
   min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 .dash-grid {
   display: grid;
@@ -26,7 +43,16 @@
   grid-auto-flow: dense;
   gap: clamp(0.85rem, 1.8vw, 1.25rem);
   align-items: start;
+  align-content: start;
   min-width: 0;
+  /* Fill the shell; scroll inside the grid only when tiles overflow.
+     The 4px padding keeps edit-mode outlines (offset 4px) unclipped. */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  box-sizing: border-box;
 }
 .dash-tile { min-width: 0; }
 .dash-span-1 { grid-column: span 1; }
@@ -56,7 +82,6 @@
   color: var(--color-danger, #b3261e);
   font-size: 0.9rem;
 }
-.dashboard-end-overscroll { block-size: var(--dashboard-end-overscroll); pointer-events: none; }
 
 /* Toolbar + edit bar (Step 5) */
 .dash-toolbar, .dash-editbar {

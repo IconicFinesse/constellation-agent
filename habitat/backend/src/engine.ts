@@ -9,14 +9,16 @@ import { CaConfig } from './config';
 import * as fs from 'fs';
 import * as path from 'path';
 import { TrailStore } from './trail';
-import { TrailRecord, TrailStep, TurnEvent, TurnOutcome, ModelCallFacts } from './types';
+import { TrailRecord, TrailStep, TurnEvent, TurnOutcome } from './types';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall, replayReasoningFor, commandWireMessage, ChatMessage } from './prefix';
 import { streamChat, CallResult } from './provider';
 import { materializeMessages } from './vision';
-import { DIGEST_INSTRUCTION, PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, calibratedEstimate, digestBoundary, elideLargestInTail, elideToolResults, serializeForDigest, splitForDigest, wireTokens } from './compaction';
+import { PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, calibratedEstimate, digestBoundary, elideLargestInTail, elideToolResults, wireTokens } from './compaction';
+import { getPreparedCompactor } from './compactor';
 import { loadSession, saveSessionAsync, savePromptSnapshotAsync, newSessionId, Session } from './sessions';
 import { AbortError, isAbortError } from './errors';
-import { ToolManifest, toolByName, toolsPayload, toolManifestDigest } from './tools';
+import { ToolManifest, toolByName, toolsPayload, toolManifestDigest, ToolContext } from './tools';
+import type { SystemLayer } from './system-layer';
 import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
 import { GateBroker } from './gate';
 import { runPromptHooks, runDispatchHooks } from './modules';
@@ -27,6 +29,7 @@ export type StreamChatFn = typeof streamChat;
 export interface TurnDeps {
   cfg: CaConfig;
   dataDir: string;
+  system?: SystemLayer;
   gate?: GateBroker;
   chatFn?: StreamChatFn;
   /** Phase 3: resolves a space's agent instructions for the transient
@@ -48,7 +51,7 @@ export interface TurnDeps {
    *  charter + brief + bound-module key files, assembled server-side. */
   benchPriming?: (benchId: string) => { text: string; note: string } | null;
   /** DOX integration (2026-12-17): the AGENTS.md chain for this turn —
-   *  the writable layer's rail plus the situated doc for the turn's
+   *  the private layer's rail plus the situated doc for the turn's
    *  space/bench — assembled server-side (backend/src/dox.ts). */
   doxChain?: (situated: { spaceId?: string; benchId?: string }) => { text: string; note: string } | null;
 }
@@ -77,8 +80,6 @@ export interface TurnRequest {
 /** Global tool-result cap (0.89.0): how much of a spilled result stays in
  *  the stored message (the rest lives in the spill file). */
 const SPILL_PREVIEW_CHARS = 20_000;
-/** Compaction digest calls (0.90.0): each chunk's summary is capped here. */
-const DIGEST_MAX_TOKENS = 4_000;
 
 export interface TurnResult {
   turnId: string;
@@ -259,17 +260,18 @@ export interface CompactionArgs {
 export interface CompactionResult {
   wire: ChatMessage[];
   est: number;
-  /** true when a stage changed the wire or a digest marker landed */
+  /** true when a stage changed the wire or a typed marker landed */
   changed: boolean;
 }
 
-/** Compaction (0.86.0; extracted 0.101.0 so /compact and the turn loop
- *  run ONE implementation). Shapes the wire a call will carry — an
- *  overlay digest marker, tool-result elision, the iterative digest, the
- *  tail elision. The stored history is never rewritten; every action is
- *  a trail step; a digest failure is recorded and never breaks the turn.
- *  `force` (the /compact command) bypasses the threshold gate and
- *  digests whatever the protected-tail boundary allows. */
+/** Compaction (0.86.0; extracted 0.101.0; god-thread typed 0.102.0).
+ *  Runs ONE implementation for the turn loop and `/compact`. Prepares a
+ *  typed continuity candidate above 0.70 without blocking; publishes a
+ *  ready candidate only above 0.85; preserves deterministic tool-result
+ *  and tail elision as the fallback. The stored history is never
+ *  rewritten; every action is a trail step, and an extraction failure is
+ *  recorded without breaking the main turn. `force` (the /compact
+ *  command) bypasses the ratios and runs the same extraction inline. */
 export async function compactHistory(
   args: CompactionArgs,
   session: Session,
@@ -281,8 +283,29 @@ export async function compactHistory(
   let marker = session.compactions?.length ? session.compactions[session.compactions.length - 1] : null;
   let wire = applyCompactionMarker(session.history, marker);
   const triggerTokens = cfg.compactionThresholdRatio * cfg.contextWindow;
+  const prepareTokens = cfg.compactionPrepareRatio * cfg.contextWindow;
   let est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
   let changed = false;
+  const coverageBoundary = (): number => {
+    const k = digestBoundary(wire, PROTECTED_TAIL_MESSAGES, cfg.contextWindow);
+    const headCount = marker ? 1 : 0; // the applied overlay itself
+    return (marker?.coversUntil ?? 0) + Math.max(0, k - headCount);
+  };
+  const prepareIfNeeded = (): void => {
+    if (force || cfg.contextWindow <= 0 || est <= Math.min(prepareTokens, triggerTokens)) return;
+    const boundary = coverageBoundary();
+    if (boundary <= (marker?.coversUntil ?? 0)) return;
+    const begun = getPreparedCompactor().maybePrepare({
+      cfg, dataDir, chatFn, sessionId: session.id, history: session.history, marker, boundary,
+    });
+    if (begun === 'started') {
+      steps.push({
+        kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'prepare', status: 'ok', durationMs: 0,
+        note: `prepared candidate for messages ${marker?.coversUntil ?? 0}..${boundary - 1} at ${(cfg.compactionPrepareRatio * 100).toFixed(0)}%`,
+      });
+    }
+  };
+  prepareIfNeeded();
   if (force || (cfg.contextWindow > 0 && est > triggerTokens)) {
     const el = elideToolResults(wire, { window: cfg.contextWindow });
     if (el.elided > 0) {
@@ -292,52 +315,46 @@ export async function compactHistory(
       est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
     }
     if (force || est > triggerTokens) {
-      const k = digestBoundary(wire, PROTECTED_TAIL_MESSAGES, cfg.contextWindow);
-      const headCount = marker ? 1 : 0; // the applied digest message itself
-      const newCoverage = (marker?.coversUntil ?? 0) + (k - headCount);
-      if (k > headCount && newCoverage > (marker?.coversUntil ?? 0)) {
-        const digestStart = Date.now();
-        try {
-          // 0.90.0: the digest input is chunked on message boundaries
-          // and digested iteratively — d1 = summarize(chunk1),
-          // dn = summarize(d(n-1) + chunkn) — one marker at the end.
-          const chunks = splitForDigest(wire.slice(0, k));
-          let digestText = '';
-          let digestFacts: ModelCallFacts | null = null;
-          for (const chunk of chunks) {
-            const serialized = serializeForDigest(chunk);
-            const input = digestText ? `${digestText}\n\n[next excerpt — continue the same summary]\n\n${serialized}` : serialized;
-            const digestResult = await chatFn({
-              url: cfg.providerUrl, model: cfg.model, messages: [
-                { role: 'system', content: DIGEST_INSTRUCTION },
-                { role: 'user', content: input },
-              ], dataDir, signal, tools: [],
-              onDelta: () => { /* a digest is machinery, not conversation */ },
-              maxOutputTokens: DIGEST_MAX_TOKENS, temperature: cfg.temperature,
-              stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
-              retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
-            });
-            digestFacts = digestResult.facts;
-            const t = digestResult.content.trim();
-            if (t) digestText = t;
-          }
-          if (digestText) {
-            const nm = { digest: digestText, coversUntil: newCoverage, createdAt: Date.now() };
-            (session.compactions ??= []).push(nm);
-            await saveSessionAsync(dataDir, session);
-            changed = true;
-            steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'ok', durationMs: Date.now() - digestStart, note: `compacted ${newCoverage - (marker?.coversUntil ?? 0)} messages → digest${chunks.length > 1 ? ` (${chunks.length} chunks)` : ''}`, ...(digestFacts ? { call: digestFacts } : {}) });
-            marker = nm;
+      if (force) {
+        const boundary = coverageBoundary();
+        if (boundary > (marker?.coversUntil ?? 0)) {
+          const started = Date.now();
+          try {
+            const result = await getPreparedCompactor().compactNow({ cfg, dataDir, chatFn, signal, session, boundary });
+            marker = result.marker;
             wire = applyCompactionMarker(session.history, marker);
+            const el2 = elideToolResults(wire, { window: cfg.contextWindow });
+            wire = el2.messages;
             est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+            changed = true;
+            steps.push({
+              kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'commit', status: 'ok', durationMs: Date.now() - started,
+              note: `committed revision ${marker.state?.revision ?? 0} covering ${marker.coversUntil} messages · active ${result.metrics.activeRecords} · overlay ${result.metrics.overlayChars} chars (~${result.metrics.overlayTokens} tokens)`,
+            });
+          } catch (err) {
+            steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'commit', status: 'error', durationMs: Date.now() - started, note: err instanceof Error ? err.message : 'compaction failed' });
           }
-        } catch (err) {
-          steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'digest', status: 'error', durationMs: Date.now() - digestStart, note: err instanceof Error ? err.message : 'digest failed' });
+        }
+      } else {
+        const outcome = await getPreparedCompactor().commitReady({ dataDir, session });
+        if (outcome?.committed) {
+          marker = outcome.marker;
+          wire = applyCompactionMarker(session.history, marker);
+          const el2 = elideToolResults(wire, { window: cfg.contextWindow });
+          wire = el2.messages;
+          est = calibratedEstimate(wireTokens(wire, fixedEstimate), session);
+          changed = true;
+          prepareIfNeeded();
+          steps.push({
+            kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'commit', status: 'ok', durationMs: 0,
+            note: `committed revision ${marker.state?.revision ?? 0} covering ${marker.coversUntil} messages · active ${outcome.metrics.activeRecords} · overlay ${outcome.metrics.overlayChars} chars (~${outcome.metrics.overlayTokens} tokens)`,
+          });
+        } else if (outcome && !outcome.committed) {
+          steps.push({ kind: 'hook', ts: Date.now(), module: 'core/compaction', hook: 'discard', status: 'ok', durationMs: 0, note: outcome.reason ?? 'candidate discarded' });
         }
       }
     }
-    // Stage 3 (0.90.0): still over — the protected tail used to make
-    // this unrecoverable. Elide the largest tool results inside the
+    // Still over — elide the largest remaining tool results inside the
     // tail, biggest-first, never touching the last 8 messages.
     if (est > triggerTokens) {
       const el3 = elideLargestInTail(wire, {
@@ -352,6 +369,7 @@ export async function compactHistory(
       }
     }
   }
+  prepareIfNeeded();
   return { wire, est, changed };
 }
 
@@ -529,7 +547,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     }
   }
 
-  // DOX chain (2026-12-17 integration): the writable layer's AGENTS.md
+  // DOX chain (2026-12-17 integration): the private layer's AGENTS.md
   // rail, plus the situated doc when the turn sits in a space or on a
   // bench — the contracts for where the agent is working, in front of
   // it every turn. Transient, trail-noted, fail-isolated, like every
@@ -785,7 +803,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         if (pendingNudges.length > 4) pendingNudges.shift();
         steps.push({ kind: 'guard', ts: Date.now(), tool: p.tc.name, status: 'ok', note: verdict.note });
       }
-      const toolCtx = { dataDir: deps.dataDir, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
+      const toolCtx: ToolContext = { dataDir: deps.dataDir, system: deps.system, sessionId, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
       const dispatchEvents: DispatchEvents = {
         onDispatchStart: (tool, callId, summary, argsText) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId, ...(summary ? { argsSummary: summary } : {}), ...(argsText !== undefined ? { args: argsText } : {}) }),
         onHold: (tool, callId, reason) => { req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },

@@ -1,5 +1,5 @@
 // Skills core (Phase 4, D-4-4/D-4-5): know-how as files in the
-// writable layer — L1 `skills/<name>/SKILL.md`, v1's format family
+// writable private layer — L1 `skills/<name>/SKILL.md`, v1's format family
 // (front matter: name + description). Discovery reads front matter
 // only; a skill's BODY enters a turn only when the agent deliberately
 // reads the file (an ordinary, trail-visible dispatch). The catalog
