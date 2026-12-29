@@ -81,7 +81,9 @@ sessions, and trail stay core.
 - Reasoning (0.94.0): a stored `msg.reasoning` renders as a collapsed
   `Thinking` block above the answer (settled from the message, live from
   `assistant-reasoning-delta` into `.thinking-text`); the answer row
-  follows it.
+  follows it. Each fresh live reasoning segment (0.99.3) opens a new
+  step and clears the live group boundary (`liveGroup`/`lastLiveCard`)
+  so cards never fold into an earlier step's group.
 - The copy action rides only an answer (0.99.2): `.assistant-message-actions`
   is appended only when `msg.content` is non-empty — a tool-only step
   (thinking + cards) renders no empty actions row, so tool groups sit

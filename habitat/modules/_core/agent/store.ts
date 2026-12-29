@@ -808,6 +808,12 @@ class ChatSurface {
             // Reasoning capture (0.94.0): thinking streams into a collapsed
             // block above the answer; the answer row arrives after it.
             if (!thinkingSeg) {
+              // A fresh reasoning segment opens a new model step (0.99.3):
+              // clear the live group boundary so this step's tool cards do
+              // not fold into the previous step's group at the top of the
+              // thread (which piled every card above every Thinking block).
+              liveGroup = null;
+              lastLiveCard = null;
               thinkingSeg = thinkingBlock('');
               live.appendChild(thinkingSeg);
             }
