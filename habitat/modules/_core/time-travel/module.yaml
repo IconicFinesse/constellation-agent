@@ -1,0 +1,11 @@
+title: Time Travel
+icon: "history"
+description: The writable layer's history — every change committed and diffable, with Travel and Revert restored as previewed admin actions.
+view: view.html
+store: store.ts
+surfaces:
+  - main
+tiles:
+  - id: time-travel
+    title: Time Travel
+    spans: [1, 2]

@@ -1,0 +1,497 @@
+// The window host (Phase 2B Step 3). The shell shrinks to this: load the
+// backend's module index, mount a module's view into the stage, compose
+// its seams from every module's contributions, load its compiled store
+// and hand it the brokered API. The host holds no truth — the index, the
+// view files, and every API read come from the backend, every time.
+import { api, getToken, getModules, moduleFileText, compiledModuleUrl, type ModuleInfo } from './api.js';
+import { __setCurrentHost } from './host-api.js';
+import { renderMarkdown } from './markdown.js';
+
+export interface StorageListing { ok: true; path: string; entries: { name: string; dir: boolean; size: number }[] }
+export interface StorageRead { ok: true; file: { path: string; content?: string; size?: number; truncated?: boolean; binary?: boolean } }
+
+export interface BrokeredApi {
+  get<T = unknown>(path: string): Promise<T>;
+  post<T = unknown>(path: string, body?: unknown): Promise<T>;
+  del<T = unknown>(path: string): Promise<T>;
+  put<T = unknown>(path: string, body?: unknown): Promise<T>;
+  download(path: string, filename: string): Promise<void>;
+  moduleFile(rel: string): Promise<string>;
+  moduleStorage(rel?: string): Promise<StorageListing | StorageRead>;
+  modules(): Promise<ModuleInfo[]>;
+  stream(path: string, body: unknown, onText: (chunk: string) => void, signal?: AbortSignal): Promise<void>;
+}
+
+export interface ModuleHostApi {
+  moduleId: string;
+  api: BrokeredApi;
+  navigate(route: string): void;
+  toast(message: string, kind?: 'info' | 'success' | 'error'): void;
+  /** Dashboard tiles (Makeover Step 3): fill every [data-tile]
+   *  placeholder under root with its owner's ext/tiles/<id>.html
+   *  fragment and mount any panel stores the fragments carry. */
+  composeTiles(root: HTMLElement): Promise<void>;
+  /** The one markdown renderer (0.78.0): sentinel-discipline, returns
+   *  an element to appendChild — never innerHTML its output yourself.
+   *  'widget' is the YAML-widget-body CSS family; default 'message'. */
+  markdown: {
+    render(text: string, variant?: 'message' | 'widget'): HTMLElement;
+  };
+  /** Shared UI primitives (0.78.0): toast is the same voice as
+   *  host.toast; confirm is a promise-based modal — true only when
+   *  the user picks Confirm (Escape / backdrop / Cancel are false). */
+  ui: {
+    toast(message: string, kind?: 'info' | 'success' | 'error'): void;
+    confirm(message: string): Promise<boolean>;
+  };
+  /** This module's own key-value state (0.78.0), persisted by the
+   *  backend under module-data/<author>/<name>/kv/ — a module can
+   *  only address its own namespace. Keys: ^[a-z0-9][a-z0-9._-]*$
+   *  (≤128 chars); values: any JSON value up to 64 KB serialized.
+   *  get resolves null for a missing key. */
+  storage: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set(key: string, value: unknown): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  /** Coordination signals between modules (0.78.0): a thin typed
+   *  wrapper over window events. Cross-module names follow
+   *  <author>.<module>.<event>; signals carry small details, never
+   *  data or state. on() returns the unsubscribe function. */
+  events: {
+    emit(name: string, detail?: unknown): void;
+    on(name: string, handler: (detail: unknown) => void): () => void;
+  };
+}
+
+/** The toast stack (Fidelity Pass Step 2; v1's space.visual.showToast as a
+ *  host service). One stack per window, created on first use. */
+export function showToast(message: string, kind: 'info' | 'success' | 'error' = 'info'): void {
+  let stack = document.querySelector('.space-toast-stack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.className = 'space-toast-stack';
+    document.body.appendChild(stack);
+  }
+  const t = document.createElement('div');
+  t.className = `space-toast ${kind}`;
+  t.textContent = message;
+  stack.appendChild(t);
+  window.setTimeout(() => { t.remove(); }, 4200);
+}
+
+/** The host confirm modal (0.78.0): one at a time, promise-based.
+ *  Confirm resolves true; Cancel, Escape, and backdrop clicks resolve
+ *  false. The message lands via textContent — it is never markup. */
+export function confirmDialog(message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'host-confirm-overlay';
+    const card = document.createElement('div');
+    card.className = 'host-confirm-card';
+    const text = document.createElement('p');
+    text.className = 'host-confirm-message';
+    text.textContent = message;
+    const actions = document.createElement('div');
+    actions.className = 'host-confirm-actions';
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    const ok = document.createElement('button');
+    ok.className = 'host-confirm-ok';
+    ok.textContent = 'Confirm';
+    actions.append(cancel, ok);
+    card.append(text, actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    let settled = false;
+    const done = (v: boolean) => {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(v);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); done(false); }
+      if (e.key === 'Enter') { e.preventDefault(); done(true); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    overlay.addEventListener('pointerdown', (e) => { if (e.target === overlay) done(false); });
+    cancel.addEventListener('click', () => done(false));
+    ok.addEventListener('click', () => done(true));
+    ok.focus();
+  });
+}
+
+export interface ModuleStore {
+  mount(el: HTMLElement): void | Promise<void>;
+  unmount?(): void;
+}
+
+export class WindowHost {
+  private store: ModuleStore | null = null;
+  private panelStores: { root: HTMLElement; store: ModuleStore }[] = [];
+  private cssLoaded = new Set<string>();
+  private styleEl: HTMLStyleElement | null = null;
+  private mountedId: string | null = null;
+
+  constructor(private stage: HTMLElement) {}
+
+  get currentModule(): string | null { return this.mountedId; }
+
+  unmount(): void {
+    try { this.store?.unmount?.(); } catch { /* a store's unmount never breaks the host */ }
+    // Panel stores are scoped by the root they were composed into:
+    // stage panels die with the stage, but shell-lifetime fragments
+    // (the header's bar_start cluster, the menu panel) keep their
+    // stores across navigations — unmounting them here killed the
+    // welcome toggle and the space header on the first route change.
+    this.panelStores = this.panelStores.filter(({ root, store }) => {
+      if (root === this.stage || this.stage.contains(root)) {
+        try { store.unmount?.(); } catch { /* isolated */ }
+        return false;
+      }
+      return true;
+    });
+    this.store = null;
+    this.mountedId = null;
+    this.styleEl?.remove();
+    this.styleEl = null;
+    this.stage.innerHTML = '';
+    __setCurrentHost(null);
+  }
+
+  async mount(author: string, name: string): Promise<void> {
+    this.unmount();
+    const handle = await this.mountInto(this.stage, author, name);
+    if (handle) { this.store = handle.store; this.styleEl = handle.styleEl; this.mountedId = handle.id; }
+  }
+
+  /** The shared mount sequence, used by the stage and the overlay: fetch
+   *  the view, inject the module stylesheet, compose seams, run the store. */
+  private async mountInto(target: HTMLElement, author: string, name: string, viewFile = 'view.html'): Promise<{ store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string } | null> {
+    const { modules } = await getModules();
+    const info = modules.find((m) => m.author === author && m.name === name);
+    if (!info) { target.innerHTML = `<p class="muted">Module ${author}/${name} not found.</p>`; return null; }
+    if (info.status !== 'loaded') {
+      target.innerHTML = `<p class="muted">Module ${info.title} is ${info.status}${info.loadError ? `: ${info.loadError}` : ''}</p>`;
+      return null;
+    }
+    if (viewFile === 'view.html' && !info.hasView) { target.innerHTML = `<p class="muted">${info.title} has no view.</p>`; return null; }
+
+    const viewHtml = await moduleFileText(author, name, viewFile).catch(() => '');
+    target.innerHTML = viewHtml;
+
+    // Module stylesheet: global by design (v1's rule — modules behave).
+    let styleEl: HTMLStyleElement | null = null;
+    const css = await moduleFileText(author, name, 'style.css').catch(() => '');
+    if (css) {
+      styleEl = document.createElement('style');
+      styleEl.dataset.module = info.id;
+      styleEl.textContent = css;
+      document.head.appendChild(styleEl);
+    }
+
+    await this.composeSeamsIn(target, modules);
+
+    let store: ModuleStore | null = null;
+    if (info.hasStore && info.storeFile) {
+      const hostApi = this.makeHostApi(info);
+      __setCurrentHost(hostApi);
+      const mod = (await import(/* @vite-ignore */ compiledModuleUrl(author, name, info.storeFile))) as { createStore?: (h: ModuleHostApi) => ModuleStore };
+      if (typeof mod.createStore !== 'function') throw new Error(`${info.id}: store has no createStore export`);
+      store = mod.createStore(hostApi);
+      await store.mount(target);
+    }
+    return { store, styleEl, id: info.id };
+  }
+
+  /* ---- the overlay mount (Step 8): one module, second citizenship ---- */
+
+  private overlayEl: HTMLElement | null = null;
+  private overlayHandle: { store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string } | null = null;
+
+  get overlayOpen(): boolean { return this.overlayEl !== null; }
+
+  async toggleOverlay(author: string, name: string): Promise<void> {
+    if (this.overlayEl) { this.closeOverlay(); return; }
+    await this.openOverlay(author, name);
+  }
+
+  async openOverlay(author: string, name: string): Promise<void> {
+    if (this.overlayEl) this.closeOverlay();
+    const wrap = document.createElement('div');
+    wrap.className = 'module-overlay';
+    const head = document.createElement('div');
+    head.className = 'module-overlay-head';
+    const title = document.createElement('span');
+    title.textContent = `${author}/${name}`;
+    const close = document.createElement('button');
+    close.className = 'module-overlay-close';
+    close.textContent = '✕';
+    close.addEventListener('click', () => this.closeOverlay());
+    head.append(title, close);
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'module-overlay-body';
+    wrap.append(head, bodyEl);
+    document.body.appendChild(wrap);
+    this.overlayEl = wrap;
+    this.wireDrag(wrap, head);
+    this.overlayHandle = await this.mountInto(bodyEl, author, name);
+    if (this.overlayHandle) title.textContent = this.overlayHandle.id;
+  }
+
+  closeOverlay(): void {
+    try { this.overlayHandle?.store?.unmount?.(); } catch { /* isolated */ }
+    this.overlayHandle?.styleEl?.remove();
+    this.overlayHandle = null;
+    this.overlayEl?.remove();
+    this.overlayEl = null;
+  }
+
+  /* ---- the citizen mount (Fidelity Pass Step 3) ----
+     A module declaring the `citizen` surface (and a `citizenView` in its
+     manifest) is not a window: it is a floating citizen of the whole app
+     (v1's onscreen agent). The host gives it a bare full-viewport root —
+     no header, no close button, no chrome — and the module renders its
+     own body (avatar, panels, placement) inside it. Singleton: mounting
+     twice is a no-op; the citizen owns its own visibility. */
+
+  private citizenEl: HTMLElement | null = null;
+  private citizenHandle: { store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string } | null = null;
+
+  get citizenMounted(): boolean { return this.citizenEl !== null; }
+
+  async mountCitizen(author: string, name: string): Promise<void> {
+    if (this.citizenEl) return;
+    const { modules } = await getModules();
+    const info = modules.find((m) => m.author === author && m.name === name);
+    if (!info?.citizenView) return;
+    const root = document.createElement('div');
+    root.className = 'citizen-root';
+    document.body.appendChild(root);
+    this.citizenEl = root;
+    this.citizenHandle = await this.mountInto(root, author, name, info.citizenView);
+    if (!this.citizenHandle) { root.remove(); this.citizenEl = null; }
+  }
+
+  /** Drag by the header (desktop only — on phone widths the overlay is a
+   *  full-screen sheet and CSS pins it; the drag simply has nowhere to go). */
+  private wireDrag(wrap: HTMLElement, head: HTMLElement): void {
+    let startX = 0; let startY = 0; let origX = 0; let origY = 0; let dragging = false;
+    head.addEventListener('pointerdown', (ev) => {
+      if ((ev.target as HTMLElement).closest('button')) return;
+      if (window.innerWidth <= 640) return;
+      dragging = true;
+      const rect = wrap.getBoundingClientRect();
+      startX = ev.clientX; startY = ev.clientY; origX = rect.left; origY = rect.top;
+      wrap.style.left = `${rect.left}px`; wrap.style.top = `${rect.top}px`;
+      wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
+      head.setPointerCapture(ev.pointerId);
+    });
+    head.addEventListener('pointermove', (ev) => {
+      if (!dragging) return;
+      wrap.style.left = `${origX + (ev.clientX - startX)}px`;
+      wrap.style.top = `${origY + (ev.clientY - startY)}px`;
+    });
+    head.addEventListener('pointerup', () => { dragging = false; });
+  }
+
+  /** Compose seam contributions into an arbitrary root (the shell's frame
+   *  uses this for its menu seam; module mounts use it for the stage). */
+  async composeInto(root: HTMLElement): Promise<void> {
+    const { modules } = await getModules().catch(() => ({ modules: [] as ModuleInfo[] }));
+    await this.composeSeamsIn(root, modules);
+  }
+
+  /** Fill every <x-extension seam="..."> slot under root with the
+   *  contributions of all modules, sorted by each fragment root's
+   *  data-order (v1's rule). Fragments may open further slots; compose
+   *  until settled, with a depth cap so a looping module can't spin. */
+  private async composeSeams(modules: ModuleInfo[]): Promise<void> {
+    await this.composeSeamsIn(this.stage, modules);
+  }
+
+  private async composeSeamsIn(root: HTMLElement, modules: ModuleInfo[]): Promise<void> {
+    for (let round = 0; round < 4; round++) {
+      const slots = [...root.querySelectorAll('x-extension')].filter((s) => !s.hasAttribute('data-composed'));
+      if (!slots.length) break;
+      for (const slot of slots) {
+        slot.setAttribute('data-composed', '1');
+        const seam = slot.getAttribute('seam');
+        if (!seam) continue;
+        const contribs = modules.flatMap((m) => m.contributions.filter((c) => c.seam === seam).map((c) => ({ module: m, path: c.path })));
+        const fragments: { order: number; nodes: Node[]; moduleId: string }[] = [];
+        for (const c of contribs) {
+          await this.ensureModuleCss(c.module);
+          const html = await moduleFileText(c.module.author, c.module.name, c.path).catch(() => '');
+          if (!html) continue;
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const rootEl = doc.body.firstElementChild;
+          const order = rootEl ? Number(rootEl.getAttribute('data-order') ?? 0) || 0 : 0;
+          fragments.push({ order, nodes: [...doc.body.childNodes].map((n) => document.importNode(n, true)), moduleId: c.module.id });
+        }
+        fragments.sort((a, b) => a.order - b.order);
+        for (const f of fragments) {
+          for (const n of f.nodes) {
+            if (n instanceof HTMLElement && !n.hasAttribute('data-module')) n.setAttribute('data-module', f.moduleId);
+            slot.appendChild(n);
+          }
+        }
+      }
+    }
+    await this.mountPanelStores(root, modules);
+  }
+
+  /** Dashboard tiles (Makeover Step 3): a placeholder element carrying
+   *  data-tile="<author>/<name>:<tileId>" gets the owning module's
+   *  ext/tiles/<tileId>.html fragment imported into it (data-module set
+   *  on the fragment root, the contributor's CSS ensured), then panel
+   *  stores mount over the result — the seam machinery, driven
+   *  dynamically by the dashboard canvas instead of static slots. A
+   *  tile whose fragment can't be fetched keeps its placeholder
+   *  content (the canvas renders a named placeholder, never a hole). */
+  async composeTiles(root: HTMLElement): Promise<void> {
+    const { modules } = await getModules().catch(() => ({ modules: [] as ModuleInfo[] }));
+    const slots = [...root.querySelectorAll('[data-tile]')].filter((s) => !s.hasAttribute('data-tile-composed'));
+    for (const slot of slots) {
+      slot.setAttribute('data-tile-composed', '1');
+      const type = slot.getAttribute('data-tile') ?? '';
+      const m = /^([a-z0-9_-]+)\/([a-z0-9_-]+):([a-z][a-z0-9_-]*)$/.exec(type);
+      if (!m) continue;
+      const owner = modules.find((x) => x.author === m[1] && x.name === m[2]);
+      if (!owner) continue;
+      await this.ensureModuleCss(owner);
+      const html = await moduleFileText(owner.author, owner.name, `ext/tiles/${m[3]}.html`).catch(() => '');
+      if (!html) continue;
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const nodes = [...doc.body.childNodes].map((n) => document.importNode(n, true));
+      slot.replaceChildren();
+      for (const n of nodes) {
+        if (n instanceof HTMLElement && !n.hasAttribute('data-module')) n.setAttribute('data-module', owner.id);
+        slot.appendChild(n);
+      }
+    }
+    await this.mountPanelStores(root, modules);
+  }
+
+  /** A module's stylesheet is global once loaded (v1's rule, the same
+   *  one mountInto applies to pages): seam fragments need their
+   *  contributor's sheet too, or fragment layout renders unstyled on
+   *  pages the module itself never mounts (the dashboard above all). */
+  private async ensureModuleCss(info: ModuleInfo): Promise<void> {
+    if (this.cssLoaded.has(info.id)) return;
+    this.cssLoaded.add(info.id);
+    const css = await moduleFileText(info.author, info.name, 'style.css').catch(() => '');
+    if (!css) return;
+    const styleEl = document.createElement('style');
+    styleEl.dataset.module = info.id;
+    styleEl.textContent = css;
+    document.head.appendChild(styleEl);
+  }
+
+  /** Panels (Step 7): a contribution fragment whose root carries
+   *  data-panel-store="<file>.ts" gets that file compiled and mounted as a
+   *  store against the fragment root, with the CONTRIBUTING module's
+   *  brokered API. Panel stores unmount with the host. */
+  private async mountPanelStores(root: HTMLElement, modules: ModuleInfo[]): Promise<void> {
+    const panels = [...root.querySelectorAll('[data-panel-store]')].filter((p) => !p.hasAttribute('data-panel-mounted'));
+    for (const panelEl of panels) {
+      panelEl.setAttribute('data-panel-mounted', '1');
+      const ownerId = panelEl.getAttribute('data-module');
+      const storeFile = panelEl.getAttribute('data-panel-store');
+      const owner = modules.find((m) => m.id === ownerId);
+      if (!owner || !storeFile) continue;
+      try {
+        const compiledName = storeFile.replace(/\.ts$/, '.js');
+        const mod = (await import(/* @vite-ignore */ compiledModuleUrl(owner.author, owner.name, compiledName))) as { createStore?: (h: ModuleHostApi) => ModuleStore };
+        if (typeof mod.createStore !== 'function') continue;
+        const store = mod.createStore(this.makeHostApi(owner));
+        this.panelStores.push({ root, store });
+        await store.mount(panelEl as HTMLElement);
+      } catch { /* a broken panel never breaks the composition */ }
+    }
+  }
+
+  private makeHostApi(info: ModuleInfo): ModuleHostApi {
+    return {
+      moduleId: info.id,
+      api: {
+        get: <T = unknown>(path: string) => api<T>(path),
+        post: <T = unknown>(path: string, body?: unknown) => api<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
+        del: <T = unknown>(path: string) => api<T>(path, { method: 'DELETE' }),
+        put: <T = unknown>(path: string, body?: unknown) => api<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }),
+        download: async (path: string, filename: string) => {
+          const res = await fetch(path, { headers: { Authorization: `Bearer ${getToken() ?? ''}` } });
+          if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        },
+        moduleFile: (rel: string) => moduleFileText(info.author, info.name, rel),
+        moduleStorage: (rel?: string) => api(`/api/modules/${info.author}/${info.name}/storage${rel ? `/${rel.split('/').map(encodeURIComponent).join('/')}` : ''}`),
+        modules: async () => (await getModules()).modules,
+        stream: async (path: string, body: unknown, onText: (chunk: string) => void, signal?: AbortSignal) => {
+          const res = await fetch(path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken() ?? ''}` },
+            body: JSON.stringify(body),
+            signal,
+          });
+          if (!res.ok || !res.body) throw new Error(`${path} -> HTTP ${res.status}`);
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              onText(decoder.decode(value, { stream: true }));
+            }
+          } finally {
+            try { reader.releaseLock(); } catch { /* already released */ }
+          }
+        },
+      },
+      navigate: (route: string) => { location.hash = route; },
+      toast: (message: string, kind?: 'info' | 'success' | 'error') => { showToast(message, kind); },
+      composeTiles: (root: HTMLElement) => this.composeTiles(root),
+      markdown: {
+        render: (text: string, variant?: 'message' | 'widget') => renderMarkdown(text, variant),
+      },
+      ui: {
+        toast: (message: string, kind?: 'info' | 'success' | 'error') => { showToast(message, kind); },
+        confirm: (message: string) => confirmDialog(message),
+      },
+      storage: {
+        get: async <T = unknown>(key: string): Promise<T | null> => {
+          try {
+            const r = await api<{ ok: true; value: T | null }>(`/api/modules/${info.author}/${info.name}/kv/${encodeURIComponent(key)}`);
+            return r.value;
+          } catch (e) {
+            if (e instanceof Error && /HTTP 404/.test(e.message)) return null;
+            throw e;
+          }
+        },
+        set: async (key: string, value: unknown): Promise<void> => {
+          await api(`/api/modules/${info.author}/${info.name}/kv/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify({ value }) });
+        },
+        remove: async (key: string): Promise<void> => {
+          await api(`/api/modules/${info.author}/${info.name}/kv/${encodeURIComponent(key)}`, { method: 'DELETE' });
+        },
+      },
+      events: {
+        emit: (name: string, detail?: unknown) => { window.dispatchEvent(new CustomEvent(name, { detail })); },
+        on: (name: string, handler: (detail: unknown) => void) => {
+          const fn = (e: Event) => { handler((e as CustomEvent).detail); };
+          window.addEventListener(name, fn);
+          return () => { window.removeEventListener(name, fn); };
+        },
+      },
+    };
+  }
+}

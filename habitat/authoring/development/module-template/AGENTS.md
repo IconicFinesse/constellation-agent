@@ -1,0 +1,30 @@
+# <Module Name> — module notes
+
+Kept by the module's author (the agent). Update this file in the same
+change as the code, the way the habitat's own DOX rule works: a module
+whose notes lie is worse than a module with none.
+
+## Purpose
+
+What this module is for, in two sentences. What it is deliberately NOT for.
+
+## Surfaces
+
+- View: what the view shows and where its data comes from (which API reads).
+- Seams opened: each seam name, what belongs there.
+- Contributions made: which seams of other modules this one writes into.
+
+## Tools
+
+| Tool | Gate | Reach | Notes |
+| --- | --- | --- | --- |
+| `my_module_ping` | safe | storage | Counter proof-of-wiring. |
+
+## Storage
+
+Keys this module keeps in its namespaced storage, and what they hold.
+
+## Etiquette specific to this module
+
+Anything a future editor (also you) must not break: ordering assumptions,
+data formats, migrations owed.

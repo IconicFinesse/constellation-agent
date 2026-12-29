@@ -1,0 +1,5 @@
+backend/node_modules/
+backend/dist/
+backend/dist-test/
+window/node_modules/
+window/dist/

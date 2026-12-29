@@ -1,0 +1,5 @@
+title: Top Bar
+description: The OS-style top bar — owns the bar's markup, menus, status cluster, and holds badge, and hosts the bar_start, frame-menu, and topbar-* seams for other modules.
+icon: "web_asset"
+seams:
+  - shell-bar

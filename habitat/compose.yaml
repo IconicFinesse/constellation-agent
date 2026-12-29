@@ -1,0 +1,77 @@
+# Constellation Agent 2.0 — habitat stack (template)
+# Doors: LAN + Tailscale only. Bind addresses come from the environment at the
+# deployment site (CA2_BIND_LAN / CA2_BIND_TAILNET) — this repo file carries no
+# private network addresses. No Cloudflare door (plan decision P0-D2).
+# Everything else is Docker/Compose defaults — no added caps or limits.
+services:
+  ca2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ca2-habitat:0.1.0
+    container_name: constellation-agent-2
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      - RUNNER_URL=http://runner:3300
+    depends_on:
+      - runner
+    ports:
+      - "${CA2_BIND_LAN:?set CA2_BIND_LAN}:3220:3220"
+      - "${CA2_BIND_TAILNET:?set CA2_BIND_TAILNET}:3220:3220"
+    volumes:
+      - ca2_l1:/l1
+    networks:
+      - default
+      - sandbox-ctrl
+
+  # Sandbox runner sidecar (Phase 1 Step 5): the ONLY component with the
+  # Docker socket. No published ports — reachable solely on the internal
+  # sandbox-ctrl network, where policy is enforced (see runner/runner.mjs).
+  runner:
+    build:
+      context: ./runner
+      dockerfile: Dockerfile
+    image: ca2-runner:0.1.0
+    container_name: constellation-agent-2-runner
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - sandbox-ctrl
+      # web-egress (Phase 3 Step 9): a bridge the runner alone joins, so
+      # web_read can reach the public internet. The egress policy lives
+      # in the runner (web.mjs); the backend never joins this network,
+      # and sandbox containers still run with network: none.
+      - web-egress
+
+  # Sandbox image builder: builds ca2-sandbox (what run_code tasks run in).
+  # Never runs as a service — `docker compose build sandbox-image` only.
+  sandbox-image:
+    build:
+      context: ./sandbox
+      dockerfile: Dockerfile
+    image: ca2-sandbox:0.2.0
+    profiles: ["build-only"]
+    command: ["true"]
+
+  # Browser image builder (0.84.0): builds ca2-browser (what screenshot
+  # captures run in — the runner spawns it per capture on sandbox-ctrl).
+  # Never runs as a service — `docker compose build browser-image` only.
+  browser-image:
+    build:
+      context: ./browser
+      dockerfile: Dockerfile
+    image: ca2-browser:0.1.0
+    profiles: ["build-only"]
+    command: ["true"]
+
+networks:
+  sandbox-ctrl:
+    internal: true
+  web-egress:
+
+volumes:
+  ca2_l1:

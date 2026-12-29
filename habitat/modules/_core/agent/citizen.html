@@ -1,0 +1,43 @@
+<div class="citizen-cluster" id="citizen-cluster">
+  <div class="citizen-panel hidden" id="citizen-panel">
+    <div class="citizen-panel-head">
+      <img class="citizen-head-avatar" src="/static/astronaut_no_bg.webp" alt="">
+      <div class="citizen-head-titles">
+        <span class="citizen-head-name">Constellation</span>
+        <span class="citizen-head-status" id="citizen-head-status">Ready</span>
+      </div>
+      <span class="citizen-head-spacer"></span>
+      <button id="citizen-expand" class="composer-icon-btn" type="button" title="Open the full chat page"><x-icon>open_in_full</x-icon></button>
+      <button id="citizen-compact-btn" class="composer-icon-btn" type="button" title="Back to the compact bar"><x-icon>close</x-icon></button>
+    </div>
+    <div class="thread-scroll" id="agent-scroll">
+      <div class="thread" id="agent-thread"></div>
+    </div>
+    <div class="agent-holdbar hidden" id="agent-holdbar"></div>
+    <div class="agent-attachrow hidden" id="agent-attachrow"></div>
+    <div class="composer citizen-composer">
+      <div class="composer-row">
+        <button id="agent-attach" class="composer-icon-btn" type="button" title="Attach files"><x-icon>attach_file</x-icon></button>
+        <textarea id="agent-input" rows="2" placeholder="Message Constellation"></textarea>
+        <button id="agent-send" class="send-btn citizen-send" type="button" title="Send"><x-icon>arrow_upward</x-icon></button>
+      </div>
+      <footer class="agent-footer" id="agent-footer"></footer>
+    </div>
+    <input id="agent-file" type="file" multiple hidden>
+    <div class="citizen-resize" id="citizen-resize" title="Drag to resize"></div>
+  </div>
+  <div class="citizen-compact" id="citizen-compact">
+    <button class="citizen-bubble hidden" id="citizen-bubble" type="button"></button>
+    <div class="citizen-pill">
+      <span class="citizen-grip" id="citizen-grip" title="Drag to move"><x-icon>drag_indicator</x-icon></span>
+      <span class="citizen-status" id="citizen-status">Ready.</span>
+      <input id="citizen-input" type="text" placeholder="Message Constellation" aria-label="Message">
+      <button id="citizen-send" class="citizen-pill-send" type="button" title="Send"><x-icon>arrow_upward</x-icon></button>
+      <button id="citizen-more" class="citizen-more" type="button" title="Open chat"><x-icon>more_horiz</x-icon></button>
+    </div>
+  </div>
+  <button class="citizen-avatar" id="citizen-avatar" type="button" title="Constellation Agent">
+    <img src="/static/astronaut_no_bg.webp" alt="Agent" draggable="false">
+  </button>
+  <div class="citizen-hint hidden" id="citizen-hint">Drag me, tap me.</div>
+</div>

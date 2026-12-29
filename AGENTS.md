@@ -86,6 +86,7 @@ Default section order:
 
 ## Child DOX Index
 
+- `/habitat/AGENTS.md` - habitat/ is the CA 2.0 container habitat (ca2 branch line only; the owner's recorded exception to the browser-first preference above).
 - `/app/AGENTS.md` - app/ is the primary Constellation Agent runtime.
 - `/commands/AGENTS.md` - commands/ contains CLI command modules used by space.
 - `/packaging/AGENTS.md` - packaging/ contains native app hosts and the packaging surface around them.

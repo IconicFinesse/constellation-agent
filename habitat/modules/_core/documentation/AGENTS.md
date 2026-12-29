@@ -1,0 +1,26 @@
+# _core/documentation — module notes
+
+The documentation module (Phase 3 Step 7; Fidelity Step 8 grew the
+library and the renderer). v1's module carried 20 documents about
+the v1 system; porting them verbatim would document a system that
+no longer runs, so 2.0's set is written fresh for this system — and
+the *machinery* is the port: a docs tree inside the module, an
+index, a reader.
+
+- Docs live in `docs/` with `docs/index.json` as the table of
+  contents (path, title, group, description). Add a document = add
+  the file and one index line. The library stands at 15 documents in
+  four groups (Start here / Building / How it works / Reference) —
+  the Dashboard doc rode the makeover (0.74.0) and DOX — the house
+  discipline rode the DOX integration (0.76.0).
+- Rendering is the host's shared marked-backed renderer
+  (`host.markdown.render`, the one renderer since 0.78.0 — the
+  per-module markdown.ts copies are retired) with the sentinel
+  discipline: escape before the parser, restore after — document
+  text can never become live markup, but full markdown renders
+  (links, tables, blockquotes, h4–h6). Links to sibling docs (`docs/<name>.md`)
+  open in the reader; other links keep the renderer's safety rules.
+- Keeping these docs TRUE is part of changing the system: when a
+  contract changes, its document changes in the same commit. (Step 8
+  caught its own example: the test-call route is `/api/test/call`,
+  not a provider-namespaced path — verified against the router.)

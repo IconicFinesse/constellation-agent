@@ -1,0 +1,20 @@
+/* The agent page (Fidelity Pass Step 3) — v1 _core/agent's character
+   page, adapted: the wave-float avatar, the info card, the repo link. */
+.agent-page-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.agent-page-card { display: flex; flex-direction: column; gap: 14px; }
+.agent-page-avatar-stage { display: flex; justify-content: center; padding: 10px 0 0; }
+.agent-page-avatar-image { width: 180px; height: 180px; object-fit: contain; animation: agent-page-avatar-float 12.4s ease-in-out infinite; }
+@keyframes agent-page-avatar-float {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-10px) rotate(2deg); }
+}
+.agent-page-eyebrow { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .15em; color: var(--color-accent-primary); margin: 0; }
+.agent-page-info-copy h2, .agent-page-card-header h2 { margin: 4px 0 8px; font-size: 1.35rem; }
+.agent-page-info-copy p, .agent-page-card-header p { color: var(--color-text-secondary); line-height: 1.65; }
+.agent-page-highlights { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.agent-page-highlight h3 { margin: 0 0 3px; font-size: 0.95rem; }
+.agent-page-highlight p { margin: 0; font-size: 0.9rem; }
+.agent-page-link-row, .agent-page-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.agent-page-link-row a, .agent-page-actions a { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
+.agent-page-note { color: var(--color-text-tertiary); font-size: 13px; line-height: 1.6; margin: 0; }
+@media (prefers-reduced-motion: reduce) { .agent-page-avatar-image { animation: none; } }

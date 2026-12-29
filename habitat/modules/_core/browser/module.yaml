@@ -1,0 +1,6 @@
+title: Browser
+description: The embedded browser surface — native desktop apps only, as in v1
+icon: "travel_explore"
+view: view.html
+surfaces:
+  - main

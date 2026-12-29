@@ -1,0 +1,14 @@
+{
+  "name": "ca2-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Constellation Agent 2.0 backend service (Phase 1). Node stdlib only at runtime; TypeScript is a build-time dependency.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/node": "^22.10.0"
+  }
+}

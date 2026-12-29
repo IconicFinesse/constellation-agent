@@ -1,0 +1,6 @@
+title: Agent Page
+description: Who the agent is — v1's #/agent character page, ported
+icon: "✦"
+view: view.html
+surfaces:
+  - main

@@ -1,0 +1,11 @@
+title: Documentation
+icon: "menu_book"
+description: How Constellation Agent 2.0 works — the module contract, spaces, the engine, and the safety model, written for this system.
+view: view.html
+store: store.ts
+surfaces:
+  - main
+tiles:
+  - id: documentation
+    title: Documentation
+    spans: [1, 2]
