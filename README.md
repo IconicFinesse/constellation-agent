@@ -15,6 +15,26 @@
   <a href="https://github.com/agent0ai/space-agent">Space Agent</a> codebase.</em>
 </p>
 
+## Repository layout — read this first
+
+This repo holds **two generations** of Constellation Agent:
+
+- **`habitat/` — CA 2.0, the living program.** A ground-up TypeScript rebuild:
+  heavy backend in a Debian container, thin web window, modules all the way
+  down, L0 boot/recovery layer, L1 editable system layer, L2 private state.
+  This is the daily driver and where all current development happens. It is
+  in **beta** (`v2.0-beta.*` tags) until a real release is called. Per-build
+  record: `habitat/AGENTS.md`.
+- **Repository root — CA v1, frozen.** The browser-resident program forked
+  from Space Agent (`app/`, `server/`, `space.js`, …), last released as
+  v1.6.1 "Second Light, steadied". It still runs, but it is not developed;
+  the sections below describe v1. It will be archived once CA 2.0 leaves
+  beta.
+- **`packaging/` and `.github/` — release machinery** shared by both,
+  including the desktop release workflow.
+
+`main` is the single source of record. All branches PR into `main`.
+
 ## What this is
 
 [Space Agent](https://github.com/agent0ai/space-agent) is a browser-resident agent
