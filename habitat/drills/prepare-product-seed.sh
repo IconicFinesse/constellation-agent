@@ -60,7 +60,12 @@ SEED="$DEPLOY/.product-seed"
 STAGE="$DEPLOY/.product-seed.new.$$"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/factory"
-git -C "$SOURCE_REPO" bundle create "$STAGE/product.bundle" "$COMMIT"
+HEAD_COMMIT="$(git -C "$SOURCE_REPO" rev-parse --verify HEAD^{commit})"
+if [ "$HEAD_COMMIT" != "$COMMIT" ]; then
+  echo "prepare-product-seed: source HEAD $HEAD_COMMIT is not the seed commit $COMMIT; check out the exact commit first" >&2
+  exit 1
+fi
+git -C "$SOURCE_REPO" bundle create "$STAGE/product.bundle" HEAD
 for tree in "${TREES[@]}"; do
   git -C "$SOURCE_REPO" archive "$COMMIT" "habitat/$tree" | tar -x -C "$STAGE/factory"
 done
@@ -69,9 +74,10 @@ mv "$STAGE/factory/habitat/authoring" "$STAGE/authoring"
 mv "$STAGE/factory/habitat/starter" "$STAGE/starter"
 mv "$STAGE/factory/habitat/root" "$STAGE/root"
 rm -rf "$STAGE/factory"
+tree_digest() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum); }
 for tree in "${TREES[@]}"; do
   [ -e "$STAGE/$tree" ] || { echo "prepare-product-seed: source commit has no $tree tree" >&2; exit 1; }
-  if [ -e "$SOURCE_HABITAT/$tree" ] && ! diff -qr "$SOURCE_HABITAT/$tree" "$STAGE/$tree" >/dev/null; then
+  if [ -e "$SOURCE_HABITAT/$tree" ] && [ "$(tree_digest "$SOURCE_HABITAT/$tree")" != "$(tree_digest "$STAGE/$tree")" ]; then
     echo "prepare-product-seed: factory tree $tree differs from source work tree" >&2
     exit 1
   fi
@@ -84,7 +90,8 @@ const release = { version, commit, bundleSha256, ...(tag ? { releaseTag: tag } :
 fs.writeFileSync(out, JSON.stringify(release, null, 2) + '\n');
 NODE
 mkdir -p "$SEED"
-rm -rf "$SEED/modules" "$SEED/authoring" "$SEED/starter" "$SEED/root"
+mkdir -p "$SEED/modules"
+rm -rf "$SEED/modules/_core" "$SEED/authoring" "$SEED/starter" "$SEED/root"
 mv "$STAGE/product.bundle" "$SEED/product.bundle"
 mv "$STAGE/product-release.json" "$SEED/product-release.json"
 for tree in "${TREES[@]}"; do mv "$STAGE/$tree" "$SEED/$tree"; done
