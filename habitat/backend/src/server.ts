@@ -1115,11 +1115,13 @@ if (require.main === module) {
     const recovery = process.env.CA_RECOVERY === '1';
     const imageRoot = process.env.CA_MODULES_DIR || path.join(factoryRoot, 'modules');
     const system = new SystemLayer({ dataDir: DATA_DIR, factoryRoot, recovery });
+    const validatorPrivate = path.join(DATA_DIR, '.system-state', 'validator-private');
+    fs.mkdirSync(validatorPrivate, { recursive: true });
     system.setValidator(async (candidateRoot: string) => {
       const candidate = new ModuleHost({
         imageRoot,
         productRoot: path.join(candidateRoot, 'modules'),
-        writableRoot: recovery ? path.join(DATA_DIR, '.system-state', 'recovery-disabled') : path.join(DATA_DIR, 'modules'),
+        writableRoot: validatorPrivate,
         dataDir: DATA_DIR,
         cacheDir: path.join(DATA_DIR, '.module-cache'),
       });

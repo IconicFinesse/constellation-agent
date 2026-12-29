@@ -123,10 +123,12 @@ if (require.main === module) {
       const { ModuleHost } = await import('./modules');
       const layer = new SystemLayer({ dataDir, factoryRoot });
       const validator = async (candidateRoot: string): Promise<void> => {
+        const validatorPrivate = path.join(dataDir, '.system-state', 'validator-private');
+        fs.mkdirSync(validatorPrivate, { recursive: true });
         const candidate = new ModuleHost({
           imageRoot: path.join(factoryRoot, 'modules'),
           productRoot: path.join(candidateRoot, 'modules'),
-          writableRoot: path.join(dataDir, 'modules'),
+          writableRoot: validatorPrivate,
           dataDir,
           cacheDir: path.join(dataDir, '.module-cache'),
         });
