@@ -13,6 +13,37 @@ export interface MigrationResult {
   productCommit: string | null;
   migratedModules: string[];
   detachedPrivatePaths: number;
+  retiredLegacyKit: boolean;
+}
+
+// The old writable layout kept a seeded copy of the authoring kit under
+// L2 authoring/. Product source owns the kit now at L1 system/authoring;
+// the L2 copy is stale and was never private user data. Retire it only
+// when the active product kit exists, preserving private ancestry by
+// detaching the index entries rather than committing a deletion.
+function retireLegacyPrivateKit(dataDir: string): boolean {
+  const legacy = path.join(dataDir, 'authoring');
+  const active = path.join(dataDir, 'system', 'authoring');
+  if (!fs.existsSync(legacy) || !fs.existsSync(active)) return false;
+  if (fs.existsSync(path.join(dataDir, '.git'))) {
+    execFileSync('git', ['-C', dataDir, 'rm', '--cached', '--ignore-unmatch', '-q', '-r', '--', 'authoring']);
+  }
+  fs.rmSync(legacy, { recursive: true, force: true });
+  return true;
+}
+
+// Keep the nested product checkout and system internals out of private
+// git status. Versioning already path-limits commits; this prevents the
+// separate repos from looking like dirty private state.
+function excludeSystemInternals(dataDir: string): void {
+  if (!fs.existsSync(path.join(dataDir, '.git', 'info'))) return;
+  const file = path.join(dataDir, '.git', 'info', 'exclude');
+  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const wanted = ['/system/', '/.system-state/', '/.module-cache/'];
+  const missing = wanted.filter((entry) => !current.split(/\r?\n/).includes(entry));
+  if (!missing.length) return;
+  const prefix = current && !current.endsWith('\n') ? '\n' : '';
+  fs.writeFileSync(file, `${current}${prefix}${missing.join('\n')}\n`);
 }
 
 function walkFiles(root: string, rel = ''): string[] {
@@ -42,11 +73,16 @@ export async function migrateLayered(opts: {
   const { dataDir, factoryRoot } = opts;
   const legacyRoot = path.join(dataDir, 'modules', '_core');
   const systemRoot = path.join(dataDir, 'system');
-  if (fs.existsSync(systemRoot)) return { already: true, productCommit: null, migratedModules: [], detachedPrivatePaths: 0 };
+  if (fs.existsSync(systemRoot)) {
+    const retiredLegacyKit = retireLegacyPrivateKit(dataDir);
+    excludeSystemInternals(dataDir);
+    return { already: true, productCommit: null, migratedModules: [], detachedPrivatePaths: 0, retiredLegacyKit };
+  }
 
   const layer = new SystemLayer({ dataDir, factoryRoot, validator: opts.validator, recovery: opts.recovery });
   let bootstrapped = false;
   let detached = false;
+  let detachedCount = 0;
   let localCommit: string | null = null;
   const migrated: string[] = [];
   try {
@@ -89,7 +125,6 @@ export async function migrateLayered(opts: {
       // Only after every product commit is validated and live. The private
       // repository keeps its ancestry and all private files untouched; its
       // index drops product paths without creating a private commit.
-      let detachedCount = 0;
       if (fs.existsSync(path.join(dataDir, '.git'))) {
         const tracked = execFileSync('git', ['-C', dataDir, 'ls-files', '-z', '--', 'modules/_core'], { encoding: 'utf8' })
           .split('\0').filter(Boolean);
@@ -98,9 +133,10 @@ export async function migrateLayered(opts: {
       }
       fs.rmSync(legacyRoot, { recursive: true, force: true });
       detached = true;
-      return { already: false, productCommit: localCommit, migratedModules: migrated, detachedPrivatePaths: detachedCount };
     }
-    return { already: false, productCommit: null, migratedModules: [], detachedPrivatePaths: 0 };
+    const retiredLegacyKit = retireLegacyPrivateKit(dataDir);
+    excludeSystemInternals(dataDir);
+    return { already: false, productCommit: localCommit, migratedModules: migrated, detachedPrivatePaths: detachedCount, retiredLegacyKit };
   } catch (err) {
     // Before touching the private layer, a failed migration removes only its
     // own newly-created product checkout so a corrected retry starts clean.
@@ -135,8 +171,11 @@ if (require.main === module) {
         await candidate.validateAll();
       };
       const result = await migrateLayered({ dataDir, factoryRoot, validator });
-      if (result.already) console.log('layer migration: already migrated (/l1/system exists); nothing changed');
-      else console.log(`layer migration: complete — modules=${result.migratedModules.join(', ') || 'none'}, local_product_commit=${result.productCommit ?? 'none'}, private_index_paths_detached=${result.detachedPrivatePaths}`);
+      if (result.already) {
+        console.log(`layer migration: already migrated (/l1/system exists); legacy_kit_retired=${result.retiredLegacyKit}`);
+      } else {
+        console.log(`layer migration: complete — modules=${result.migratedModules.join(', ') || 'none'}, local_product_commit=${result.productCommit ?? 'none'}, private_index_paths_detached=${result.detachedPrivatePaths}, legacy_kit_retired=${result.retiredLegacyKit}`);
+      }
     })().catch((err) => { console.error(`layer migration failed: ${err instanceof Error ? err.message : String(err)}`); process.exitCode = 1; });
   }
 }

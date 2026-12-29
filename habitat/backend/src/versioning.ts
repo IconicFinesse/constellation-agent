@@ -35,14 +35,16 @@ function privateDiffPathspec(scope: VersionScope): string[] {
   return scope === 'private' ? [...trees, ':(exclude)modules/_core'] : trees;
 }
 
-// A private checkout can still contain legacy modules/_core in old
-// commits. Never let Time Travel materialize product source into L2.
+// A private checkout can still contain legacy modules/_core or the old
+// seeded authoring kit in old commits. Never let private Time Travel
+// materialize product source or the retired kit into L2.
 async function scrubLegacyPrivateProduct(dataDir: string, root: string, amend: boolean): Promise<void> {
-  const legacy = path.join(dataDir, 'modules', '_core');
-  const tracked = await git(root, ['ls-files', '--', 'modules/_core']);
-  if (!fs.existsSync(legacy) && !tracked.out.trim()) return;
-  fs.rmSync(legacy, { recursive: true, force: true });
-  await git(root, ['rm', '--cached', '--ignore-unmatch', '-q', '-r', '--', 'modules/_core']);
+  const legacy = [path.join(dataDir, 'modules', '_core'), path.join(dataDir, 'authoring')];
+  const tracked = await git(root, ['ls-files', '--', 'modules/_core', 'authoring']);
+  const present = legacy.some((dir) => fs.existsSync(dir));
+  if (!present && !tracked.out.trim()) return;
+  for (const dir of legacy) fs.rmSync(dir, { recursive: true, force: true });
+  await git(root, ['rm', '--cached', '--ignore-unmatch', '-q', '-r', '--', 'modules/_core', 'authoring']);
   if (amend) await git(root, ['commit', '-q', '--amend', '--no-edit']);
 }
 

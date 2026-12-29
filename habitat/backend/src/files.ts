@@ -106,6 +106,7 @@ export function listFiles(dataDir: string, rel: string): FileListing | null {
   if (listing && lay.layer === 'L0' && lay.inner === '' && !fs.existsSync(path.join(lay.root, 'AGENTS.md')) && fs.existsSync(path.join(lay.root, 'root', 'AGENTS.md'))) {
     listing = { ...listing, entries: [...listing.entries, { name: 'AGENTS.md', dir: false, size: 0 }].sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1)) };
   }
+  if (listing && lay.layer !== 'L2' && lay.inner === '') listing = { ...listing, entries: listing.entries.filter((e) => !e.name.startsWith('.')) };
   if (listing && lay.layer === 'L2') listing = { ...listing, entries: listing.entries.filter((e) => !isPrivateReserved(e.name)) };
   if (listing && lay.layer === 'L1' && lay.inner === 'modules') listing = { ...listing, entries: listing.entries.filter((e) => e.name === '_core') };
   return listing ? { ...listing, path: rel } : null;

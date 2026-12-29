@@ -291,6 +291,7 @@ test('one-shot migration preserves a live fork as product history and never rewr
   fs.writeFileSync(path.join(old, '.forked.json'), '{"fromImage":"old"}\n');
   writeProduct(data, 'modules/brauk/keep/store.ts', 'export const keep = true;\n');
   writeProduct(data, 'sessions/s1.json', '{"messages":[]}\n');
+  writeProduct(data, 'authoring/development/SKILL.md', '# stale writable-layer kit\n');
   git(data, ['init', '-q', '-b', 'main']);
   git(data, ['config', 'user.name', 'Brauk']);
   git(data, ['config', 'user.email', 'brauk@localhost']);
@@ -309,6 +310,11 @@ test('one-shot migration preserves a live fork as product history and never rewr
   assert.equal(fs.existsSync(old), false);
   assert.equal(fs.existsSync(path.join(data, 'modules', 'brauk', 'keep', 'store.ts')), true);
   assert.equal(fs.existsSync(path.join(data, 'sessions', 's1.json')), true);
+  assert.equal(migrated.retiredLegacyKit, true);
+  assert.equal(fs.existsSync(path.join(data, 'authoring')), false);
+  assert.equal(git(data, ['ls-files', '--', 'authoring']), '', 'private index no longer tracks the retired kit');
+  const excludes = fs.readFileSync(path.join(data, '.git', 'info', 'exclude'), 'utf8');
+  assert.ok(excludes.includes('/system/') && excludes.includes('/.system-state/') && excludes.includes('/.module-cache/'));
   assert.equal(git(data, ['rev-parse', 'HEAD']), oldHead, 'no new private commit or rewritten ancestry');
   assert.equal(git(data, ['ls-files', '--', 'modules/_core']), '', 'private index no longer tracks product paths');
   writeProduct(data, 'modules/brauk/keep/store.ts', 'export const keep = "after";\n');
@@ -323,6 +329,29 @@ test('one-shot migration preserves a live fork as product history and never rewr
   assert.equal(git(path.join(data, 'system'), ['rev-list', '--count', 'refs/ca2/seeded..live']), '1');
   const again = await migrateLayered({ dataDir: data, factoryRoot: factory, validator });
   assert.equal(again.already, true);
+  assert.equal(again.retiredLegacyKit, false);
+  assert.equal((await layer.bootstrap()).state, 'current');
+});
+
+test('already-migrated volume can retire a recreated legacy private kit', async () => {
+  const { data, factory, layer } = fixture();
+  const first = await migrateLayered({ dataDir: data, factoryRoot: factory });
+  assert.equal(first.already, false);
+  // Simulate an older or manually restored L2 kit after the product checkout exists.
+  writeProduct(data, 'authoring/skills-seed/old/SKILL.md', '# old seeded copy\n');
+  fs.mkdirSync(path.join(data, 'modules', 'brauk'), { recursive: true });
+  writeProduct(data, 'modules/brauk/keep/store.ts', 'export const keep = true;\n');
+  git(data, ['init', '-q', '-b', 'main']);
+  git(data, ['config', 'user.name', 'Brauk']);
+  git(data, ['config', 'user.email', 'brauk@localhost']);
+  git(data, ['add', '-A']);
+  git(data, ['commit', '-q', '-m', 'private with legacy kit']);
+  const second = await migrateLayered({ dataDir: data, factoryRoot: factory });
+  assert.equal(second.already, true);
+  assert.equal(second.retiredLegacyKit, true);
+  assert.equal(fs.existsSync(path.join(data, 'authoring')), false);
+  assert.equal(git(data, ['ls-files', '--', 'authoring']), '');
+  assert.equal(fs.existsSync(path.join(data, 'modules', 'brauk', 'keep', 'store.ts')), true);
   assert.equal((await layer.bootstrap()).state, 'current');
 });
 

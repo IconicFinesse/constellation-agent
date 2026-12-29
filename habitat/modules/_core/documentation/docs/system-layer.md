@@ -67,3 +67,6 @@ to bypass failed validation.
 Rollback from this layer model to a pre-layer image needs the paired
 pre-migration volume snapshot. Product edits and later release mistakes
 are recovered by git commits or recovery reset without restoring L2.
+The one-shot migration also retires the old seeded L2 `authoring/` copy
+when the product kit exists at L1 `system/authoring/`, and excludes the
+product checkout and state directories from private git status.
