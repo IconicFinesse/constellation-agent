@@ -1,6 +1,23 @@
 /* The agent module — thread + citizen (Fidelity Pass Step 3).
    Values are v1's: agent-thread.css for the thread, onscreen-agent.css
-   for the citizen. Classes are shared by both mounts. */
+   for the citizen. Classes are shared by both mounts.
+   L1 fork (2026-12-19): head-drag cursor, width-resize grip, live
+   markdown preview rule; height-resize grip moved to the panel's TOP edge.
+   L1 fork (2026-12-20): the context window display (chip + popover).
+   L1 fork (2026-12-27): flip-y — the panel's inverted orientation when the
+   avatar is near the top edge (cluster top-aligned, panel column-reversed:
+   composer top, thread below, head bottom, height grip on the bottom edge,
+   context popover opening downward). The open panel is ABSOLUTELY
+   positioned inside the cluster (the cluster box is just the avatar) and
+   its left/top/width/height are set inline by store.ts layoutPanel()
+   every frame — the geometry is a continuous function of the avatar's
+   position, so it slides and never leaves the viewport.
+   L1 fork (2026-12-27b): the compact reply preview redesigned — the white
+   bubble is now a dark glass card (name header + dismiss, rendered markdown
+   clamped with a soft fade, "Open chat" footer), same width as the pill;
+   the hint bubble follows the same glass language. A dismissed preview can
+   be restored with the #citizen-preview bubble button in the pill (shown
+   while a reply exists and the card is hidden). */
 
 /* ---------- shared thread ---------- */
 .agent-root { display: flex; flex-direction: column; height: calc(100dvh - var(--router-shell-start-clearance, 60px) - 40px); min-height: 0; }
@@ -23,6 +40,9 @@
 .message-bubble.is-queued { background: rgba(19, 32, 51, 0.62); border: 1px dashed rgba(148, 188, 255, 0.42); }
 .message-queued-state { font-size: 11px; text-transform: uppercase; letter-spacing: .12em; color: var(--color-text-tertiary); }
 .live-text { white-space: pre-wrap; word-break: break-word; }
+/* the live preview renders markdown now (throttled, see store.ts): the
+   rendered HTML carries its own whitespace, so do not pre-wrap it. */
+.live-text.message-markdown { white-space: normal; }
 
 .message-attachments { display: flex; flex-wrap: wrap; gap: 8px; }
 .chat-image { display: block; flex: 0 0 auto; max-width: 420px; width: auto; max-height: 300px; height: auto; border-radius: 10px; border: 1px solid rgba(148, 188, 255, 0.25); cursor: zoom-in; }
@@ -120,11 +140,53 @@
 .agent-footer-btn:hover { background: #142238; color: var(--color-text-primary); }
 .agent-footer-btn x-icon { font-size: 18px; }
 
+/* ---------- the context window display (2026-12-20) ----------
+   A compact summary chip in the footer's RIGHT cluster (before the
+   buttons — the floating citizen overlaps the footer's left end on the
+   routed page): a mini stacked bar + percent. Clicking opens the detail
+   card above the chip, anchored to its RIGHT edge: title + used/window ·
+   percent, the stacked bar, the per-category legend rows, "View context",
+   a divider, and the "Latest run" In · Out · Cached line. The bar
+   colours are the data graphic's own (context.ts CATS), not kit tokens. */
+.agent-ctx-wrap { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
+.agent-ctx-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 8px 2px 6px; border-radius: 999px; border: 1px solid var(--color-border-soft); background: var(--color-surface-2); color: var(--color-text-secondary); font-size: 11.5px; font-weight: 600; line-height: 1; cursor: pointer; }
+.agent-ctx-chip:hover { background: #142238; color: var(--color-text-primary); border-color: var(--color-border-strong); }
+.agent-ctx-chip[aria-expanded="true"] { border-color: var(--color-accent-primary); color: var(--color-text-primary); }
+.agent-ctx-mini { display: inline-flex; align-items: stretch; width: 34px; height: 6px; border-radius: 999px; overflow: hidden; background: rgba(148, 167, 201, 0.22); }
+.agent-ctx-seg { display: block; height: 100%; min-width: 0; }
+.agent-ctx-pct { font-variant-numeric: tabular-nums; }
+
+.agent-ctx-panel { position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 30; width: min(20rem, calc(100vw - 48px)); padding: 14px 16px 12px; border-radius: 16px; border: 1px solid var(--color-border-strong); background: rgba(11, 18, 34, 0.96); backdrop-filter: blur(20px) saturate(1.08); -webkit-backdrop-filter: blur(20px) saturate(1.08); color: var(--color-text-primary); font-size: 13px; cursor: default; animation: agent-ctx-in 140ms ease-out; }
+@keyframes agent-ctx-in { from { opacity: 0; transform: translateY(4px); } }
+.agent-ctx-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.agent-ctx-title { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--color-text-secondary); white-space: nowrap; }
+.agent-ctx-total { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-ctx-bar { display: flex; align-items: stretch; width: 100%; height: 7px; border-radius: 999px; overflow: hidden; background: rgba(148, 167, 201, 0.22); margin-bottom: 14px; }
+.agent-ctx-legend { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.agent-ctx-row { display: flex; align-items: center; gap: 10px; }
+.agent-ctx-swatch { flex: 0 0 10px; width: 10px; height: 10px; border-radius: 3px; }
+.agent-ctx-label { flex: 1; min-width: 0; color: var(--color-text-secondary); font-size: 13px; }
+.agent-ctx-val { color: var(--color-text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-ctx-view { display: inline-flex; align-items: center; gap: 2px; min-height: 0; padding: 2px 0; border: none; border-radius: 6px; background: transparent; color: var(--color-text-tertiary); font-size: 12.5px; cursor: pointer; }
+.agent-ctx-view:hover { background: transparent; color: var(--color-text-primary); border: none; }
+.agent-ctx-view x-icon { font-size: 16px; }
+.agent-ctx-divider { height: 1px; background: var(--color-border-soft); margin: 8px 0 10px; }
+.agent-ctx-latest { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--color-text-tertiary); font-size: 12.5px; }
+.agent-ctx-latest-label { white-space: nowrap; }
+.agent-ctx-latest-facts { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-ctx-latest-facts strong { color: var(--color-text-primary); font-weight: 650; }
+/* flipped panel: the composer sits at the TOP, so the card must open DOWN */
+.citizen-panel.flip-y .agent-ctx-panel { bottom: auto; top: calc(100% + 10px); }
+
 /* ---------- the citizen (onscreen agent) ---------- */
 .citizen-cluster { position: absolute; left: 18px; bottom: 18px; display: flex; align-items: flex-end; gap: 10px; pointer-events: none; animation: citizen-settle-in 180ms ease-out; }
 .citizen-cluster > * { pointer-events: auto; }
 .citizen-cluster.dock-left { flex-direction: row-reverse; }
 .citizen-cluster.dock-right { left: auto; right: 18px; }
+/* flipped cluster (avatar near the top edge): items align to the TOP
+   (the open panel is absolutely positioned too — see .citizen-panel —
+   so this only matters for the compact column, which is never flipped). */
+.citizen-cluster.flip-y { align-items: flex-start; }
 @keyframes citizen-settle-in { from { opacity: 0; transform: translateY(4px); } }
 .citizen-avatar { width: 88px; height: 88px; padding: 0; background: transparent; border: none; cursor: grab; flex: 0 0 auto; animation: citizen-avatar-float 8.4s linear infinite; }
 .citizen-avatar:active { cursor: grabbing; }
@@ -138,15 +200,45 @@
   75% { transform: rotate(0deg) translate(-5px, -8px); }
   100% { transform: rotate(-6deg) translate(0, 0); }
 }
-.citizen-hint { position: absolute; right: 106px; bottom: 64px; background: #fff; color: #15263c; border-radius: 1rem; padding: 6px 12px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* the hint: dark glass in the citizen's language (was a white pill) */
+.citizen-hint { position: absolute; right: 106px; bottom: 64px; background: rgba(11, 18, 34, 0.9); border: 1px solid var(--color-border-strong); color: var(--color-text-primary); border-radius: 1rem; padding: 6px 12px; font-size: 13px; font-weight: 600; white-space: nowrap; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 .citizen-cluster.dock-left .citizen-hint { right: auto; left: 106px; }
 
 /* compact mode */
-.citizen-compact { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(22rem, calc(100vw - 150px)); }
+.citizen-compact { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(24rem, calc(100vw - 130px)); }
 .citizen-cluster.dock-left .citizen-compact { align-items: flex-start; }
-.citizen-bubble { background: #fff; color: #15263c; border: none; border-radius: 1.5rem; padding: 12px 16px; font-size: 14px; line-height: 1.55; text-align: left; cursor: pointer; max-width: min(20em, calc(100vw - 104px)); white-space: pre-wrap; word-break: break-word; animation: citizen-bubble-land 420ms cubic-bezier(0.2, 1.24, 0.32, 1); }
+
+/* The compact reply preview (redesigned 2026-12-27b): a dark glass card
+   in the citizen's own language — name header + dismiss, the reply
+   RENDERED through the host markdown renderer and clamped with a soft
+   fade when there is more, and an "Open chat" footer. It replaced the
+   plain white box; same width as the pill below it. */
+.citizen-bubble { display: flex; flex-direction: column; width: 100%; background: rgba(11, 18, 34, 0.86); border: 1px solid var(--color-border-strong); border-radius: 1.15rem; backdrop-filter: blur(20px) saturate(1.08); -webkit-backdrop-filter: blur(20px) saturate(1.08); color: var(--color-text-primary); overflow: hidden; animation: citizen-bubble-land 420ms cubic-bezier(0.2, 1.24, 0.32, 1); }
 @keyframes citizen-bubble-land { from { opacity: 0; transform: translateY(8px) scale(0.96); } }
-.citizen-pill { display: flex; align-items: center; gap: 7px; background: rgba(11, 18, 34, 0.82); border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 6px 6px 6px 10px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); width: min(24rem, calc(100vw - 130px)); min-height: 3.1rem; }
+.citizen-bubble-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 5px 12px; }
+.citizen-bubble-avatar { width: 20px; height: 20px; object-fit: contain; flex: 0 0 auto; }
+.citizen-bubble-name { flex: 1; min-width: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.citizen-bubble-dismiss { background: transparent; border: none; min-height: 24px; min-width: 24px; width: 24px; height: 24px; padding: 0; border-radius: 8px; color: var(--color-text-tertiary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.citizen-bubble-dismiss:hover { background: #142238; color: var(--color-text-primary); border: none; }
+.citizen-bubble-dismiss x-icon { font-size: 15px; }
+.citizen-bubble-open { display: flex; flex-direction: column; cursor: pointer; text-align: left; }
+.citizen-bubble-open:focus-visible { outline: 2px solid rgba(148, 188, 255, 0.42); outline-offset: -2px; }
+.citizen-bubble-body { position: relative; max-height: 7.5rem; overflow: hidden; padding: 0 14px; }
+.citizen-bubble-body .message-markdown { font-size: 13px; line-height: 1.55; color: var(--color-text-primary); }
+.citizen-bubble-body .message-markdown > :first-child { margin-top: 0; }
+.citizen-bubble-body .message-markdown p { margin: 0.45em 0; }
+.citizen-bubble-body .message-markdown h1, .citizen-bubble-body .message-markdown h2, .citizen-bubble-body .message-markdown h3 { font-size: 13.5px; margin: 0.5em 0 0.25em; }
+.citizen-bubble-body .message-markdown h4, .citizen-bubble-body .message-markdown h5, .citizen-bubble-body .message-markdown h6 { font-size: 12.5px; margin: 0.5em 0 0.25em; }
+.citizen-bubble-body .message-markdown pre { padding: 8px 10px; border-radius: 8px; max-height: 5.5rem; overflow: auto; }
+.citizen-bubble-body .message-markdown ul, .citizen-bubble-body .message-markdown ol { margin: 0.35em 0; }
+/* the fade appears ONLY when the body is actually clamped (measured after
+   render in updateBubble): it signals "there is more" without lying. */
+.citizen-bubble-body.is-clamped::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3.2rem; background: linear-gradient(to bottom, rgba(11, 18, 34, 0) 0%, rgba(11, 18, 34, 0.7) 55%, rgba(11, 18, 34, 0.95) 100%); pointer-events: none; }
+.citizen-bubble-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 8px 14px 10px; border-top: 1px solid var(--color-border-soft); color: var(--color-accent-primary); font-size: 12px; font-weight: 650; letter-spacing: .04em; }
+.citizen-bubble-foot x-icon { font-size: 15px; }
+.citizen-bubble-open:hover .citizen-bubble-foot { color: var(--color-ice); }
+
+.citizen-pill { display: flex; align-items: center; gap: 7px; background: rgba(11, 18, 34, 0.82); border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 6px 6px 6px 10px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); width: 100%; min-height: 3.1rem; }
 .citizen-grip { display: inline-flex; align-items: center; color: var(--color-text-tertiary); cursor: grab; flex: 0 0 auto; touch-action: none; }
 .citizen-grip x-icon { font-size: 19px; }
 .citizen-status { font-weight: 600; font-size: 14px; white-space: nowrap; color: var(--color-text-primary); }
@@ -156,11 +248,24 @@
 .citizen-pill-send x-icon { font-size: 18px; }
 .citizen-more { background: transparent; border: none; min-height: 2.3rem; min-width: 2.3rem; padding: 0; border-radius: 50%; color: var(--color-text-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 2.3rem; }
 .citizen-more:hover { background: #142238; color: var(--color-text-primary); }
+/* restore button: the reply preview was dismissed — bring it back. Shown
+   only while a reply exists and the card is hidden (see syncPreviewBtn). */
+.citizen-preview { background: transparent; border: none; min-height: 2.3rem; min-width: 2.3rem; padding: 0; border-radius: 50%; color: var(--color-accent-primary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 2.3rem; }
+.citizen-preview:hover { background: #142238; color: var(--color-text-primary); }
+.citizen-preview x-icon { font-size: 18px; }
 
 /* full mode */
-.citizen-panel { position: relative; display: flex; flex-direction: column; width: min(24.5rem, calc(100vw - 120px)); max-height: calc(100vh - 40px); border-radius: 1.4rem; background: rgba(11, 18, 34, 0.82); border: 1px solid var(--color-border-soft); backdrop-filter: blur(20px) saturate(1.08); -webkit-backdrop-filter: blur(20px) saturate(1.08); padding: 12px 14px; animation: citizen-panel-in 260ms cubic-bezier(0.2, 0.9, 0.25, 1); }
+/* ABSOLUTELY positioned inside .citizen-cluster: left/top/width/height are
+   set inline by store.ts layoutPanel() from the avatar's position (the
+   cluster box is just the avatar). The base width/height here are only the
+   pre-JS fallback. */
+.citizen-panel { position: absolute; display: flex; flex-direction: column; width: 24.5rem; height: 34rem; border-radius: 1.4rem; background: rgba(11, 18, 34, 0.82); border: 1px solid var(--color-border-soft); backdrop-filter: blur(20px) saturate(1.08); -webkit-backdrop-filter: blur(20px) saturate(1.08); padding: 12px 14px; animation: citizen-panel-in 260ms cubic-bezier(0.2, 0.9, 0.25, 1); }
 @keyframes citizen-panel-in { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
-.citizen-panel-head { display: flex; align-items: center; gap: 9px; padding-bottom: 8px; }
+/* flipped panel (v1's invert): composer top, thread below, head bottom */
+.citizen-panel.flip-y { flex-direction: column-reverse; }
+.citizen-panel-head { display: flex; align-items: center; gap: 9px; padding-bottom: 8px; cursor: grab; touch-action: none; user-select: none; }
+.citizen-panel-head:active { cursor: grabbing; }
+.citizen-panel-head button { cursor: pointer; }
 .citizen-head-avatar { width: 34px; height: 34px; object-fit: contain; flex: 0 0 auto; }
 .citizen-head-titles { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
 .citizen-head-name { font-weight: 650; font-size: 0.95rem; }
@@ -173,8 +278,21 @@
 .citizen-panel .agent-footer-info { background: var(--color-surface-2); border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 2px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .citizen-head-spacer { flex: 1; }
 .citizen-panel .thread-scroll { padding-right: 2px; }
-.citizen-resize { position: absolute; left: 0; right: 0; bottom: -8px; height: 16px; cursor: ns-resize; display: flex; align-items: flex-start; justify-content: center; }
-.citizen-resize::after { content: ""; width: 2.5rem; height: 4px; border-radius: 999px; background: rgba(168, 186, 219, 0.4); margin-top: 2px; }
+/* the height grip rides the FREE edge: the TOP in the normal orientation
+   (drag up to grow, the bottom stays put), the BOTTOM when flipped (drag
+   down to grow, the top stays put). Its box is relative to the panel. */
+.citizen-resize { position: absolute; left: 0; right: 0; top: -8px; height: 16px; cursor: ns-resize; display: flex; align-items: flex-end; justify-content: center; touch-action: none; }
+.citizen-resize::after { content: ""; width: 2.5rem; height: 4px; border-radius: 999px; background: rgba(168, 186, 219, 0.4); margin-bottom: 2px; }
+.citizen-panel.flip-y .citizen-resize { top: auto; bottom: -8px; align-items: flex-start; }
+.citizen-panel.flip-y .citizen-resize::after { margin-bottom: 0; margin-top: 2px; }
+/* the width grip rides the panel's OUTER edge (away from the avatar).
+   Both edges are panel-relative; the cluster dock class picks which one. */
+.citizen-resize-x { position: absolute; top: 0; bottom: 0; width: 14px; cursor: ew-resize; touch-action: none; }
+.citizen-cluster.dock-left .citizen-resize-x { right: -7px; }
+.citizen-cluster.dock-right .citizen-resize-x { left: -7px; }
+.citizen-resize-x::after { content: ""; position: absolute; top: 50%; transform: translateY(-50%); width: 4px; height: 2.5rem; border-radius: 999px; background: rgba(168, 186, 219, 0.4); }
+.citizen-cluster.dock-left .citizen-resize-x::after { right: 5px; }
+.citizen-cluster.dock-right .citizen-resize-x::after { left: 5px; }
 
 /* edge-hidden states: the agent tucks itself against a screen edge */
 .citizen-cluster.edge-left { transform: translateX(calc(-100% + 34px)); }
@@ -192,6 +310,17 @@
   .citizen-avatar, .citizen-bubble, .citizen-panel, .citizen-cluster { animation: none; }
   .execution-card.is-running .execution-status x-icon, .turn-progress-spin x-icon { animation: none; }
 }
+
+/* 0.91.0: the error box's Retry button (L1 fork) */
+.error-box .error-retry { margin-left: 10px; padding: 2px 10px; border-radius: 8px; border: 1px solid rgba(255, 141, 152, 0.5); color: inherit; background: transparent; font: inherit; cursor: pointer; }
+.error-box .error-retry:disabled { opacity: .45; cursor: default; }
+/* Reasoning capture (0.94.0): collapsed thinking block above the answer */
+.thinking-block { margin: 4px 0 8px; padding: 4px 10px; border-left: 2px solid rgba(255, 255, 255, 0.14); border-radius: 6px; opacity: .78; font-size: 0.92em; }
+.thinking-summary { cursor: pointer; list-style: none; user-select: none; }
+.thinking-summary::-webkit-details-marker { display: none; }
+.thinking-summary::before { content: '▸ '; }
+.thinking-block[open] > .thinking-summary::before { content: '▾ '; }
+.thinking-text { white-space: pre-wrap; margin: 6px 0 2px; line-height: 1.45; }
 
 /* ---------- slash commands (0.101.0) ---------- */
 .command-palette { position: fixed; z-index: 2147483600; /* top layer (0.101.2): above .citizen-root 2147482000 — the palette must sit above the citizen and every module surface */ display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 12px; background: rgba(11, 18, 34, 0.96); border: 1px solid var(--color-border-soft); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }

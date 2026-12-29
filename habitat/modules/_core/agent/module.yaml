@@ -3,7 +3,7 @@ description: The chat surface — and the floating citizen: avatar, compact mode
 icon: "✦"
 view: view.html
 citizenView: citizen.html
-store: store.ts
+store: store-citizen.ts
 surfaces:
   - main
   - citizen
