@@ -9,8 +9,8 @@ procedure.
 
 - The engine reads **front matter only** to build the catalog.
   Every turn's transient context carries the catalog — each skill's
-  name and one-line description — noted in the trail like every
-  other injection.
+  name and one-line description (clipped to 60 chars, 0.95.0) —
+  noted in the trail like every other injection.
 - A skill's **body is never injected**. It enters a turn only when
   the agent deliberately reads the file with `file_read`, an
   ordinary dispatch in the trail. Nothing auto-loads, and skills

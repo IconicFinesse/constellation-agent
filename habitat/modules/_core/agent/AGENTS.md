@@ -42,7 +42,9 @@ sessions, and trail stay core.
 - Stream events are the typed TurnEvent names: text arrives as
   `assistant-delta` (a `delta` listener sat dead from Phase 2 until
   Fidelity Step 3 — the settled re-render masked it), outcomes as
-  `turn-end`. Execution cards pair settled calls with their results by
+  `turn-end`. A failed turn's `turn-end` carries `error` (0.91.0) —
+  the error box shows that text, with a Retry button re-sending
+  `lastUserText`. Execution cards pair settled calls with their results by
   `tool_call_id`; live cards carry status only and fill in at settle.
 - Markdown renders through `host.markdown.render` ONLY (the host's
   one renderer since 0.78.0; the module-local markdown.ts is retired):
@@ -64,6 +66,46 @@ sessions, and trail stay core.
   sees; never reduce an image result to text-only in the thread.
 - Sends during a running turn QUEUE (v1 behavior) and fire in order at
   settle; they never preempt and never vanish.
+- Live parity (0.93.0): live text renders markdown on each rAF flush
+  (plain text is the fallback), live cards title from the backend's
+  `argsSummary` and show the `dispatch` event's `durationMs`, settled
+  `<pre>` previews cap at 4,000 chars with a remainder note, and the
+  footer's usage line comes from `/api/sessions/:id/usage` (the last
+  recorded ModelCallFacts), falling back to the chars/4 estimate when
+  that read fails.
+- Live cards are complete (0.99.0): `dispatch-start` carries the full
+  `args` JSON and `dispatch` the `output` text, so an expanded live card
+  shows arguments and result immediately; a step of two or more tool
+  calls folds into one grouped row (`N tool calls — names · time`),
+  expanding to the individual cards.
+- Reasoning (0.94.0): a stored `msg.reasoning` renders as a collapsed
+  `Thinking` block above the answer (settled from the message, live from
+  `assistant-reasoning-delta` into `.thinking-text`); the answer row
+  follows it. Each fresh live reasoning segment (0.99.3) opens a new
+  step and clears the live group boundary (`liveGroup`/`lastLiveCard`)
+  so cards never fold into an earlier step's group.
+- Stream-error banner (0.100.1): a `turn-end` error the stream already
+  delivered is never overwritten by the catch's generic line, and a real
+  stream rejection names the underlying exception
+  (`The stream broke (<message>) — check the trail for the record.`).
+  Server-side the `/api/chat` SSE does carry the turn-end error text
+  (covered by `tests/truncated.test.ts` end-to-end).
+- Empty session, empty bubble (0.99.4): `showEmpty()` clears
+  `lastAssistantText` (the source of `latestReply` → `#citizen-bubble`),
+  and `resync()` calls `onSettled` so the compact bubble refreshes after
+  a cross-mount session switch — a new/empty session never shows the
+  previous session's answer.
+- The copy action rides only an answer (0.99.2): `.assistant-message-actions`
+  is appended only when `msg.content` is non-empty — a tool-only step
+  (thinking + cards) renders no empty actions row, so tool groups sit
+  close together.
+- Scroll follows the book, not the stream (0.99.1): live updates
+  (`follow()`) only scroll while the reader is pinned to the bottom
+  (within 32 px) — scrolling up mid-turn un-pins, returning to the
+  bottom re-pins, and a reader who scrolled away keeps their place
+  across the settle re-render (`readerAway`). Reasoning deltas and the
+  turn-end used to force the scroll unconditionally and locked the
+  thread to the bottom while the model worked.
 - Holds decide through the core endpoint with `{ approved: boolean }`.
 - Citizen positioning is AVATAR-anchored (checkpoint fix, 2026-12-17):
   the cluster box changes width when the dock flips or the panel opens,
@@ -83,3 +125,31 @@ sessions, and trail stay core.
   routed root bounds itself (`height: calc(100dvh - clearance - 40px)`
   in style.css) and the thread pane scrolls internally. The overlay
   mount's height comes from the shell's overlay container instead.
+- Slash commands (0.101.0): a leading `/` in EITHER composer (routed
+  textarea or citizen pill) is a command, never typed text. The catalog
+  comes from `GET /api/commands` (`loadCommands()`; built-in
+  `FALLBACK_COMMANDS` if the fetch fails) and the palette
+  (`attachCommandPalette`, one per input, fixed above the input) renders
+  that list: `↑`/`↓` move, Tab completes, Enter on an exact name runs it
+  (Enter on a partial completes), Esc / click-elsewhere closes, a click
+  runs. One palette is open at a time across both inputs (module-level
+  `paletteCloser`), and the list clamps to the viewport top (a composer
+  low on a short viewport must never clip the first rows). The palette is
+  the top layer: `z-index: 2147483600` in style.css — it is a document.body
+  child, so anything lower sits under `.citizen-root` (2147482000) and the
+  app surfaces; never drop it back to a small z-index. The palette's
+  keydown listener must stay attached BEFORE the
+  composer's Enter-to-send listener (init attaches it first; the citizen
+  pill does the same before `pillGo`'s listener) — an exact-name Enter
+  calls `stopImmediatePropagation()`.
+- `handleSlash()` is the ONE entry point (send() intercepts a leading `/`
+  before the queue so `/stop` acts mid-turn). Client commands run in the
+  store: `/retry` (`send(lastUserText)`), `/stop` (`abortCtl.abort()`),
+  `/new` (setSession(null) + showEmpty), `/usage` (GET usage →
+  `usageLine`), `/help` (notice listing the catalog). `/compact` POSTs
+  `/api/sessions/:id/compact`; turn-kind commands (`/nudge`) ride
+  `send('/nudge', [], 'nudge')` so `/api/chat` carries `command` — the
+  history row is `/nudge`, the engine maps it to a system instruction on
+  the wire. Unknown `/word` and trailing args → a `.command-note` notice,
+  nothing sent. Notices never enter history. `/nudge` and `/compact`
+  refuse while a turn runs with a notice; `/retry` waits.

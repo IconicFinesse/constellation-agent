@@ -60,6 +60,10 @@
 
 /* execution cards */
 .tool-run-group { display: flex; flex-direction: column; gap: 6px; }
+.tool-group-body { border-top: 1px solid var(--color-border-soft); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.tool-group-body .chat-image { margin-top: 2px; }
+.tool-group.is-open .execution-chev { transform: rotate(180deg); }
+.tool-group-head .execution-status x-icon { font-size: 15px; }
 .execution-card { background: rgba(11, 18, 34, 0.46); border: 1px solid var(--color-border-soft); border-radius: 12px; overflow: hidden; }
 .execution-head { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; border: none; min-height: 0; padding: 7px 10px; text-align: left; cursor: pointer; color: var(--color-text-primary); }
 .execution-head:hover { background: rgba(24, 37, 64, 0.5); border: none; }
@@ -188,3 +192,11 @@
   .citizen-avatar, .citizen-bubble, .citizen-panel, .citizen-cluster { animation: none; }
   .execution-card.is-running .execution-status x-icon, .turn-progress-spin x-icon { animation: none; }
 }
+
+/* ---------- slash commands (0.101.0) ---------- */
+.command-palette { position: fixed; z-index: 2147483600; /* top layer (0.101.2): above .citizen-root 2147482000 — the palette must sit above the citizen and every module surface */ display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 12px; background: rgba(11, 18, 34, 0.96); border: 1px solid var(--color-border-soft); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.command-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 8px; padding: 6px 9px; color: var(--color-text-primary); font: inherit; font-size: 0.9rem; cursor: pointer; }
+.command-row.is-selected, .command-row:hover { background: rgba(148, 188, 255, 0.14); }
+.command-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }
+.command-preview { padding: 6px 9px 2px; border-top: 1px solid var(--color-border-soft); margin-top: 2px; font-size: 0.78rem; color: var(--color-text-secondary); }
+.command-note { align-self: flex-start; max-width: 100%; white-space: pre-wrap; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); border-radius: 10px; padding: 8px 12px; font-size: 0.84rem; color: var(--color-text-secondary); }

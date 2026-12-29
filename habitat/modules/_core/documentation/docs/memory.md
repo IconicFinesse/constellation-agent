@@ -31,3 +31,8 @@ Layer](docs/writable-layer.md)) shows every belief change.
 The whole memory rides every turn, so it is kept deliberately
 small — a handful of files, entries that earn their tokens. The
 Atlas surfaces oversized entries so they can be condensed.
+
+0.95.0: the injection is hard-capped at `memoryInjectMaxChars`
+(default 12,000 chars; 0 disables). Past the cap, files are cut at
+the file boundary and the turn's memory block says so:
+`(memory truncated at N chars)`.

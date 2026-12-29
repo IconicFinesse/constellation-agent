@@ -59,6 +59,34 @@ export function saveSession(dataDir: string, session: Session): void {
   fs.renameSync(tmp, file);
 }
 
+// Async writes (0.97.0): a session JSON can grow to megabytes, and the
+// synchronous rewrite blocked the one event loop that also serves SSE.
+// The payload is serialized at call time (a later mutation cannot leak
+// into an earlier write), written with fs.promises + tmp/rename, and
+// serialized per file through a promise chain — a second save never
+// overtakes the first, and a failed write never poisons the chain.
+const writeChains = new Map<string, Promise<void>>();
+
+function enqueueFileWrite(file: string, payload: string): Promise<void> {
+  const run = async (): Promise<void> => {
+    const tmp = file + '.tmp';
+    await fs.promises.writeFile(tmp, payload);
+    await fs.promises.rename(tmp, file);
+  };
+  const prev = writeChains.get(file) ?? Promise.resolve();
+  const next = prev.then(run, run);
+  const tail = next.catch(() => {});
+  writeChains.set(file, tail);
+  void tail.then(() => { if (writeChains.get(file) === tail) writeChains.delete(file); });
+  return next;
+}
+
+/** Async session save — same durability contract (await it before the
+ *  model call) without holding the event loop. */
+export function saveSessionAsync(dataDir: string, session: Session): Promise<void> {
+  return enqueueFileWrite(fileFor(dataDir, session.id), JSON.stringify(session));
+}
+
 export function listSessions(dataDir: string): string[] {
   return fs.readdirSync(sessionsDir(dataDir))
     .filter((f) => f.endsWith('.json') && !f.endsWith('.prompt.json'))
@@ -90,6 +118,11 @@ export function savePromptSnapshot(dataDir: string, sessionId: string, snapshot:
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(snapshot));
   fs.renameSync(tmp, file);
+}
+
+/** Async prompt-snapshot save (0.97.0) — same per-file serialization. */
+export function savePromptSnapshotAsync(dataDir: string, sessionId: string, snapshot: PromptSnapshot): Promise<void> {
+  return enqueueFileWrite(promptFileFor(dataDir, sessionId), JSON.stringify(snapshot));
 }
 
 export function loadPromptSnapshot(dataDir: string, sessionId: string): PromptSnapshot | null {

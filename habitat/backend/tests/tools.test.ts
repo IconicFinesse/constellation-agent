@@ -17,6 +17,13 @@ function tmpL2(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-l2-'));
 }
 
+/** Poll until a hold is registered (0.97.0): a fixed sleep raced the async
+ *  session writes in the turn prologue — polling is deterministic. */
+async function waitForHold(gate: GateBroker, count = 1, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (gate.list().length < count && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+}
+
 test('tools are confined to L2: escapes are rejected', async () => {
   const l2 = tmpL2();
   assert.throws(() => resolveInL1(l2, '../secret.txt'));
@@ -48,10 +55,11 @@ test('a gated delete holds, and a DENY leaves the file standing with the hold in
     { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete keep.txt', emit: (ev) => events.push(ev) },
   );
-  await new Promise((r) => setTimeout(r, 60)); // let the hold register
+  await waitForHold(gate); // hold registered
   const pending = gate.list();
   assert.equal(pending.length, 1);
   assert.equal(pending[0].tool, 'file_delete');
+  await new Promise((r) => setTimeout(r, 50)); // the decision lands ≥ 40 ms after the hold registered
   gate.decide('c1', false);
   const result = await turn;
   assert.equal(result.outcome, 'answered');
@@ -65,7 +73,7 @@ test('a gated delete holds, and a DENY leaves the file standing with the hold in
   assert.ok(finished?.steps.some((s) => s.kind === 'hold-released' && s.status === 'denied'));
 });
 
-test('a disconnect during a hold does NOT decide it — the turn parks, then completes on approval (Step 4 battery B2)', async () => {
+test('a Stop during a hold does NOT decide it — the turn parks, then ends stopped after the decision (0.92.0)', async () => {
   const l2 = tmpL2();
   fs.writeFileSync(path.join(l2, 'parked.txt'), 'wait for me');
   const gate = new GateBroker();
@@ -74,25 +82,27 @@ test('a disconnect during a hold does NOT decide it — the turn parks, then com
   const chatFn = (async (opts: { signal?: AbortSignal }) => {
     calls++;
     if (calls === 1) return { content: '', facts, toolCalls: [{ id: 'c7', name: 'file_delete', arguments: JSON.stringify({ path: 'parked.txt' }) }] } as CallResult;
-    // the post-hold call must NOT inherit the dead client's aborted signal
-    assert.equal(opts.signal, undefined);
-    return { content: 'Deleted after all.', facts, toolCalls: [] } as CallResult;
+    // 0.92.0: the post-hold call carries the turn's signal — a Stop ends the turn
+    assert.equal(opts.signal, ctl.signal);
+    return { content: 'should not get here', facts, toolCalls: [] } as CallResult;
   }) as never;
   const turn = runTurn(
     { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete parked.txt', signal: ctl.signal, emit: () => {} },
   );
-  await new Promise((r) => setTimeout(r, 60)); // hold registered
+  await waitForHold(gate); // hold registered
   assert.equal(gate.list().length, 1);
-  ctl.abort(); // the tab closes mid-hold
+  ctl.abort(); // the user pressed Stop (or the tab closed) mid-hold
   await new Promise((r) => setTimeout(r, 60));
-  assert.equal(gate.list().length, 1); // still parked — a closed tab is not a decision
+  assert.equal(gate.list().length, 1); // still parked — a Stop is not a decision
   assert.equal(fs.existsSync(path.join(l2, 'parked.txt')), true); // and nothing ran
   gate.decide('c7', true);
   const result = await turn;
-  assert.equal(result.outcome, 'answered');
-  assert.equal(result.reply, 'Deleted after all.');
-  assert.equal(fs.existsSync(path.join(l2, 'parked.txt')), false);
+  assert.equal(result.outcome, 'stopped');
+  assert.equal(calls, 1, 'no post-hold model call: the signal was already aborted');
+  assert.equal(fs.existsSync(path.join(l2, 'parked.txt')), true, 'the approved delete did not run after the Stop');
+  const finished = new TrailStore(l2, 500).readAll().find((r) => r.state === 'finished');
+  assert.ok(finished?.steps.some((s) => s.kind === 'dispatch' && s.tool === 'file_delete' && s.status === 'stopped'));
 });
 
 test('an APPROVED gated delete runs, and the dispatch lands in the trail', async () => {
@@ -109,7 +119,7 @@ test('an APPROVED gated delete runs, and the dispatch lands in the trail', async
     { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, gate, chatFn },
     { userText: 'delete gone.txt', emit: () => {} },
   );
-  await new Promise((r) => setTimeout(r, 60));
+  await waitForHold(gate);
   gate.decide('c9', true);
   const result = await turn;
   assert.equal(result.reply, 'Deleted.');

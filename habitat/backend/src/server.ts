@@ -9,8 +9,9 @@ import { isConfigured, setupPassword, verifyPassword, issueToken, verifyToken, c
 import { isProviderConfigured, storeProviderKey, streamChat } from './provider';
 import { TrailStore } from './trail';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ChatMessage } from './prefix';
-import { TrailRecord, TurnEvent } from './types';
-import { runTurn } from './engine';
+import { TrailRecord, TurnEvent, ModelCallFacts, TrailStep } from './types';
+import { runTurn, compactHistory, fixedPromptEstimate } from './engine';
+import { CORE_COMMANDS, commandForChat } from './commands';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
 import { readLayout, writeLayout, tileRegistry, STARTER_LAYOUT, setTileRegistrySource } from './dashboard';
 import { setScaffoldHost } from './scaffold';
@@ -29,6 +30,11 @@ import { seedAuthoring } from './authoring';
 import { ModuleHost, setActiveHost, moduleStorageRoot } from './modules';
 
 const GATE = new GateBroker();
+/** Per-session turn lock (0.92.0): sessionId → token while a turn runs.
+ *  One turn at a time per session — a second concurrent turn used to
+ *  interleave history writes (last save wins) and lose one side's work. */
+const ACTIVE_TURNS = new Map<string, string>();
+const BUSY_TURN_ERROR = 'a turn is already running on this session';
 
 // One writable layer (Filesystem Layout Fix, 2026-12-17): L1 is the
 // only data root — config, the .service corner, and every working
@@ -483,6 +489,11 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           if (!hold) return json(404, { ok: false, error: 'no such pending hold' });
           return json(200, { ok: true, callId, approved: body.approved });
         }
+        // Slash commands (0.101.0): the catalog the composer palette renders.
+        // The window never hard-codes command names — it renders this list.
+        if (url.pathname === '/api/commands' && req.method === 'GET') {
+          return json(200, { ok: true, commands: CORE_COMMANDS });
+        }
         if (url.pathname === '/api/sessions' && req.method === 'GET') {
           return json(200, { ok: true, sessions: listSessions(dataDir) });
         }
@@ -492,6 +503,45 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           return snapshot
             ? json(200, { ok: true, prompt: snapshot })
             : json(404, { ok: false, error: 'no prompt snapshot for that session yet' });
+        }
+        // Session usage (0.93.0): what the footer needs — the last recorded
+        // model-call facts (ttft, generation, prompt/cached/completion) and
+        // the last finished record's total tokens, beside the configured
+        // context window. Nulls are honest: nothing recorded yet.
+        const usageMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/usage$/);
+        if (usageMatch && req.method === 'GET') {
+          const sid = decodeURIComponent(usageMatch[1]);
+          const records = new TrailStore(dataDir, cfg.trailRingSize).recent(cfg.trailRingSize).filter((r) => r.sessionId === sid);
+          let lastCall: ModelCallFacts | null = null;
+          let lastTokens: number | null = null;
+          let turns = 0;
+          for (const r of records) {
+            if (r.state !== 'finished') continue;
+            turns++;
+            if (typeof r.tokens === 'number') lastTokens = r.tokens;
+            for (const s of r.steps) {
+              if (s.kind === 'assistant-turn' && s.call) lastCall = s.call;
+            }
+          }
+          return json(200, { ok: true, sessionId: sid, model: cfg.model, contextWindow: cfg.contextWindow, turns, lastTokens, lastCall });
+        }
+        // /compact (0.101.0): force the compaction path now — the same
+        // compactHistory() the turn loop uses, with the threshold gate
+        // bypassed. The stored history is never rewritten; a digest marker
+        // is appended and saved. Returns the note the window shows.
+        const compactMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/compact$/);
+        if (compactMatch && req.method === 'POST') {
+          const sid = decodeURIComponent(compactMatch[1]);
+          const session = loadSession(dataDir, sid);
+          if (!session.history.length) return json(200, { ok: true, changed: false, note: 'nothing to compact — this session has no history yet' });
+          const steps: TrailStep[] = [];
+          const r = await compactHistory({ cfg, dataDir, chatFn: streamChat, fixedEstimate: fixedPromptEstimate(cfg.model) }, session, steps, { force: true });
+          const hooks = steps.filter((s) => s.kind === 'hook');
+          const digestErr = hooks.find((h) => h.hook === 'digest' && h.status === 'error');
+          if (digestErr) return json(200, { ok: false, changed: false, error: digestErr.note ?? 'the digest call failed' });
+          if (!r.changed) return json(200, { ok: true, changed: false, note: `nothing to compact yet — the history is ${session.history.length} message(s) and nothing sits past the protected tail` });
+          const parts = hooks.filter((h) => h.status === 'ok' && (h.hook === 'digest' || h.hook === 'elide' || h.hook === 'elide-tail')).map((h) => h.note ?? h.hook);
+          return json(200, { ok: true, changed: true, note: parts.join(' · ') || 'compacted', tokensEstimate: r.est });
         }
         if (url.pathname.startsWith('/api/sessions/') && req.method === 'GET') {
           const id = decodeURIComponent(url.pathname.slice('/api/sessions/'.length));
@@ -873,8 +923,18 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           return json(200, { ok: true, attachment: { name: rawName, path: `uploads/${stored}`, size: data.length } });
         }
         if (url.pathname === '/api/chat' && req.method === 'POST') {
-          const body = JSON.parse(await readBody(req)) as { sessionId?: string; message?: string; spaceId?: string; benchId?: string; attachments?: { name?: string; path?: string }[] };
+          const body = JSON.parse(await readBody(req)) as { sessionId?: string; message?: string; spaceId?: string; benchId?: string; attachments?: { name?: string; path?: string }[]; command?: string };
           if (typeof body.message !== 'string' || body.message.length === 0) return json(400, { ok: false, error: 'message required' });
+          // Slash command (0.101.0): a chat request may name a turn-kind
+          // command (only /nudge today) — the engine records the command row
+          // and maps it to a system instruction on the wire. Anything else
+          // is refused, never quietly treated as a typed message.
+          let commandName: string | undefined;
+          if (body.command !== undefined) {
+            const spec = commandForChat(body.command);
+            if (!spec) return json(400, { ok: false, error: `not a turn command: ${String(body.command).slice(0, 40)}` });
+            commandName = spec.name;
+          }
           // Attachment refs are honored only for real files under L1 uploads/.
           const attachments: { name: string; path: string; size: number }[] = [];
           if (Array.isArray(body.attachments)) {
@@ -900,13 +960,28 @@ export function createServer(dataDir = DATA_DIR): http.Server {
           res.on('close', () => ctl.abort());
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
           const emit = (ev: TurnEvent) => { try { res.write(`data: ${JSON.stringify(ev)}\n\n`); } catch { /* client gone */ } };
-          const result = await runTurn(
+          // Per-session turn lock (0.92.0): a second concurrent turn on the
+          // same session is refused at once with a turn-end error — no queue
+          // — and the first turn is untouched. Released in finally.
+          const lockKey = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : null;
+          if (lockKey && ACTIVE_TURNS.has(lockKey)) {
+            const busyTurnId = `busy-${Date.now().toString(36)}`;
+            emit({ type: 'turn-end', turnId: busyTurnId, ts: Date.now(), outcome: 'error', error: BUSY_TURN_ERROR });
+            try { res.write(`data: ${JSON.stringify({ type: 'result', turnId: busyTurnId, sessionId, outcome: 'error', reply: '' })}\n\n`); } catch { /* client gone */ }
+            return res.end();
+          }
+          if (lockKey) ACTIVE_TURNS.set(lockKey, Date.now().toString(36));
+          try {
+            const result = await runTurn(
             { cfg, dataDir, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
-            { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments },
+            { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments, ...(commandName ? { command: commandName } : {}) },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);
           try { res.write(`data: ${JSON.stringify({ type: 'result', ...result })}\n\n`); } catch { /* client gone */ }
           return res.end();
+          } finally {
+            if (lockKey) ACTIVE_TURNS.delete(lockKey);
+          }
         }
         return json(404, { ok: false, error: 'not found (yet — later Phase 1 steps add the engine API)' });
       }

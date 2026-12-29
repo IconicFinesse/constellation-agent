@@ -2,6 +2,7 @@
 // backend service, never writable by agent code and never visible to the sandbox.
 import * as fs from 'fs';
 import * as path from 'path';
+import type { ReplayReasoning } from './prefix';
 
 export interface CaConfig {
   port: number;
@@ -26,6 +27,42 @@ export interface CaConfig {
   contextWindow: number;
   /** Sandbox runner sidecar URL (Step 5). The backend never holds the Docker socket; the runner does. */
   runnerUrl: string;
+  /** Parallel safe-tool dispatch (0.87.0): the most parallel-marked
+   *  tool calls the engine runs at once inside one model batch. Default
+   *  4 (Hermes runs 8, but its tool set is lighter); clamped 1–16. */
+  toolParallelMax: number;
+  /** Provider transport hardening (0.88.0): a stream that sends nothing
+   *  for this long is aborted and retried — the silent-hang guard. */
+  providerStallMs: number;
+  /** Total attempts per model call (first try included); clamped 1–10. */
+  providerMaxAttempts: number;
+  /** Backoff between attempts: min(retryMaxMs, base × 2^(n−1)) × jitter. */
+  providerRetryBaseMs: number;
+  providerRetryMaxMs: number;
+  /** `max_tokens` sent with every model call; 0 leaves the field off. */
+  maxOutputTokens: number;
+  /** `temperature` on the request body; null omits the field entirely. */
+  temperature: number | null;
+  /** Global tool-result cap (0.89.0): a tool result longer than this is
+   *  stored as a 20k preview + pointer, with the full text spilled to
+   *  L1/workspaces/spill/. 0 disables the cap. */
+  maxToolResultChars: number;
+  /** Compaction trigger (0.90.0): compact when the estimated prompt
+   *  crosses this share of contextWindow (D-C-2: default 0.85). */
+  compactionThresholdRatio: number;
+  /** Reasoning replay (0.94.0): whether stored assistant thinking traces
+   *  are echoed back to the provider on later calls. 'auto' (default)
+   *  echoes them only on tool_calls turns; 'always' on every stored
+   *  trace; 'never' sends none. */
+  replayReasoning: ReplayReasoning;
+  /** Context hygiene (0.95.0): the memory injection cap in chars. Over
+   *  budget, memory files are truncated at the file boundary with a
+   *  visible "(memory truncated at N chars)" note. 0 disables the cap. */
+  memoryInjectMaxChars: number;
+  /** Context hygiene (0.95.0): only images from the last N history
+   *  messages are re-sent to the provider; older images degrade to a
+   *  "[image omitted — older than N messages]" note. */
+  visionMaxAgeMessages: number;
 }
 
 export const CONFIG_DEFAULTS: CaConfig = {
@@ -37,6 +74,18 @@ export const CONFIG_DEFAULTS: CaConfig = {
   trailRingSize: 500,
   contextWindow: 512000,
   runnerUrl: 'http://runner:3300',
+  toolParallelMax: 4,
+  providerStallMs: 60_000,
+  providerMaxAttempts: 3,
+  providerRetryBaseMs: 1_000,
+  providerRetryMaxMs: 15_000,
+  maxOutputTokens: 32_768,
+  temperature: null,
+  maxToolResultChars: 60_000,
+  compactionThresholdRatio: 0.85,
+  replayReasoning: 'auto',
+  memoryInjectMaxChars: 12_000,
+  visionMaxAgeMessages: 12,
 };
 
 /** Load config from <dataDir>/config.json, falling back to defaults per field.
@@ -60,6 +109,18 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.vision === 'boolean') cfg.vision = raw.vision;
   if (typeof raw.trailRingSize === 'number' && raw.trailRingSize > 0) cfg.trailRingSize = Math.floor(raw.trailRingSize);
   if (typeof raw.contextWindow === 'number' && raw.contextWindow >= 0) cfg.contextWindow = Math.floor(raw.contextWindow);
+  if (typeof raw.toolParallelMax === 'number' && raw.toolParallelMax > 0) cfg.toolParallelMax = Math.min(16, Math.max(1, Math.floor(raw.toolParallelMax)));
+  if (typeof raw.providerStallMs === 'number' && raw.providerStallMs > 0) cfg.providerStallMs = Math.floor(raw.providerStallMs);
+  if (typeof raw.providerMaxAttempts === 'number' && raw.providerMaxAttempts > 0) cfg.providerMaxAttempts = Math.min(10, Math.max(1, Math.floor(raw.providerMaxAttempts)));
+  if (typeof raw.providerRetryBaseMs === 'number' && raw.providerRetryBaseMs >= 0) cfg.providerRetryBaseMs = Math.floor(raw.providerRetryBaseMs);
+  if (typeof raw.providerRetryMaxMs === 'number' && raw.providerRetryMaxMs >= 0) cfg.providerRetryMaxMs = Math.floor(raw.providerRetryMaxMs);
+  if (typeof raw.maxOutputTokens === 'number' && raw.maxOutputTokens >= 0) cfg.maxOutputTokens = Math.floor(raw.maxOutputTokens);
+  if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) cfg.temperature = Math.min(2, Math.max(-2, raw.temperature));
+  if (typeof raw.maxToolResultChars === 'number' && raw.maxToolResultChars >= 0) cfg.maxToolResultChars = Math.floor(raw.maxToolResultChars);
+  if (typeof raw.compactionThresholdRatio === 'number' && raw.compactionThresholdRatio > 0 && raw.compactionThresholdRatio < 1) cfg.compactionThresholdRatio = Math.min(0.99, Math.max(0.05, raw.compactionThresholdRatio));
+  if (raw.replayReasoning === 'auto' || raw.replayReasoning === 'always' || raw.replayReasoning === 'never') cfg.replayReasoning = raw.replayReasoning;
+  if (typeof raw.memoryInjectMaxChars === 'number' && raw.memoryInjectMaxChars >= 0) cfg.memoryInjectMaxChars = Math.floor(raw.memoryInjectMaxChars);
+  if (typeof raw.visionMaxAgeMessages === 'number' && raw.visionMaxAgeMessages >= 0) cfg.visionMaxAgeMessages = Math.floor(raw.visionMaxAgeMessages);
   return cfg;
 }
 

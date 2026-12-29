@@ -9,7 +9,7 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 // backend's TYPED fields (tool / status / approved) — never the old
 // name/ok/decision names.
 
-interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string; outcome?: string }
+interface ChatEvent { type: string; sessionId?: string; text?: string; tool?: string; callId?: string; status?: string; approved?: boolean; error?: string; outcome?: string; argsSummary?: string; args?: string; output?: string; durationMs?: number }
 interface AttachmentRef { name: string; path: string; size: number }
 interface ChatMsg {
   role: string; content: string;
@@ -17,6 +17,7 @@ interface ChatMsg {
   tool_call_id?: string;
   attachments?: AttachmentRef[];
   imageRef?: { path: string; mime: string };
+  reasoning?: string;
 }
 interface Hold { callId: string; name: string; args: Record<string, unknown>; reason?: string }
 
@@ -67,13 +68,100 @@ function parseArgs(text: string): Record<string, unknown> {
 
 /* ---------------- the execution card (v1 agent-thread) ---------------- */
 
-function executionCard(name: string, argsText: string, resultText: string | null, status: 'running' | 'ok' | 'error' | 'held'): HTMLElement {
+/** Settled result previews (0.93.0): a full tool result dumped into the
+ *  <pre> could be megabytes. Cap it and name what's missing — the session
+ *  record keeps the whole output. */
+const RESULT_PREVIEW_CHARS = 4_000;
+function capResultPreview(text: string): string {
+  if (text.length <= RESULT_PREVIEW_CHARS) return text;
+  return `${text.slice(0, RESULT_PREVIEW_CHARS)}\n… ${text.length - RESULT_PREVIEW_CHARS} more chars (full output in the session record)`;
+}
+
+/** Session usage (0.93.0): the footer's truth line, from
+ *  /api/sessions/:id/usage — model · 42k/512k ctx (8%) · cache 87% · 1.2 s */
+interface SessionUsage {
+  model?: string;
+  contextWindow?: number;
+  lastTokens?: number | null;
+  lastCall?: { ttftMs?: number | null; generationMs?: number | null; promptTokens?: number | null; cachedTokens?: number | null; completionTokens?: number | null } | null;
+}
+
+/** Slash commands (0.101.0): the catalog GET /api/commands serves — same
+ *  shape as the backend's CommandSpec. `kind` says how the window runs it:
+ *  turn (an engine turn via /api/chat with `command`), server (a backend
+ *  action on the session), client (handled here). */
+interface CommandSpec {
+  name: string;
+  args?: string;
+  summary: string;
+  kind: 'turn' | 'client' | 'server';
+  module?: string;
+}
+
+/** The palette's fallback if GET /api/commands fails — the server's
+ *  catalog is the source of truth; this list only keeps the palette alive. */
+const FALLBACK_COMMANDS: CommandSpec[] = [
+  { name: 'nudge', summary: 'Continue from where the model left off — no new message.', kind: 'turn' },
+  { name: 'retry', summary: 'Send your last message again.', kind: 'client' },
+  { name: 'stop', summary: 'Stop the turn that is running.', kind: 'client' },
+  { name: 'new', summary: 'Start a new session.', kind: 'client' },
+  { name: 'compact', summary: "Compact this session's history now.", kind: 'server' },
+  { name: 'usage', summary: 'Context, cache and last call for this session.', kind: 'client' },
+  { name: 'help', summary: 'List the available commands.', kind: 'client' },
+];
+
+/** Leading-slash parse (mirror of the backend's parseSlash): a command
+ *  only when the text starts with '/' and a name follows. */
+function parseCommandText(text: string): { name: string; rest: string } | null {
+  const m = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!m) return null;
+  return { name: m[1].toLowerCase(), rest: (m[2] ?? '').trim() };
+}
+
+const COMMAND_KIND_LABEL: Record<CommandSpec['kind'], string> = {
+  turn: 'starts a turn',
+  server: 'backend action',
+  client: 'window action',
+};
+
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
+
+function usageLine(u: SessionUsage, fallbackModel: string): string {
+  const parts: string[] = [];
+  if (u.model || fallbackModel) parts.push(u.model || fallbackModel);
+  const c = u.lastCall ?? null;
+  const prompt = typeof c?.promptTokens === 'number' ? c.promptTokens : null;
+  const win = typeof u.contextWindow === 'number' ? u.contextWindow : 0;
+  if (prompt !== null && win > 0) parts.push(`${fmtTokens(prompt)}/${fmtTokens(win)} ctx (${Math.round((prompt / win) * 100)}%)`);
+  if (prompt !== null && prompt > 0 && typeof c?.cachedTokens === 'number') parts.push(`cache ${Math.round((c.cachedTokens / prompt) * 100)}%`);
+  if (c && (typeof c.ttftMs === 'number' || typeof c.generationMs === 'number')) {
+    parts.push(`${(((c.ttftMs ?? 0) + (c.generationMs ?? 0)) / 1000).toFixed(1)} s`);
+  }
+  return parts.join(' · ');
+}
+
+/** Reasoning capture (0.94.0): the model's thinking, collapsed above the
+ *  answer. A <details> so it is one click away, never in the way. */
+function thinkingBlock(text: string): HTMLElement {
+  const details = el('details', 'thinking-block') as HTMLDetailsElement;
+  const summary = el('summary', 'thinking-summary', 'Thinking');
+  const body = el('div', 'thinking-text', text);
+  details.append(summary, body);
+  return details;
+}
+
+function executionCard(name: string, argsText: string, resultText: string | null, status: 'running' | 'ok' | 'error' | 'held', summaryHint?: string): HTMLElement {
   const card = el('div', `execution-card is-${status}`);
+  card.dataset.tool = name;
   const head = el('button', 'execution-head') as HTMLButtonElement;
   head.type = 'button';
   const disc = el('span', 'execution-status');
   disc.appendChild(icon(status === 'ok' ? 'check' : status === 'error' ? 'close' : status === 'held' ? 'pause' : 'progress_activity'));
-  const summary = argSummary(argsText);
+  const summary = summaryHint || argSummary(argsText);
   const title = el('span', 'execution-title', summary ? `${name} — ${summary}` : name);
   const chev = icon('expand_more');
   chev.classList.add('execution-chev');
@@ -89,7 +177,7 @@ function executionCard(name: string, argsText: string, resultText: string | null
     const outPane = el('div', 'execution-pane');
     outPane.appendChild(el('div', 'execution-pane-label', status === 'error' ? 'Error' : 'Output'));
     const outPre = el('pre', `execution-pane-scroll ${status === 'error' ? 'is-error' : ''}`);
-    outPre.textContent = resultText;
+    outPre.textContent = capResultPreview(resultText);
     outPane.appendChild(outPre);
     panes.appendChild(outPane);
   }
@@ -104,6 +192,7 @@ function executionCard(name: string, argsText: string, resultText: string | null
 function setCardStatus(card: HTMLElement, status: 'ok' | 'error' | 'held', durationMs?: number): void {
   card.classList.remove('is-running', 'is-ok', 'is-error', 'is-held');
   card.classList.add(`is-${status}`);
+  if (durationMs !== undefined) card.dataset.durationMs = String(durationMs);
   const disc = card.querySelector('.execution-status');
   if (disc) { disc.innerHTML = ''; disc.appendChild(icon(status === 'ok' ? 'check' : status === 'error' ? 'close' : 'pause')); }
   if (durationMs !== undefined) {
@@ -113,6 +202,103 @@ function setCardStatus(card: HTMLElement, status: 'ok' | 'error' | 'held', durat
       title.appendChild(d);
     }
   }
+  const group = card.closest('.tool-group') as HTMLElement | null;
+  if (group) refreshToolGroup(group);
+}
+
+/** The Output pane, live (0.99.0): the dispatch event carries the outcome
+ *  text, so a card is complete the moment the call settles — no waiting
+ *  for the final answer to re-render history. */
+function setCardOutput(card: HTMLElement, output: string | undefined, status: string): void {
+  if (typeof output !== 'string') return;
+  const panes = card.querySelector('.execution-panes');
+  if (!panes || panes.querySelector('.execution-output-pane')) return;
+  const failed = status === 'error' || status === 'timeout';
+  const outPane = el('div', 'execution-pane execution-output-pane');
+  outPane.appendChild(el('div', 'execution-pane-label', failed ? 'Error' : 'Output'));
+  const pre = el('pre', `execution-pane-scroll${failed ? ' is-error' : ''}`);
+  pre.textContent = capResultPreview(output);
+  outPane.appendChild(pre);
+  panes.appendChild(outPane);
+}
+
+/* ---------------- tool-call groups (2026-12-27) ----------------
+ * A step that fires several tool calls in a row used to stack one card
+ * per call and stretch the thread. Two or more calls now fold into one
+ * row — "4 tool calls — file_list ×3, file_read" — that expands to the
+ * individual cards; a lone call stays a plain card. */
+
+function toolRunSummary(cards: HTMLElement[]): { names: string; errors: number; running: number; held: number; ms: number; msKnown: boolean } {
+  const counts = new Map<string, number>();
+  let errors = 0;
+  let running = 0;
+  let held = 0;
+  let ms = 0;
+  let known = 0;
+  for (const c of cards) {
+    const n = c.dataset.tool ?? 'tool';
+    counts.set(n, (counts.get(n) ?? 0) + 1);
+    if (c.classList.contains('is-error')) errors++;
+    else if (c.classList.contains('is-running')) running++;
+    else if (c.classList.contains('is-held')) held++;
+    const d = Number(c.dataset.durationMs);
+    if (c.dataset.durationMs !== undefined && Number.isFinite(d)) { ms += d; known++; }
+  }
+  const names = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([n, k]) => (k > 1 ? `${n} ×${k}` : n))
+    .join(', ');
+  return { names, errors, running, held, ms, msKnown: known === cards.length };
+}
+
+function refreshToolGroup(group: HTMLElement): void {
+  const body = group.querySelector(':scope > .tool-group-body');
+  if (!body) return;
+  const cards = Array.from(body.querySelectorAll(':scope > .execution-card')) as HTMLElement[];
+  if (!cards.length) return;
+  const s = toolRunSummary(cards);
+  const st = s.running > 0 ? 'running' : s.errors > 0 ? 'error' : s.held > 0 ? 'held' : 'ok';
+  group.classList.remove('is-running', 'is-ok', 'is-error', 'is-held');
+  group.classList.add(`is-${st}`);
+  const disc = group.querySelector(':scope > .tool-group-head .execution-status');
+  if (disc) {
+    disc.innerHTML = '';
+    disc.appendChild(icon(st === 'ok' ? 'check' : st === 'error' ? 'close' : st === 'held' ? 'pause' : 'progress_activity'));
+  }
+  const title = group.querySelector(':scope > .tool-group-head .execution-title');
+  if (title) {
+    const bits = [`${cards.length} tool calls — ${s.names}`];
+    if (s.errors) bits.push(`${s.errors} failed`);
+    if (s.msKnown && s.ms > 0) bits.push(`${(s.ms / 1000).toFixed(1)}s`);
+    title.textContent = bits.join(' · ');
+  }
+}
+
+function buildToolGroup(open: boolean): HTMLElement {
+  const group = el('div', 'execution-card tool-group is-ok');
+  const head = el('button', 'execution-head tool-group-head') as HTMLButtonElement;
+  head.type = 'button';
+  const disc = el('span', 'execution-status');
+  disc.appendChild(icon('expand_more'));
+  const title = el('span', 'execution-title', 'tool calls');
+  const chev = icon('expand_more');
+  chev.classList.add('execution-chev');
+  head.append(disc, title, chev);
+  const body = el('div', 'tool-group-body');
+  if (!open) body.classList.add('hidden');
+  else group.classList.add('is-open');
+  head.addEventListener('click', () => {
+    body.classList.toggle('hidden');
+    group.classList.toggle('is-open');
+  });
+  group.append(head, body);
+  return group;
+}
+
+function addToToolGroup(group: HTMLElement, card: HTMLElement): void {
+  const body = group.querySelector(':scope > .tool-group-body');
+  if (body) body.appendChild(card);
+  refreshToolGroup(group);
 }
 
 /* ---------------- message rows ---------------- */
@@ -194,6 +380,15 @@ class ChatSurface {
   private queue: { text: string; files: File[] }[] = [];
   private pendingFiles: File[] = [];
   private lastAssistantText = '';
+  /** 0.91.0: the text of the last message the user sent — the error
+   *  box's Retry button re-sends it. */
+  private lastUserText = '';
+  /** Slash commands (0.101.0): the catalog from GET /api/commands (the
+   *  fallback list until the fetch lands, or if it fails). */
+  private commands: CommandSpec[] = FALLBACK_COMMANDS;
+  /** History length of the loaded session — /nudge needs something to
+   *  continue (0 = empty session). */
+  private historyCount = 0;
   onSettled: (() => void) | null = null;
 
   constructor(private host: ModuleHostApi, private els: SurfaceEls) {
@@ -203,6 +398,7 @@ class ChatSurface {
   get sessionId(): string | null { return this.currentId; }
   get busy(): boolean { return this.sending; }
   get latestReply(): string { return this.lastAssistantText; }
+  get catalog(): CommandSpec[] { return this.commands; }
 
   private setSession(id: string | null): void {
     this.currentId = id;
@@ -214,6 +410,11 @@ class ChatSurface {
 
   async init(): Promise<void> {
     const { input, sendBtn, select, fileInput } = this.els;
+    // Slash commands (0.101.0): catalog + composer palette. The palette's
+    // key listener attaches BEFORE the Enter-to-send listener below so
+    // Enter accepts a palette row instead of sending a half-typed command.
+    void this.loadCommands();
+    attachCommandPalette(this, input);
     sendBtn.addEventListener('click', () => {
       if (this.sending) { this.abortCtl?.abort(); return; }
       void this.sendFromComposer();
@@ -271,6 +472,107 @@ class ChatSurface {
   private showEmpty(): void {
     this.els.thread.innerHTML = '';
     this.els.thread.appendChild(el('div', 'empty', 'Send a message to start the onscreen agent thread.'));
+    // A new/empty session has no reply (0.99.4): the compact bubble read
+    // this leftover text and showed the previous session's answer.
+    this.lastAssistantText = '';
+    this.historyCount = 0;
+  }
+
+  /* ---------- slash commands (0.101.0) ---------- */
+
+  private async loadCommands(): Promise<void> {
+    try {
+      const { commands } = await this.host.api.get<{ commands: CommandSpec[] }>('/api/commands');
+      if (Array.isArray(commands) && commands.length) this.commands = commands;
+    } catch { /* the fallback list stays — the palette never dies silently */ }
+  }
+
+  /** A command notice in the thread (0.101.0): the answer to /help,
+   *  /usage, /compact and unknown commands. Never enters history. */
+  private addCommandNote(text: string): void {
+    this.els.thread.querySelector('.empty')?.remove();
+    const note = el('div', 'command-note');
+    note.textContent = text;
+    this.els.thread.appendChild(note);
+    this.els.scroll.scrollTop = this.els.scroll.scrollHeight;
+  }
+
+  /** Slash commands (0.101.0): ONE entry point for every mount — the
+   *  palette's Enter/click, the routed composer and the citizen pill all
+   *  ride send(), which lands here when the text starts with '/'. Returns
+   *  true when the text was handled as a command (never sent as ordinary
+   *  text); false leaves it as normal text. */
+  async handleSlash(raw: string): Promise<boolean> {
+    const parsed = parseCommandText(raw);
+    if (!parsed) return false;
+    const spec = this.commands.find((c) => c.name === parsed.name);
+    if (!spec) {
+      this.addCommandNote(`unknown command /${parsed.name} — /help lists the commands`);
+      return true;
+    }
+    if (parsed.rest) {
+      this.addCommandNote(`/${spec.name} takes no arguments`);
+      return true;
+    }
+    if (spec.name === 'help') {
+      this.addCommandNote(['Commands', ...this.commands.map((c) => `/${c.name}${c.args ? ` ${c.args}` : ''} — ${c.summary}`)].join('\n'));
+      return true;
+    }
+    if (spec.name === 'stop') {
+      if (this.abortCtl) { this.abortCtl.abort(); this.addCommandNote('stopping the running turn'); }
+      else this.addCommandNote('nothing is running');
+      return true;
+    }
+    if (spec.name === 'new') {
+      if (this.sending) { this.addCommandNote('a turn is running — /stop it first'); return true; }
+      this.setSession(null);
+      if (this.els.select) this.els.select.value = '';
+      this.showEmpty();
+      void this.renderFooter();
+      this.addCommandNote('started a new session');
+      this.els.input.focus();
+      return true;
+    }
+    if (spec.name === 'retry') {
+      if (this.sending) { this.addCommandNote('a turn is running — wait for it or /stop it'); return true; }
+      if (!this.lastUserText) { this.addCommandNote('no previous message to retry'); return true; }
+      void this.send(this.lastUserText);
+      return true;
+    }
+    if (spec.name === 'usage') {
+      if (!this.currentId) { this.addCommandNote('no session yet — send a message first'); return true; }
+      const sid = this.currentId;
+      const usage = await this.host.api.get<SessionUsage>(`/api/sessions/${encodeURIComponent(sid)}/usage`).catch(() => null);
+      if (!usage) { this.addCommandNote("could not read this session's usage"); return true; }
+      let model = '';
+      try { model = (await this.host.api.get<{ model: string }>('/api/admin/provider')).model; } catch { /* fallback */ }
+      this.addCommandNote(usageLine(usage, model) || 'no calls recorded for this session yet');
+      return true;
+    }
+    if (spec.name === 'compact') {
+      if (this.sending) { this.addCommandNote('a turn is running — /stop it first, then /compact'); return true; }
+      if (!this.currentId) { this.addCommandNote('no session yet — nothing to compact'); return true; }
+      const sid = this.currentId;
+      try {
+        const r = await this.host.api.post<{ ok: boolean; changed: boolean; note?: string; error?: string }>(`/api/sessions/${encodeURIComponent(sid)}/compact`, {});
+        this.addCommandNote(r.ok ? (r.note ?? 'compacted') : `compact failed: ${r.error ?? 'unknown error'}`);
+        if (r.ok && r.changed) void this.renderFooter();
+      } catch (err) {
+        this.addCommandNote(`compact failed: ${err instanceof Error ? err.message : 'request failed'}`);
+      }
+      return true;
+    }
+    if (spec.kind === 'turn') {
+      if (this.sending) { this.addCommandNote('a turn is already running — /stop it first or wait'); return true; }
+      if (spec.name === 'nudge' && (!this.currentId || this.historyCount === 0)) {
+        this.addCommandNote('nothing to nudge yet — send a message first');
+        return true;
+      }
+      await this.send(`/${spec.name}`, [], spec.name);
+      return true;
+    }
+    this.addCommandNote(`/${spec.name} is not handled by this window build`);
+    return true;
   }
 
   /* ---------- attachments ---------- */
@@ -328,6 +630,7 @@ class ChatSurface {
       thread.appendChild(el('div', 'empty', 'Could not load that session record.'));
       return;
     }
+    this.historyCount = history.length;
     if (!history.length) { this.showEmpty(); return; }
     let prevRole = '';
     let i = 0;
@@ -345,6 +648,7 @@ class ChatSurface {
         stack.appendChild(bubble);
         if (msg.attachments?.length) stack.appendChild(attachmentCards(msg.attachments));
       } else {
+        if (msg.reasoning) stack.appendChild(thinkingBlock(msg.reasoning));
         if (msg.content) {
           stack.appendChild(this.host.markdown.render(msg.content));
           this.lastAssistantText = msg.content;
@@ -356,32 +660,55 @@ class ChatSurface {
             if (history[j].tool_call_id) results.set(history[j].tool_call_id!, history[j]);
             j++;
           }
-          const group = el('div', 'tool-run-group');
+          const run = el('div', 'tool-run-group');
+          const entries: { card: HTMLElement; img: HTMLElement | null }[] = [];
           for (const call of msg.tool_calls) {
             const res = results.get(call.id);
-            group.appendChild(executionCard(
-              call.function.name, call.function.arguments,
-              res ? res.content : null,
-              res ? 'ok' : 'held', // no result on record: the call never settled
-            ));
-            // An image the tool showed the model shows the user too
-            // (0.85.0) — screenshots and view_image results render
-            // in the thread, under their card, never hidden in it.
-            if (res?.imageRef) group.appendChild(chatImage(res.imageRef.path));
+            entries.push({
+              card: executionCard(
+                call.function.name, call.function.arguments,
+                res ? res.content : null,
+                res ? 'ok' : 'held', // no result on record: the call never settled
+              ),
+              // An image the tool showed the model shows the user too
+              // (0.85.0) — screenshots and view_image results render
+              // in the thread, under their card, never hidden in it.
+              img: res?.imageRef ? chatImage(res.imageRef.path) : null,
+            });
           }
-          stack.appendChild(group);
+          if (entries.length >= 2) {
+            // Grouped (2026-12-27): a multi-call step folds into one row,
+            // collapsed; expanding shows the cards in model order.
+            const group = buildToolGroup(false);
+            for (const e of entries) {
+              addToToolGroup(group, e.card);
+              if (e.img) group.querySelector(':scope > .tool-group-body')?.appendChild(e.img);
+            }
+            run.appendChild(group);
+          } else {
+            for (const e of entries) {
+              run.appendChild(e.card);
+              if (e.img) run.appendChild(e.img);
+            }
+          }
+          stack.appendChild(run);
           i = j - 1;
         }
-        const actions = el('div', 'assistant-message-actions');
-        const copy = el('button', 'assistant-message-action') as HTMLButtonElement;
-        copy.type = 'button';
-        copy.title = 'Copy message';
-        copy.appendChild(icon('content_copy'));
-        copy.addEventListener('click', () => {
-          void navigator.clipboard?.writeText(msg.content).then(() => this.host.toast('Copied', 'success')).catch(() => {});
-        });
-        actions.appendChild(copy);
-        stack.appendChild(actions);
+        // Copy belongs to an answer (0.99.2): a tool-only assistant message
+        // (thinking + cards, no text) has nothing to copy and the empty
+        // actions row just stretched the gap between tool groups.
+        if (msg.content) {
+          const actions = el('div', 'assistant-message-actions');
+          const copy = el('button', 'assistant-message-action') as HTMLButtonElement;
+          copy.type = 'button';
+          copy.title = 'Copy message';
+          copy.appendChild(icon('content_copy'));
+          copy.addEventListener('click', () => {
+            void navigator.clipboard?.writeText(msg.content).then(() => this.host.toast('Copied', 'success')).catch(() => {});
+          });
+          actions.appendChild(copy);
+          stack.appendChild(actions);
+        }
       }
       row.appendChild(stack);
       thread.appendChild(row);
@@ -422,11 +749,20 @@ class ChatSurface {
     const gen = ++this.footerGen;
     let model = '';
     try { model = (await this.host.api.get<{ model: string }>('/api/admin/provider')).model; } catch { /* footer is furniture */ }
+    // 0.93.0: the truthful usage line — model · 42k/512k ctx (8%) · cache
+    // 87% · 1.2 s — from the trail's recorded ModelCallFacts. Best-effort:
+    // a failed fetch leaves the old chars/4 estimate in place.
+    const sid = this.currentId;
+    const usage = sid
+      ? await this.host.api.get<SessionUsage>(`/api/sessions/${encodeURIComponent(sid)}/usage`).catch(() => null)
+      : null;
     if (gen !== this.footerGen) return; // superseded while fetching
     footer.innerHTML = '';
     let tokens = 0;
     if (history) for (const m of history) tokens += Math.ceil((m.content?.length ?? 0) / 4);
-    const info = el('span', 'agent-footer-info', [model, tokens ? `≈${tokens.toLocaleString()} tokens of history` : ''].filter(Boolean).join(' · '));
+    const usageText = usage ? usageLine(usage, model) : '';
+    const infoText = usageText || [model, tokens ? `≈${tokens.toLocaleString()} tokens of history` : ''].filter(Boolean).join(' · ');
+    const info = el('span', 'agent-footer-info', infoText);
     footer.appendChild(info);
     footer.appendChild(el('span', 'agent-footer-spacer'));
     const mk = (iconName: string, title: string, fn: () => void): HTMLButtonElement => {
@@ -502,7 +838,11 @@ class ChatSurface {
 
   /** Send with explicit text/files — the citizen's compact pill and the
    *  queue ride this too. While a turn runs, sends QUEUE (v1 behavior). */
-  async send(text: string, files: File[] = []): Promise<void> {
+  async send(text: string, files: File[] = [], command?: string): Promise<void> {
+    // Slash commands (0.101.0): a leading '/' is a command, never typed text.
+    // Handled here, before the queue, so /stop acts while a turn runs and
+    // both mounts (routed composer + citizen pill) behave the same.
+    if (!command && !files.length && text.trim().startsWith('/') && await this.handleSlash(text.trim())) return;
     if (this.sending) {
       this.queue.push({ text, files });
       const row = el('div', 'message-row user');
@@ -519,6 +859,7 @@ class ChatSurface {
     }
     this.sending = true;
     this.setSendState(true);
+    this.lastUserText = text;
     const { thread, scroll } = this.els;
     thread.querySelector('.empty')?.remove();
 
@@ -549,26 +890,43 @@ class ChatSurface {
     const progressLabel = el('span', '', 'Thinking…');
     progress.append(spin, progressLabel);
     live.appendChild(progress);
+    // Follow new content only while the reader is pinned to the bottom:
+    // scrolling up mid-turn un-pins; coming back to the bottom re-pins
+    // (2026-12-27 — the live run used to yank the reader back down).
+    let pinned = true;
+    const nearBottom = (): boolean => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 32;
+    const follow = (): void => { if (pinned) scroll.scrollTop = scroll.scrollHeight; };
+    const onScroll = (): void => { pinned = nearBottom(); };
+    scroll.addEventListener('scroll', onScroll, { passive: true });
     scroll.scrollTop = scroll.scrollHeight;
 
     let textSeg: HTMLElement | null = null;
     let textBuf = '';
     let rafPending = false;
+    let thinkingSeg: HTMLElement | null = null;
+    let thinkingBuf = '';
+    let liveGroup: HTMLElement | null = null;
+    let lastLiveCard: HTMLElement | null = null;
     const cardByCall = new Map<string, HTMLElement>();
     let turnSessionId: string | null = this.currentId;
     let errorShown = '';
 
     const flush = () => {
       rafPending = false;
-      if (textSeg) textSeg.textContent = textBuf;
-      scroll.scrollTop = scroll.scrollHeight;
+      if (textSeg) {
+        // Live markdown (0.93.0): the preview renders like the settled view
+        // does; plain text stays the fallback if the render throws.
+        try { textSeg.replaceChildren(this.host.markdown.render(textBuf || ' ')); }
+        catch { textSeg.textContent = textBuf; }
+      }
+      follow();
     };
     const openTextSeg = (): HTMLElement => {
       if (!textSeg) {
         const row = el('div', 'message-row assistant');
         row.appendChild(avatarAccessory('assistant', false));
         const stack = el('div', 'message-stack');
-        textSeg = el('div', 'live-text');
+        textSeg = el('div', 'live-text message-markdown');
         stack.appendChild(textSeg);
         row.appendChild(stack);
         live.appendChild(row);
@@ -584,6 +942,7 @@ class ChatSurface {
       let benchId: string | null = null;
       try { benchId = localStorage.getItem('ca2-bench'); } catch { /* private mode */ }
       const payload: Record<string, unknown> = { message: text };
+      if (command) payload.command = command; // slash commands (0.101.0): /nudge rides a turn
       if (this.currentId) payload.sessionId = this.currentId;
       if (spaceId) payload.spaceId = spaceId;
       if (benchId) payload.benchId = benchId;
@@ -596,20 +955,57 @@ class ChatSurface {
             this.setSession(turnSessionId);
           } else if (evt.type === 'assistant-delta' && typeof evt.text === 'string') {
             progress.remove();
+            // A text run after a card run ends the live group (2026-12-27).
+            liveGroup = null;
+            lastLiveCard = null;
             openTextSeg();
             textBuf += evt.text;
             if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
+          } else if (evt.type === 'assistant-reasoning-delta' && typeof evt.text === 'string') {
+            // Reasoning capture (0.94.0): thinking streams into a collapsed
+            // block above the answer; the answer row arrives after it.
+            if (!thinkingSeg) {
+              // A fresh reasoning segment opens a new model step (0.99.3):
+              // clear the live group boundary so this step's tool cards do
+              // not fold into the previous step's group at the top of the
+              // thread (which piled every card above every Thinking block).
+              liveGroup = null;
+              lastLiveCard = null;
+              thinkingSeg = thinkingBlock('');
+              live.appendChild(thinkingSeg);
+            }
+            thinkingBuf += evt.text;
+            const body = thinkingSeg.querySelector('.thinking-text');
+            if (body) body.textContent = thinkingBuf;
+            follow(); // pinned-gated: reasoning no longer yanks the reader down
           } else if (evt.type === 'dispatch-start') {
             textSeg = null; textBuf = '';
-            const card = executionCard(evt.tool ?? 'tool', '', null, 'running');
-            live.appendChild(card);
+            thinkingSeg = null; thinkingBuf = '';
+            const card = executionCard(evt.tool ?? 'tool', typeof evt.args === 'string' ? evt.args : '', null, 'running', typeof evt.argsSummary === 'string' ? evt.argsSummary : undefined);
             if (evt.callId) cardByCall.set(evt.callId, card);
+            if (liveGroup) {
+              addToToolGroup(liveGroup, card);
+            } else if (lastLiveCard && lastLiveCard.parentElement === live) {
+              // Second consecutive call: fold the pair into one group.
+              const g = buildToolGroup(true);
+              live.insertBefore(g, lastLiveCard);
+              addToToolGroup(g, lastLiveCard);
+              addToToolGroup(g, card);
+              liveGroup = g;
+              lastLiveCard = null;
+            } else {
+              live.appendChild(card);
+              lastLiveCard = card;
+            }
             progressLabel.textContent = `Running ${evt.tool ?? 'tool'}…`;
             if (!progress.parentElement) live.appendChild(progress);
-            scroll.scrollTop = scroll.scrollHeight;
+            follow();
           } else if (evt.type === 'dispatch') {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
-            if (card) setCardStatus(card, evt.status === 'ok' ? 'ok' : 'error');
+            if (card) {
+              setCardStatus(card, evt.status === 'ok' ? 'ok' : 'error', typeof evt.durationMs === 'number' ? evt.durationMs : undefined);
+              setCardOutput(card, evt.output, evt.status ?? 'ok');
+            }
             progressLabel.textContent = 'Thinking…';
           } else if (evt.type === 'hold') {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
@@ -620,16 +1016,27 @@ class ChatSurface {
             const card = evt.callId ? cardByCall.get(evt.callId) : undefined;
             if (card && !evt.approved) setCardStatus(card, 'error');
           } else if (evt.type === 'turn-end') {
-            if (evt.outcome && evt.outcome !== 'answered') errorShown = `the turn ended: ${evt.outcome}`;
+            if (typeof evt.error === 'string' && evt.error) errorShown = evt.error;
+            else if (evt.outcome && evt.outcome !== 'answered') errorShown = `the turn ended: ${evt.outcome}`;
           } else if (evt.type === 'turn-error') {
             errorShown = evt.error ?? 'the turn failed';
           }
         });
       }, this.abortCtl.signal);
     } catch (err) {
-      if ((err as Error).name !== 'AbortError') errorShown = 'The stream broke — check the trail for the record.';
+      // 0.100.1: a real stream error keeps a turn error the stream already
+      // delivered (the catch used to overwrite it with the generic line)
+      // and names the underlying cause so the banner is diagnosable.
+      if ((err as Error).name !== 'AbortError' && !errorShown) {
+        const detail = err instanceof Error && err.message ? ` (${err.message.slice(0, 160)})` : '';
+        errorShown = `The stream broke${detail} — check the trail for the record.`;
+      }
     }
     this.abortCtl = null;
+    // A reader who scrolled away mid-turn keeps their place across the
+    // settle re-render.
+    const readerAway = pinned ? null : scroll.scrollTop;
+    scroll.removeEventListener('scroll', onScroll);
     progress.remove();
 
     this.sending = false;
@@ -637,13 +1044,31 @@ class ChatSurface {
     if (turnSessionId) {
       this.setSession(turnSessionId);
       await this.renderHistory(turnSessionId);
+      if (readerAway !== null) scroll.scrollTop = readerAway;
       await this.refreshSessions(turnSessionId);
     } else {
       live.remove();
       userRow.remove();
     }
-    if (errorShown) thread.appendChild(el('div', 'error-box', `⚠ ${errorShown}`));
-    scroll.scrollTop = scroll.scrollHeight;
+    if (errorShown) {
+      const box = el('div', 'error-box');
+      box.appendChild(document.createTextNode(`⚠ ${errorShown}`));
+      if (this.lastUserText) {
+        const retry = el('button', 'error-retry', 'Retry') as HTMLButtonElement;
+        retry.type = 'button';
+        retry.disabled = this.sending;
+        retry.title = 'Send the last message again';
+        retry.addEventListener('click', () => {
+          if (this.sending || !this.lastUserText) return;
+          box.remove();
+          void this.send(this.lastUserText);
+        });
+        box.appendChild(retry);
+      }
+      thread.appendChild(box);
+    }
+    // Pin-gated: a reader who scrolled away is not yanked back at settle.
+    follow();
     this.onSettled?.();
     const next = this.queue.shift();
     if (next) await this.send(next.text, next.files);
@@ -655,6 +1080,7 @@ class ChatSurface {
     btn.innerHTML = '';
     btn.appendChild(icon(sending ? 'stop' : 'send'));
     btn.title = sending ? 'Stop' : 'Send';
+    this.els.thread.querySelectorAll('.error-retry').forEach((b) => { (b as HTMLButtonElement).disabled = sending; });
   }
 
   dispose(): void {
@@ -728,6 +1154,107 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       surface = null;
     },
   };
+}
+
+/** Slash command palette (0.101.0): a floating list above the composer,
+ *  open while the input is a leading '/' with no whitespace. Arrow keys
+ *  move, Tab completes the name, Enter on an exact name runs it (Enter on
+ *  a partial completes it), Escape or a click elsewhere closes, a click on
+ *  a row runs it. The selected row's summary shows as the preview line.
+ *  Attached to BOTH composer inputs (routed textarea + citizen pill). One
+ *  palette open at a time (module-level closer — the two inputs never
+ *  show two lists), and the list clamps to the viewport when the composer
+ *  sits low on a short viewport. */
+let paletteCloser: (() => void) | null = null;
+function attachCommandPalette(surface: ChatSurface, input: HTMLInputElement | HTMLTextAreaElement): void {
+  let pal: HTMLElement | null = null;
+  let matches: CommandSpec[] = [];
+  let index = 0;
+  let query = '';
+
+  const close = (): void => { if (pal) { pal.remove(); pal = null; } matches = []; index = 0; query = ''; if (paletteCloser === close) paletteCloser = null; };
+  const place = (): void => {
+    if (!pal) return;
+    const r = input.getBoundingClientRect();
+    const vh = window.innerHeight;
+    const h = pal.offsetHeight;
+    let bottom = vh - r.top + 6;
+    if (vh - bottom - h < 8) bottom = Math.max(8, vh - h - 8); // clamp: never clip the top rows
+    pal.style.left = `${Math.max(8, r.left)}px`;
+    pal.style.width = `${Math.max(300, r.width)}px`;
+    pal.style.bottom = `${bottom}px`;
+  };
+  const draw = (): void => {
+    if (!pal) return;
+    const sel = matches[index];
+    pal.innerHTML = '';
+    for (let i = 0; i < matches.length; i++) {
+      const c = matches[i];
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `command-row${i === index ? ' is-selected' : ''}`;
+      row.dataset.name = c.name;
+      const name = document.createElement('span');
+      name.className = 'command-name';
+      name.textContent = `/${c.name}${c.args ? ` ${c.args}` : ''}`;
+      row.appendChild(name);
+      row.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(c); });
+      row.addEventListener('mouseenter', () => { if (index !== i) { index = i; draw(); } });
+      pal.appendChild(row);
+    }
+    const prev = document.createElement('div');
+    prev.className = 'command-preview';
+    prev.textContent = sel ? `${sel.summary} · ${COMMAND_KIND_LABEL[sel.kind]}` : '';
+    pal.appendChild(prev);
+    place();
+  };
+  const complete = (c: CommandSpec): void => {
+    input.value = `/${c.name}${c.args ? ' ' : ''}`;
+    close();
+  };
+  const run = (c: CommandSpec): void => {
+    close();
+    input.value = '';
+    void surface.handleSlash(`/${c.name}`);
+  };
+  const pick = (c: CommandSpec): void => {
+    // Click = run the command (no core command takes arguments in 0.101.0).
+    if (c.args) complete(c); else run(c);
+  };
+  const open = (): void => {
+    const raw = input.value;
+    if (!raw.startsWith('/') || /\s/.test(raw)) { close(); return; }
+    const q = raw.slice(1).toLowerCase();
+    const next = surface.catalog.filter((c) => c.name.startsWith(q));
+    if (!next.length) { close(); return; }
+    if (q !== query) { query = q; index = 0; }
+    matches = next;
+    if (index >= matches.length) index = 0;
+    if (!pal) { paletteCloser?.(); pal = document.createElement('div'); pal.className = 'command-palette'; document.body.appendChild(pal); paletteCloser = close; }
+    draw();
+  };
+  input.addEventListener('input', open);
+  // Runs BEFORE the composer's Enter-to-send handler (attached first, and an
+  // exact-name Enter stops propagation).
+  input.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (!pal) return;
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); index = (index + 1) % matches.length; draw(); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); index = (index - 1 + matches.length) % matches.length; draw(); }
+    else if (ev.key === 'Tab') { ev.preventDefault(); complete(matches[index]); }
+    else if (ev.key === 'Enter' && !ev.shiftKey) {
+      const sel = matches[index];
+      const typed = input.value.slice(1).toLowerCase();
+      if (sel && sel.name === typed && !sel.args) { ev.preventDefault(); ev.stopImmediatePropagation(); run(sel); }
+      else if (sel) { ev.preventDefault(); ev.stopImmediatePropagation(); complete(sel); }
+    } else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); close(); }
+  });
+  document.addEventListener('pointerdown', (ev) => {
+    if (!pal) return;
+    const t = ev.target as Node | null;
+    if (t && (t === input || pal.contains(t))) return;
+    close();
+  });
+  window.addEventListener('resize', close);
 }
 
 /* The floating presence: avatar, compact mode, edge-hide, free placement.
@@ -830,6 +1357,10 @@ function setupCitizen(host: ModuleHostApi, surface: ChatSurface, root: HTMLEleme
   const settledBefore = surface.onSettled;
   surface.onSettled = (): void => { setStatus(false); settledBefore?.(); };
 
+  // Slash commands (0.101.0): the citizen pill gets the same palette as
+  // the routed composer; its key listener attaches before the Enter
+  // listener below so Enter accepts a palette row.
+  attachCommandPalette(surface, pillInput);
   const pillGo = (): void => {
     const text = pillInput.value.trim();
     if (!text) return;

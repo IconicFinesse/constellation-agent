@@ -29,8 +29,13 @@ export class GateBroker {
   private waiters = new Map<string, Waiter>();
 
   /** Register a hold and wait for the decision. Resolves true only on an
-   *  explicit approval. There is no other exit from this promise. */
+   *  explicit approval. There is no other exit from this promise.
+   *  0.98.0: a callId that is already waiting is refused (rejected
+   *  promise) — overwriting the waiter would orphan the first hold. */
   request(hold: PendingHold): Promise<boolean> {
+    if (this.waiters.has(hold.callId)) {
+      return Promise.reject(new Error(`a hold with callId ${hold.callId} is already waiting`));
+    }
     return new Promise<boolean>((resolve) => {
       this.waiters.set(hold.callId, { hold, resolve });
     });

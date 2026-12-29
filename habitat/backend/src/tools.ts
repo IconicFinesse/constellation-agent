@@ -10,7 +10,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { readLayout, writeLayout, currentTileRegistry, type TilePlacement } from './dashboard';
 import { scaffoldModule, forkModule } from './scaffold';
-import { readFileText, listFiles, readBinaryLayered, L0_READONLY_ERROR } from './files';
+import { readFileText, readFileTextLines, listFiles, readBinaryLayered, L0_READONLY_ERROR } from './files';
 import { imageMimeForPath, MAX_IMAGE_BYTES } from './vision';
 import { issueToken } from './auth';
 
@@ -20,6 +20,9 @@ export interface ToolContext {
   /** Vision (0.83.0): whether the configured model accepts images —
    *  view_image refuses honestly when it is off. */
   vision?: boolean;
+  /** Abort semantics (0.92.0): the turn's abort signal. dispatchTool
+   *  races execute/timeout/abort — a Stop ends a slow tool at once. */
+  signal?: AbortSignal;
 }
 
 export interface ToolResult {
@@ -38,6 +41,12 @@ export interface ToolManifest {
   parameters: Record<string, unknown>;
   risk: 'safe' | 'gated';
   timeoutMs: number;
+  /** Parallel dispatch (0.87.0): this tool carries no side effects a
+   *  sibling call could observe, so the engine may run it alongside the
+   *  other `parallel` tools of the same model batch. Only read-only
+   *  tools set this — writers (file_write is `safe` too) and every gated
+   *  tool stay serial. */
+  parallel?: boolean;
   execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<string | ToolResult>;
 }
 
@@ -76,14 +85,26 @@ export function capText(s: string, max: number): string {
 export const TOOLS: ToolManifest[] = [
   {
     name: 'file_read',
-    description: 'Read a text file. Paths are layered: a bare path or L1/… reads the writable layer; L0/… reads the shipped system layer (a shipped module\u2019s manifest, view, store, style, server half, docs, the root AGENTS.md) — read-only, but fully readable. Binary files report as binary instead of dumping bytes.',
-    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    description: 'Read a text file. Paths are layered: a bare path or L1/… reads the writable layer; L0/… reads the shipped system layer (a shipped module\u2019s manifest, view, store, style, server half, docs, the root AGENTS.md) — read-only, but fully readable. Binary files report as binary instead of dumping bytes. Optional offset/limit read the file in line slices: offset is a 1-based line number, limit a line count (the reply then notes which lines of how many you got) — use it for files too big for one read, e.g. a spilled tool result under L1/workspaces/spill/.',
+    parameters: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
-      const out = readFileText(ctx.dataDir, str(args.path));
-      if (!out) return `file_read: not found (or not a readable file): ${str(args.path)}`;
-      if ('binary' in out) return `file_read: ${str(args.path)} is a binary file — its bytes are not text.`;
+      const rel = str(args.path);
+      const wantSlice = typeof args.offset === 'number' || typeof args.limit === 'number';
+      if (wantSlice) {
+        const offset = typeof args.offset === 'number' && Number.isFinite(args.offset) ? Math.max(1, Math.floor(args.offset)) : 1;
+        const limit = typeof args.limit === 'number' && Number.isFinite(args.limit) && args.limit > 0 ? Math.floor(args.limit) : null;
+        const slice = readFileTextLines(ctx.dataDir, rel, offset, limit);
+        if (!slice) return `file_read: not found (or not a readable file): ${rel}`;
+        if ('binary' in slice) return `file_read: ${rel} is a binary file — its bytes are not text.`;
+        const body = slice.truncated ? `${slice.content}\n[truncated]` : slice.content;
+        return `${body}\n[lines ${slice.startLine}–${slice.endLine} of ${slice.totalLines}]`;
+      }
+      const out = readFileText(ctx.dataDir, rel);
+      if (!out) return `file_read: not found (or not a readable file): ${rel}`;
+      if ('binary' in out) return `file_read: ${rel} is a binary file — its bytes are not text.`;
       return out.truncated ? `${out.content}\n[truncated]` : out.content;
     },
   },
@@ -92,6 +113,7 @@ export const TOOLS: ToolManifest[] = [
     description: 'Look at an image yourself: <path> in the layered vocabulary (L0/… or L1/…), PNG, JPEG, or WebP up to 5 MB. The image is placed in front of the model together with this result — you actually see it, so you can judge a chart, a screenshot, or a photo and act on what it shows. Works only when the configured model supports images (the vision toggle in Settings); with a text-only model it returns a refusal instead of pretending.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 15_000,
     execute: async (args, ctx) => {
       const p = str(args.path);
@@ -108,6 +130,7 @@ export const TOOLS: ToolManifest[] = [
     description: 'See your own WebUI the way the user does: capture a screenshot of a window route (a hash route like #/ for the dashboard, or #/m/_core/spaces) at a desktop viewport. The PNG is saved under screenshots/ in L1 and, with vision on, shown to you with this result — use it to check how a module, space, or the dashboard actually renders before calling it done. Viewing only; it cannot click or type.',
     parameters: { type: 'object', properties: { route: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' } }, required: [] },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 180_000,
     execute: async (args, ctx) => {
       if (!ctx.runnerUrl) return 'screenshot unavailable: no runner is configured.';
@@ -153,6 +176,7 @@ export const TOOLS: ToolManifest[] = [
     description: 'List a folder\u2019s entries: names, whether each is a file or folder, and file sizes. Layered: with no path, lists the root — the two layers, L0 (the shipped system, read-only) and L1 (the writable layer). L0/… lists inside the shipped layer; a bare path or L1/… lists the writable layer. Use it to see what exists instead of guessing paths.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [] },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
       const rel = typeof args.path === 'string' ? args.path : '';
@@ -215,6 +239,7 @@ export const TOOLS: ToolManifest[] = [
       required: ['url'],
     },
     risk: 'safe',
+    parallel: true,
     timeoutMs: 30_000,
     execute: async (args, ctx) => {
       if (!ctx.runnerUrl) return 'web_read unavailable: no runner is configured.';
