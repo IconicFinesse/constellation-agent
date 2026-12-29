@@ -26,7 +26,10 @@ export const IDENTITY_V1 =
   'your target; after a meaningful change, update the nearest AGENTS.md ' +
   'and any index that names what changed, in the same piece of work. ' +
   'Where docs conflict, the closer doc governs local details. L0, the ' +
-  'shipped system, is read-only — its root contract is at L0/AGENTS.md.';
+  'shipped system, is read-only — its root contract is at L0/AGENTS.md. ' +
+  'Keep internal reasoning brief and act through tool calls: plan only ' +
+  'what you will do next — do not draft full file contents or the whole ' +
+  'implementation inside your reasoning.';
 
 export function buildPrefix(parts: PrefixParts): { systemText: string; digest: string } {
   const systemText = [parts.identity, `Model: ${parts.model}`, `Tools: ${parts.toolManifestDigest || 'none'}`].join('\n');

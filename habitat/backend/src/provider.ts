@@ -237,10 +237,17 @@ export async function streamChat(
       let usage: Usage | null = null;
       let finishReason: string | null = null;
       const toolAcc = new Map<number, { id: string; name: string; args: string }>();
+      // 0.100.1: hold the abort handler so the settle releases it — one
+      // listener per call on the shared turn signal leaked until the turn
+      // ended (MaxListenersExceededWarning after 10 iterations).
+      let abortReject: (() => void) | null = null;
       const aborted = opts.signal
         ? new Promise<never>((_, reject) => {
             if (opts.signal!.aborted) reject(new AbortError('call aborted'));
-            else opts.signal!.addEventListener('abort', () => reject(new AbortError('call aborted')), { once: true });
+            else {
+              abortReject = () => reject(new AbortError('call aborted'));
+              opts.signal!.addEventListener('abort', abortReject, { once: true });
+            }
           })
         : null;
       try {
@@ -310,6 +317,7 @@ export async function streamChat(
           }
         }
       } finally {
+        if (abortReject) opts.signal?.removeEventListener('abort', abortReject);
         // THE v1 fix, verbatim in spirit: release the reader on every exit path.
         try { await reader.cancel(); } catch { /* already closed */ }
       }

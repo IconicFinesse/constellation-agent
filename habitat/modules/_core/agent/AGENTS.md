@@ -84,6 +84,12 @@ sessions, and trail stay core.
   follows it. Each fresh live reasoning segment (0.99.3) opens a new
   step and clears the live group boundary (`liveGroup`/`lastLiveCard`)
   so cards never fold into an earlier step's group.
+- Stream-error banner (0.100.1): a `turn-end` error the stream already
+  delivered is never overwritten by the catch's generic line, and a real
+  stream rejection names the underlying exception
+  (`The stream broke (<message>) — check the trail for the record.`).
+  Server-side the `/api/chat` SSE does carry the turn-end error text
+  (covered by `tests/truncated.test.ts` end-to-end).
 - Empty session, empty bubble (0.99.4): `showEmpty()` clears
   `lastAssistantText` (the source of `latestReply` → `#citizen-bubble`),
   and `resync()` calls `onSettled` so the compact bubble refreshes after

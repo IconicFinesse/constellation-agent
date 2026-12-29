@@ -11,12 +11,17 @@ import { AbortError } from './errors';
 /** Abort semantics (0.92.0): the abort leg of the dispatch race. Never
  *  settles without a signal; rejects with AbortError the moment the
  *  turn's signal aborts (or at once when it already has). */
-function abortLeg(signal?: AbortSignal): Promise<never> {
-  return new Promise<never>((_, reject) => {
+function abortLeg(signal?: AbortSignal): { leg: Promise<never>; done: () => void } {
+  let onAbort: (() => void) | null = null;
+  const leg = new Promise<never>((_, reject) => {
     if (!signal) return;
     if (signal.aborted) { reject(new AbortError('tool call aborted')); return; }
-    signal.addEventListener('abort', () => reject(new AbortError('tool call aborted')), { once: true });
+    onAbort = () => reject(new AbortError('tool call aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
   });
+  // 0.100.1: the settled race releases its listener — a turn with many
+  // tool calls no longer piles abort listeners onto the turn's signal.
+  return { leg, done: () => { if (onAbort) signal?.removeEventListener('abort', onAbort); } };
 }
 
 /** The typed result of a stopped tool call (0.92.0) — the engine maps
@@ -104,11 +109,17 @@ export async function dispatchTool(
     // the call at once. An already-aborted signal (e.g. Stop pressed while
     // the call was parked at the gate) never starts the tool at all.
     if (ctx.signal?.aborted) throw new AbortError('tool call aborted');
-    const raw = await Promise.race([
-      manifest.execute(args, ctx),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`tool timed out after ${manifest.timeoutMs}ms`)), manifest.timeoutMs)),
-      abortLeg(ctx.signal),
-    ]);
+    const abort = abortLeg(ctx.signal);
+    let raw: string | { text: string; sandboxTaskId?: string | null; sandboxExitCode?: number | null; image?: { path: string; mime: string } | null };
+    try {
+      raw = await Promise.race([
+        manifest.execute(args, ctx),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`tool timed out after ${manifest.timeoutMs}ms`)), manifest.timeoutMs)),
+        abort.leg,
+      ]);
+    } finally {
+      abort.done();
+    }
     if (typeof raw === 'string') {
       resultText = raw;
     } else {

@@ -127,7 +127,7 @@ test('transport config defaults and clamped reads', () => {
   assert.equal(CONFIG_DEFAULTS.providerMaxAttempts, 3);
   assert.equal(CONFIG_DEFAULTS.providerRetryBaseMs, 1_000);
   assert.equal(CONFIG_DEFAULTS.providerRetryMaxMs, 15_000);
-  assert.equal(CONFIG_DEFAULTS.maxOutputTokens, 16_384);
+  assert.equal(CONFIG_DEFAULTS.maxOutputTokens, 32_768);
   assert.equal(CONFIG_DEFAULTS.temperature, null);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-prov-cfg-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({

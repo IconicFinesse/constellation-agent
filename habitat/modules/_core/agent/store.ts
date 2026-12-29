@@ -870,7 +870,13 @@ class ChatSurface {
         });
       }, this.abortCtl.signal);
     } catch (err) {
-      if ((err as Error).name !== 'AbortError') errorShown = 'The stream broke — check the trail for the record.';
+      // 0.100.1: a real stream error keeps a turn error the stream already
+      // delivered (the catch used to overwrite it with the generic line)
+      // and names the underlying cause so the banner is diagnosable.
+      if ((err as Error).name !== 'AbortError' && !errorShown) {
+        const detail = err instanceof Error && err.message ? ` (${err.message.slice(0, 160)})` : '';
+        errorShown = `The stream broke${detail} — check the trail for the record.`;
+      }
     }
     this.abortCtl = null;
     // A reader who scrolled away mid-turn keeps their place across the

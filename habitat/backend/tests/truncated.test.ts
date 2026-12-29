@@ -5,11 +5,14 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert';
 import * as fs from 'fs';
+import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
+import { AddressInfo } from 'net';
 import { runTurn, LENGTH_CONTINUATION_NUDGE, MAX_LENGTH_CONTINUATIONS } from '../src/engine';
 import { CONFIG_DEFAULTS } from '../src/config';
-import { CallResult } from '../src/provider';
+import { CallResult, storeProviderKey } from '../src/provider';
+import { createServer } from '../src/server';
 import { TrailStore } from '../src/trail';
 import { TurnEvent } from '../src/types';
 
@@ -93,4 +96,45 @@ test('a length finish carrying tool calls dispatches them as usual (not a trunca
   const out = await runTurn({ cfg: { ...CONFIG_DEFAULTS }, dataDir: dir, chatFn }, { userText: 'go', emit: () => {} });
   assert.equal(out.outcome, 'answered');
   assert.equal(calls, 2, 'tool-call flow: dispatch, then the answer — no continuation nudge');
+});
+
+test('end to end: the /api/chat SSE stream carries the honest error to the window', async () => {
+  const provider = http.createServer((req, res) => {
+    req.on('data', () => {});
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 16384 } })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+  });
+  await new Promise<void>((r) => provider.listen(0, '127.0.0.1', r));
+  const providerPort = (provider.address() as AddressInfo).port;
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ providerUrl: `http://127.0.0.1:${providerPort}/v1/chat`, model: 'm', contextWindow: 0 }));
+  assert.equal(storeProviderKey(dir, 'test-key-123456'), true);
+  const server = createServer(dir);
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  try {
+    const setup = await fetch(`http://127.0.0.1:${port}/api/auth/setup`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'lock-pw-1234' }),
+    });
+    const { token } = (await setup.json()) as { token: string };
+    const r = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message: 'go', sessionId: 's-trunc' }),
+    });
+    assert.equal(r.status, 200, 'the stream opens 200');
+    const body = await r.text();
+    assert.ok(body.includes('"type":"turn-end"'), 'the turn-end event rides the stream');
+    assert.ok(body.includes('the model spent its whole reply budget (16384 tokens) inside reasoning and produced no answer (finish_reason=length)'), 'the error text is in the stream');
+    assert.ok(body.includes('"outcome":"error"'));
+  } finally {
+    server.close();
+    server.closeAllConnections?.();
+    provider.close();
+    provider.closeAllConnections?.();
+  }
 });

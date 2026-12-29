@@ -231,8 +231,8 @@ has been streamed to the client — a retry would duplicate text, so
 the error carries "after partial output was streamed" instead.
 
 The request body carries `max_tokens` (`maxOutputTokens`, default
-16384 since 0.100.0; 0 leaves it off) and `temperature` only when set
-(default null = unset). `choices[0].finish_reason` is recorded on the
+32768 since 0.100.1, 16384 in 0.100.0; 0 leaves it off) and
+`temperature` only when set (default null = unset). `choices[0].finish_reason` is recorded on the
 call facts (with `attempts`), and a `length` finish leaves
 `finish_reason=length` as the trail note on the assistant-turn step.
 A truncated reply that carries visible content is kept as-is; a
@@ -250,8 +250,14 @@ settled the turn `answered` with an empty reply: in the window only a
 Thinking block with nothing under it. The retry hit the same cap.
 
 Two-part fix:
-- `maxOutputTokens` default 8,192 → 16,384: this model legitimately
-  thinks past 8k tokens on hard tasks.
+- `maxOutputTokens` default 8,192 → 16,384 (0.100.0) → 32,768 (0.100.1):
+  this model legitimately thinks past 8k tokens on hard tasks. Synthetic
+  lists `max_output_length: 65536` for DeepSeek-V4.1-Flash-1214, so the
+  ceiling is not the provider's limit.
+- The identity prefix (0.100.1) now says: keep internal reasoning brief
+  and act through tool calls — plan only what you will do next, do not
+  draft full file contents or the whole implementation inside reasoning.
+  (Observed pattern: 109 s of chain-of-thought drafting the patch, twice.)
 - A call that ends `finish_reason=length` with `content` empty and no
   tool calls is **not** an answer. The engine queues
   `LENGTH_CONTINUATION_NUDGE` (a system message: answer directly, keep
@@ -263,6 +269,12 @@ Two-part fix:
   window shows in its error box with Retry.
 - A `length` finish with visible content stays an answer; a `length`
   finish carrying tool calls dispatches as usual.
+- 0.100.1 diagnostics: the window's stream-error catch no longer
+  overwrites a turn error the stream already delivered, and it names
+  the underlying exception (`The stream broke (… ) — check the trail`).
+  Provider calls and tool dispatches release their `abort` listener when
+  they settle — the shared turn signal used to collect one per call
+  (MaxListenersExceededWarning after 10 iterations).
 
 ## Vision (0.83.0)
 
