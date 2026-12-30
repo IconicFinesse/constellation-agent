@@ -263,39 +263,48 @@ export function buildHistoryFilterPathspecs(value = "") {
 }
 
 export async function resolveGitContext(projectRoot) {
-  const dotGitPath = path.join(projectRoot, ".git");
+  let checkoutRoot = path.resolve(String(projectRoot || ""));
 
-  let stat;
-  try {
-    stat = await fsPromises.stat(dotGitPath);
-  } catch (error) {
-    if (error && error.code === "ENOENT") {
+  while (true) {
+    const dotGitPath = path.join(checkoutRoot, ".git");
+
+    let stat;
+    try {
+      stat = await fsPromises.stat(dotGitPath);
+    } catch (error) {
+      if (error && error.code === "ENOENT") {
+        const parentDir = path.dirname(checkoutRoot);
+        if (parentDir !== checkoutRoot) {
+          checkoutRoot = parentDir;
+          continue;
+        }
+        throw createSourceCheckoutError();
+      }
+      throw error;
+    }
+
+    if (stat.isDirectory()) {
+      return {
+        dir: checkoutRoot,
+        gitdir: dotGitPath
+      };
+    }
+
+    if (!stat.isFile()) {
       throw createSourceCheckoutError();
     }
-    throw error;
-  }
 
-  if (stat.isDirectory()) {
+    const pointerFile = await fsPromises.readFile(dotGitPath, "utf8");
+    const match = /^gitdir:\s*(.+)\s*$/im.exec(pointerFile);
+    if (!match) {
+      throw createSourceCheckoutError();
+    }
+
     return {
-      dir: projectRoot,
-      gitdir: dotGitPath
+      dir: checkoutRoot,
+      gitdir: path.resolve(checkoutRoot, match[1].trim())
     };
   }
-
-  if (!stat.isFile()) {
-    throw createSourceCheckoutError();
-  }
-
-  const pointerFile = await fsPromises.readFile(dotGitPath, "utf8");
-  const match = /^gitdir:\s*(.+)\s*$/im.exec(pointerFile);
-  if (!match) {
-    throw createSourceCheckoutError();
-  }
-
-  return {
-    dir: projectRoot,
-    gitdir: path.resolve(projectRoot, match[1].trim())
-  };
 }
 
 export function isSshLikeRemoteUrl(remoteUrl) {
