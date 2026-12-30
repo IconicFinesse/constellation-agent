@@ -218,17 +218,36 @@ together. It is content-free by design — facts about calls (model,
 tokens, timings, outcomes), never message text. If the window and
 the trail disagree, the trail is right.
 
-## Provider transport (0.88.0)
+## Provider transport (0.88.0; adaptive stall budget 0.105.0)
 
-A model call is a retrying transport, not one bare fetch. Silent
-streams are aborted after `providerStallMs` (default 60 s) and
-retried; network failures, HTTP 408/425/429/5xx and stalls retry up
-to `providerMaxAttempts` (default 3) with jittered exponential
-backoff (`providerRetryBaseMs` 1 s → `providerRetryMaxMs` 15 s cap),
+A model call is a retrying transport, not one bare fetch. A silent
+stream is aborted after the **stall budget** and retried; network
+failures, HTTP 408/425/429/5xx and stalls retry up to
+`providerMaxAttempts` (default 3) with jittered exponential backoff
+(`providerRetryBaseMs` 1 s → `providerRetryMaxMs` 15 s cap),
 honouring `Retry-After` (seconds, capped 60 s). Other 4xx fail at
-once with the provider's body text. Retrying stops once any delta
-has been streamed to the client — a retry would duplicate text, so
-the error carries "after partial output was streamed" instead.
+once with the provider's body text.
+
+**Stall budget (0.105.0).** `providerStallMs` default is now **0 =
+adaptive**: the budget is derived per call from the prompt-size
+estimate and the model slug (Hermes's stale-stream patience, the same
+numbers it applies to the shared provider):
+
+- base `STALL_BASE_MS` 180 s;
+- prompt over 50k tokens → 240 s, over 100k → 300 s (`STALL_CONTEXT_TIERS`);
+- known reasoning-model slugs → floor `STALL_REASONING_FLOOR_MS` 600 s
+  (`REASONING_STALL_SLUGS`: DeepSeek R1/V4 family, o-series,
+  Nemotron 3 ultra/super, MiniMax M2, Qwen3, Claude Opus 4/5,
+  Fable/Mythos, Gemini 4, Grok 4.5/4.6 and the reasoning variants,
+  plus `ergo` — Synthetic's `hf:Amazon-FMR/Ergo`. Matched on the
+  lowercased id after the last `/`, start-anchored with an
+  end-or-separator right anchor).
+
+An explicit `providerStallMs > 0` in L1 `config.json` is the operator's
+fixed deadline and wins over the derived value (a `0` in the file is
+not explicit — the default stands). The engine passes its calibrated
+compaction estimate as `promptTokensEstimate`; other callers (the
+compactor digest) fall back to chars/4 over the wire messages.
 
 The request body carries `max_tokens` (`maxOutputTokens`, default
 32768 since 0.100.1, 16384 in 0.100.0; 0 leaves it off) and
@@ -238,6 +257,57 @@ call facts (with `attempts`), and a `length` finish leaves
 A truncated reply that carries visible content is kept as-is; a
 truncated reply with nothing after the reasoning is handled by the
 truncated-empty reply rule below.
+
+## Interrupted streams (0.105.0)
+
+Brauk's session `s-my9i7vgm-42e6db` (2026-12-29) found the dead end: on
+the 8th iteration of a ~98k-token turn (`hf:Amazon-FMR/Ergo`) the model
+streamed ~76 s, went silent, and at 60 s CA's flat stall timer fired —
+the turn ended `error` with *provider stream stalled after 60 s (after
+partial output was streamed)* and no recovery. Hermes on the same
+provider/model never fails this way: its stale timeout is far longer
+(see above) and a stream that dies after delivering text is continued,
+not failed. Two-part fix:
+
+- **A retryable failure after output reached the client is not an
+  error.** The transport returns the partial `CallResult` marked
+  `incomplete: { reason: 'stall' | 'transport', droppedTools }` — the
+  content and reasoning that arrived, `toolCalls: []` (a half-received
+  call is never trusted or run; its names ride `droppedTools`), and
+  honest nulls for `finishReason` and the usage figures (no finish or
+  usage frame ever arrived). Failures before any delta, and
+  non-retryable faults, behave exactly as before; a caller abort is
+  never `incomplete`. The old "after partial output was streamed" error
+  is retired for retryable failures — never a blind retry (that would
+  duplicate streamed text).
+- **The engine continues it.** The assistant-turn trail step carries
+  `stream interrupted (stall|transport) after partial output` (plus
+  `; dropped N tool-call fragment(s): name…`), a `guard` step records
+  `stream interrupted after partial output — continuation nudge (n/2)`
+  (`MAX_STALL_CONTINUATIONS = 2`), and a continuation nudge
+  (`STALL_CONTINUATION_NUDGE`, plus `STALL_DROPPED_TOOL_NOTE` when a
+  call was dropped) rides the next wire through the `pendingNudges`
+  system-message channel:
+  - visible text already streamed is kept on the history as a
+    `continuationFragment: true` assistant row (saved before the
+    re-call; the marker never crosses the wire — `materializeMessages`
+    strips it) and is the last message the model continues from, so
+    the reply continues instead of restarting;
+  - a reasoning-only partial stores no row (an empty interim assistant
+    message draws 400s from strict providers) — the nudge alone re-asks;
+  - when the continuation completes (an answer, or a tool-call turn),
+    trailing fragments are stitched into **one** assistant message —
+    content and reasoning concatenated — so one answered turn is one
+    assistant row and the window renders one bubble;
+  - past the cap the turn ends `error`:
+    `the provider stream was interrupted after partial output (…)
+    and 2 continuation attempts did not complete the reply`. The
+    fragment marker is cleared on every failure/stop exit and what
+    actually streamed stays on the record (a "continue" or `/nudge`
+    picks it up).
+
+Also tested: a stream that sends nothing streamed (only tool-call
+deltas) and then dies is still retried — nothing was shown, nothing ran.
 
 ## Truncated-empty replies (0.100.0)
 
