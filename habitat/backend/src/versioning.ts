@@ -8,7 +8,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { systemRootFor } from './files';
 
-export const TRACKED_TREES = ['modules', 'spaces', 'memory', 'skills', 'starforge', 'dashboard'];
+export const TRACKED_TREES = ['modules', 'spaces', 'memory', 'skills', 'starforge', 'dashboard', 'identity'];
 export const PRODUCT_TRACKED_TREES = ['modules/_core', 'authoring', 'starter', 'root'];
 export type VersionScope = 'private' | 'system';
 

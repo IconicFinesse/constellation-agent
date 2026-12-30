@@ -130,10 +130,14 @@ What rides every turn is bounded and ordered on purpose:
   messages (default 12) are re-sent; older ones degrade to
   `[image omitted — older than N messages]` inside their own message.
 - **Hook order** — transient blocks land most-stable → most-volatile so the
-  cacheable front survives longest: module prompt hooks, memory, skills, DOX,
-  spaces roster, the open space (instructions + widgets), home sketch, bench
-  priming, `[now] <YYYY-MM-DD>` (date only), attachments. The date block is a
-  trail step like every other injection.
+  cacheable front survives longest: module prompt hooks, user identity, memory,
+  skills, DOX, spaces roster, the open space (instructions + widgets), home
+  sketch, bench priming, `[now] <YYYY-MM-DD>` (date only), attachments. The date
+  block is a trail step like every other injection.
+- **Identity files** (0.106.0) — `identity/soul.md` joins the fixed stable
+  identity and is digested with it; `identity/user.md` is transient before
+  memory. Each is read once per turn, capped at 16,000 characters, and
+  fail-isolated with a content-free trail step. See **Identity**.
 - **Cache warning** — after a call, a prompt over 10,000 tokens with zero
   cached tokens adds `cache: cold` to the trail's `assistant-turn` step note
   (free observability; combined with `finish_reason=length` when both apply).

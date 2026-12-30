@@ -77,7 +77,7 @@ function refuses(res: { status: number; body: string }, status: number): boolean
 test('door battery: the unauthenticated sweep — every API door answers 401', async () => {
   const { server, port } = await fixture();
   try {
-    for (const p of ['/api/memory', '/api/skills', '/api/spaces', '/api/benches', '/api/files', '/api/modules', '/api/trail', '/api/profile', '/api/admin/provider', '/api/versioning/log', '/api/holds', '/api/sessions']) {
+    for (const p of ['/api/memory', '/api/skills', '/api/spaces', '/api/benches', '/api/files', '/api/modules', '/api/trail', '/api/profile', '/api/identity', '/api/admin/provider', '/api/versioning/log', '/api/holds', '/api/sessions']) {
       const res = await req(port, 'GET', p);
       assert.equal(res.status, 401, p);
     }
@@ -146,6 +146,9 @@ test('door battery: memory, skills, versioning, spaces, benches validate their n
       ['POST', '/api/spaces', { id: '../evil', title: 'Evil' }],
       ['POST', '/api/spaces', { id: 'Bad Case', title: 'Bad' }],
       ['GET', '/api/spaces/home/widgets/..%2fsecret/compiled', undefined],
+      ['POST', '/api/identity/..%2foutside', { content: 'x' }],
+      ['POST', '/api/identity/other', { content: 'x' }],
+      ['POST', '/api/identity/user', { content: { not: 'text' } }],
     ] as const) {
       const res = await req(port, method, p, body, token);
       assert.ok([400, 404].includes(res.status) && !res.body.includes(SECRET) && !res.body.includes(OUTSIDE), `${method} ${p} → ${res.status}`);

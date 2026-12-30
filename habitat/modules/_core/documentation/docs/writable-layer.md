@@ -6,7 +6,7 @@ The habitat has three layers, each with one owner and one write path.
 |---|---|---|---|
 | **L0** | `/opt/ca` and `L0/…` | Read-only CA program: backend, window, compiler, module host, `VERSION` | A new program image only; no product copy lives here |
 | **L1** | `/l1/system` and `L1/…` | Editable product source: shipped `_core` modules, `authoring/`, `starter/`, and the `root/AGENTS.md` rail | Host import from GitHub release, validated product changesets |
-| **L2** | `/l1` and `L2/…` | Private lived-in state: config, `.service/`, private modules, spaces, memory, skills, sessions, uploads, `brauk/` | Direct private writes, versioned in the private repository |
+| **L2** | `/l1` and `L2/…` | Private lived-in state: config, `.service/`, private modules, spaces, memory, skills, identity, sessions, uploads, `brauk/` | Direct private writes, versioned in the private repository |
 
 The Files page and file tools address all three explicitly. `L0/` is
 browsable and read-only. `L1/` is editable product source but direct
@@ -47,9 +47,9 @@ to an old image on a migrated volume uses the paired volume snapshot.
 
 ## Private versioning
 
-Six private trees are tracked in a git repository rooted at L2:
-`modules/` (never `_core`), `spaces/`, `memory/`, `skills/`,
-`starforge/`, and `dashboard/`. Every private change lands as a private
+Seven private trees are tracked in a git repository rooted at L2:
+`modules/` (never `_core`), `spaces/`, `memory/`, `skills/`, `starforge/`,
+`dashboard/`, and `identity/`. Every private change lands as a private
 commit. The product checkout at `system/` has its own repository and is
 hidden from private paths.
 
@@ -61,10 +61,11 @@ move each other.
 
 ## Starter assets
 
-Product starter dashboard layout and starter home-space widgets live at
-`L1/starter/`. They seed only when private counterparts are missing.
-Editing starter source changes defaults for future private layouts; it
-never overwrites a lived-in dashboard, home space, or skill. The
+Product starter dashboard layout, starter home-space widgets, and generic
+identity documents live at `L1/starter/`. They seed only when private
+counterparts are missing. Editing starter source changes defaults for future
+private layouts; it never overwrites a lived-in dashboard, home space, skill,
+or identity document. The
 dashboard's *Restore starter* action copies the active product starter
 into the private layout as a normal private write.
 

@@ -60,6 +60,12 @@
     "description": "Canonical memory files, transient injection, and the correction loop"
   },
   {
+    "path": "docs/identity.md",
+    "title": "Identity",
+    "group": "How it works",
+    "description": "Soul and user documents: their prompt roles, limits, editing, and history"
+  },
+  {
     "path": "docs/writable-layer.md",
     "title": "The Layers",
     "group": "How it works",

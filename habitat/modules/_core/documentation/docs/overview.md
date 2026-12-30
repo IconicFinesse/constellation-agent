@@ -26,7 +26,7 @@ source.
   provisioned and updated by the host from GitHub release bundles, with
   validated changesets and staged updates (see **The Layers**).
 - **L2** — private lived-in state at `/l1`: config, `.service/`, private
-  modules, spaces, memory, skills, sessions, trail, workspaces, and
+  modules, spaces, memory, skills, identity, sessions, trail, workspaces, and
   `brauk/`. It has its own git history with no public remote.
 
 ## Doors

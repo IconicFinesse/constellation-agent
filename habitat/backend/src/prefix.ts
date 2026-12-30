@@ -10,8 +10,9 @@ export interface PrefixParts {
   toolManifestDigest: string; // digest of the tool manifest set; '' until tools land (Step 4)
 }
 
-/** The L0 identity text. Deliberately small in Phase 1 — persona/identity
- *  files in L1 are a later phase's surface; the shape is what matters here. */
+/** The fixed L0 identity text. The curated soul is appended from
+ *  L1 identity/soul.md by the engine (0.106.0); these invariants stay
+ *  first and are not editable prose. */
 export const IDENTITY_V1 =
   'You are Constellation Agent, an agent living in its own workspace. ' +
   'You act through tools, you show your work, and you never claim an action ' +

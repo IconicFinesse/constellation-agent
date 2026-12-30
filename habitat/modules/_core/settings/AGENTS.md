@@ -10,6 +10,14 @@ user page in this frame).
   Step 8; writes merge, the handle is sanitized server-side. Groups
   show v1's dashed "None" chip: a single-user habitat has no groups,
   and the card says so rather than faking data.
+- **Identity (0.106.0):** Agent soul and About Brauk cards edit the two
+  private documents through `/api/identity` and `/api/identity/:kind`.
+  Each is independently dirty-gated with Reload, status, and a 16,000-character
+  counter; oversize disables Save client-side and the backend refuses it as
+  well. Soul is stable-prefix context and user is transient context before
+  memory — both read once per turn. Existing Profile fields and
+  `profile.json` stay account/display metadata and never synchronize into
+  identity. See `docs/identity.md`.
 - **Password:** the card posts to `/api/auth/change-password`. The
   backend verifies the current password, replaces the hash, and
   rotates the token secret — every session signs out, this one

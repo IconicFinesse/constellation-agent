@@ -3,7 +3,7 @@
 Constellation Agent is a self-hosted AI agent rebuilt around modules all the
 way down. CA 2.0 runs as a Debian container: a TypeScript backend engine, a thin
 web window that projects backend state, and product modules that are editable
-source. The current source image reports **0.104.0** in `habitat/Dockerfile`.
+source. The current source image reports **0.106.0** in `habitat/Dockerfile`.
 
 **CA v1 is preserved, not deleted.** The complete v1 application, its native
 packaging, tests, documentation, and history live under
@@ -25,8 +25,8 @@ some are partial, and others remain absent while their future is decided.
   the product rail. Changes go through validated changesets and can be reset
   to the accepted release without an image rebuild.
 - **L2 — private lived-in state.** The `/l1` volume root holds config,
-  `.service/`, private modules, spaces, memory, skills, sessions, the trail,
-  workspaces, and uploads. L2 has its own git history and never goes to GitHub.
+  `.service/`, private modules, spaces, memory, skills, identity, sessions, the
+  trail, workspaces, and uploads. L2 has its own git history and never goes to GitHub.
 
 The backend owns turns, tool dispatch, the consent gate, sessions, and the
 durable trail. It holds no Docker socket. A runner sidecar is the only

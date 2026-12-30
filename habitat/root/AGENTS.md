@@ -16,8 +16,8 @@ rail: L0 is the CA program only.
   `authoring/`, `starter/`, and this rail. Its local branch is `live`;
   the last accepted release is `refs/ca2/seeded`.
 - **L2** (`/l1`) is private lived-in state: private modules, spaces,
-  skills, memory, sessions, profile, `.service/`, workspaces, module
-  data. L2 never goes to GitHub and has no public remote.
+  skills, memory, identity, sessions, profile, `.service/`, workspaces,
+  module data. L2 never goes to GitHub and has no public remote.
 
 ## Read before editing
 
@@ -94,5 +94,5 @@ bundle never contains L2 data and is not CA's state backup.
 
 - `L1/modules/_core/<name>/AGENTS.md` — each shipped module.
 - `L1/authoring/development/SKILL.md` — the authoring kit.
-- `L2/AGENTS.md` — private layer (modules, spaces, skills, memory, home).
+- `L2/AGENTS.md` — private layer (modules, spaces, skills, memory, identity, home).
 - `L1/modules/_core/documentation/docs/index.json` — product guides.

@@ -21,6 +21,7 @@ import { imageMimeForPath } from './vision';
 import { createZip, readZip } from './zip';
 import { readProfile, writeProfile } from './profile';
 import { MemoryStore, estimateTokens } from './memory';
+import { IdentityStore, IDENTITY_MAX_CHARS, seedIdentity } from './identity';
 import { SkillsStore } from './skills';
 import { BenchesStore } from './starforge';
 import { listSessions, loadSession, loadPromptSnapshot } from './sessions';
@@ -189,6 +190,7 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
   const cfg = applyProviderOverride(loadConfig(dataDir), dataDir);
   const SPACES = new SpacesStore(dataDir);
   const MEMORY = new MemoryStore(dataDir);
+  const IDENTITY = new IdentityStore(dataDir);
   const SKILLS = new SkillsStore(dataDir);
   const BENCHES = new BenchesStore(dataDir);
   // The module host (Phase 2B Step 2): discovers modules in the image root
@@ -576,6 +578,19 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
         if (url.pathname === '/api/profile' && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { displayName?: string; handle?: string; about?: string; welcomeHidden?: boolean };
           return json(200, { ok: true, profile: writeProfile(dataDir, body) });
+        }
+        if (url.pathname === '/api/identity' && req.method === 'GET') {
+          return json(200, { ok: true, files: IDENTITY.all(), maxChars: IDENTITY_MAX_CHARS });
+        }
+        const identityMatch = url.pathname.match(/^\/api\/identity\/(soul|user)$/);
+        if (identityMatch && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { content?: unknown };
+          if (typeof body.content !== 'string') return json(400, { ok: false, error: 'content must be text' });
+          try {
+            return json(200, { ok: true, file: IDENTITY.write(identityMatch[1] as 'soul' | 'user', body.content), maxChars: IDENTITY_MAX_CHARS });
+          } catch (err) {
+            return json(400, { ok: false, error: err instanceof Error ? err.message : 'identity write failed' });
+          }
         }
         if (url.pathname === '/api/skills' && req.method === 'GET') {
           return json(200, { ok: true, skills: SKILLS.list() });
@@ -1083,7 +1098,7 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
           if (lockKey) ACTIVE_TURNS.set(lockKey, Date.now().toString(36));
           try {
             const result = await runTurn(
-            { cfg, dataDir, system: system ?? undefined, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
+            { cfg, dataDir, system: system ?? undefined, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), identityFiles: () => IDENTITY.all('prompt'), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
             { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments, ...(commandName ? { command: commandName } : {}) },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);
@@ -1139,6 +1154,7 @@ if (require.main === module) {
     void ensureRepo(DATA_DIR);
     if (boot.available) {
       try { seedSkills(DATA_DIR, kitRoot(DATA_DIR)); } catch (e) { console.error('skill seed failed:', e); }
+      try { seedIdentity(DATA_DIR); } catch (e) { console.error('identity seed failed:', e); }
       try { ensureStarterSpace(DATA_DIR); } catch (e) { console.error('starter space seed failed:', e); }
     }
     const server = createServer(DATA_DIR, { system });
