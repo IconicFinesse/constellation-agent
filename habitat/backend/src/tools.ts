@@ -190,7 +190,7 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'screenshot',
-    description: 'See your own WebUI the way the user does: capture a screenshot of a window route (a hash route like #/ for the dashboard, or #/m/_core/spaces) at a desktop viewport. The PNG is saved under screenshots/ in L1 and, with vision on, shown to you with this result — use it to check how a module, space, or the dashboard actually renders before calling it done. Viewing only; it cannot click or type.',
+    description: 'See your own WebUI the way the user does: capture a screenshot of a window route (a hash route like #/ for the Desktop, or #/m/_core/spaces) at a desktop viewport. The PNG is saved under screenshots/ in private L2 and, with vision on, shown to you with this result — use it to check how a module, space, or the Desktop actually renders before calling it done. Viewing only; it cannot click or type.',
     parameters: { type: 'object', properties: { route: { type: 'string' }, width: { type: 'number' }, height: { type: 'number' } }, required: [] },
     risk: 'safe',
     parallel: true,
@@ -532,12 +532,17 @@ export const TOOLS: ToolManifest[] = [
   // layout write. Existing dashboard_* names remain the migrated equivalents.
   {
     name: 'module_scaffold',
-    description: 'Create a NEW user module in private L2 from the authoring kit\u2019s module template: modules/brauk/<name>/ with a working view, store, server half, and a starter tool, manifest pre-validated, versioned as a private commit, and loaded live. To change a shipped module, edit L1/_core in place with system_edit instead. Use this as the first step when building a new module — never hand-copy the template. Refuses if the name is invalid or the module already exists. GATED: creating a module changes the user\u2019s system.',
+    description: 'What are you making? Create a NEW user module in private L2 from one of six authoring presets: application (routed app + view/store/server/starter tool), settings (app + contributed Settings pane sharing a host.storage note), widget (app + Desktop widget fragment + panel store config), extension (app that opens a seam and contributes to _core/reference’s reference-notes seam), service (server-only module + one safe storage-backed tool), or composite (app + Settings pane + widget + menu command + context provider + safe tool sharing state). Each preset is a complete example tree in the L1 authoring kit, manifest pre-validated, versioned as a private commit, and loaded live under modules/brauk/<name>/. Shell-surface authoring (window host, shell chrome, Settings frame, Dock, Menu Bar) remains reserved for core product work; no preset scaffolds a shell surface. Use this as the first step when building a new module — never hand-copy a template. To change a shipped module, edit L1/_core in place with system_edit instead. Refuses if the name is invalid, the preset is unknown, or the module already exists. GATED: creating a module changes the user’s system.',
     parameters: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Module name: lowercase letters, digits, hyphens (e.g. "reading-list"). Becomes the folder name and the <name>_ping starter tool.' },
+        name: { type: 'string', description: 'Module name: lowercase letters, digits, hyphens (e.g. "reading-list"). Becomes the folder name and the <name>_ping starter tool for presets that declare one.' },
         title: { type: 'string', description: 'Display title (optional; defaults to the name in Title Case).' },
+        preset: {
+          type: 'string',
+          enum: ['application', 'settings', 'widget', 'extension', 'service', 'composite'],
+          description: 'What are you making? The authoring preset to scaffold. Defaults to "application".',
+        },
       },
       required: ['name'],
     },

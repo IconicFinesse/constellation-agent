@@ -49,7 +49,7 @@ to an old image on a migrated volume uses the paired volume snapshot.
 
 Seven private trees are tracked in a git repository rooted at L2:
 `modules/` (never `_core`), `spaces/`, `memory/`, `skills/`, `starforge/`,
-`dashboard/`, and `identity/`. Every private change lands as a private
+`dashboard/` (the Desktop layout record), and `identity/`. Every private change lands as a private
 commit. The product checkout at `system/` has its own repository and is
 hidden from private paths.
 
@@ -61,18 +61,19 @@ move each other.
 
 ## Starter assets
 
-Product starter dashboard layout, starter home-space widgets, and generic
-identity documents live at `L1/starter/`. They seed only when private
-counterparts are missing. Editing starter source changes defaults for future
-private layouts; it never overwrites a lived-in dashboard, home space, skill,
-or identity document. The
-dashboard's *Restore starter* action copies the active product starter
-into the private layout as a normal private write.
+Product starter Desktop layout (`L1/starter/dashboard/layout.json`),
+starter home-space widgets, and generic identity documents live at
+`L1/starter/`. They seed only when private counterparts are missing.
+Editing starter source changes defaults for future private layouts; it
+never overwrites a lived-in Desktop layout, home space, skill, or identity
+document. The Desktop's *Restore starter* action copies the active
+product starter into the private layout as a normal private write.
 
 ## Backups
 
-The weekly timer snapshots the whole L1 named volume, including
-`system/`, private trees, sessions, and the trail, keeping the four most
-recent. Restoring extracts the tarball into a fresh volume. Sessions
-and the engine trail remain outside both tracked trees and are never
-hand-edited or rewritten.
+The weekly timer snapshots the whole `/l1` named volume (product checkout
+`system/` plus private L2 trees, sessions, and the trail), keeping the
+four most recent. Restoring extracts the tarball into a fresh volume.
+Sessions and the engine trail remain outside both tracked trees and are
+never hand-edited or rewritten. See [Migration and Troubleshooting](docs/migration-and-troubleshooting.md)
+for upgrade and rollback practice.

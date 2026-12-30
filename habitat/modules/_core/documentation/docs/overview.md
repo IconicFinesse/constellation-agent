@@ -1,10 +1,10 @@
 # Constellation Agent 2.0 — Overview
 
-Constellation Agent is **modules all the way down**. The application
-you are looking at — the dashboard, the chat, the panels, this page —
-is composed at runtime from modules. The backend engine and window
-shell are boot machinery; the shipped product modules are editable
-source.
+Constellation Agent is **modules all the way down**. The operating
+system you are looking at — the Menu Bar, Dock, Desktop, Spaces, Agent,
+Settings, Admin, and this page — is composed at runtime from modules.
+The backend engine and window shell are boot machinery; the shipped
+product modules are editable source.
 
 ## The shape of the system
 

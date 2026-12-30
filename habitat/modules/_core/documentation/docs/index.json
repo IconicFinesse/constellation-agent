@@ -21,7 +21,7 @@
     "path": "docs/authoring.md",
     "title": "Authoring Modules",
     "group": "Building",
-    "description": "Writing a module end to end, from the template to a loaded surface"
+    "description": "Writing a module end to end, from a preset to a loaded surface"
   },
   {
     "path": "docs/the-window.md",
@@ -82,6 +82,12 @@
     "title": "The System Layer",
     "group": "How it works",
     "description": "Editable product modules, validated changesets, staged image updates, and recovery"
+  },
+  {
+    "path": "docs/migration-and-troubleshooting.md",
+    "title": "Migration and Troubleshooting",
+    "group": "How it works",
+    "description": "Upgrading pre-OS Desktop and Space layouts, rollback and restore, module load failures, and shell diagnosis"
   },
   {
     "path": "docs/safety.md",

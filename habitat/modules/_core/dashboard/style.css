@@ -55,6 +55,7 @@
   box-sizing: border-box;
 }
 .dash-tile { min-width: 0; }
+.dash-tile > *, .dash-tile-body { min-width: 0; max-width: 100%; }
 .dash-span-1 { grid-column: span 1; }
 .dash-span-2 { grid-column: span 2; }
 .dash-span-4 { grid-column: span 4; }
@@ -91,7 +92,7 @@
 
 /* Toolbar + edit bar (Step 5; Desktop title 0.110.0) */
 .dash-toolbar, .dash-editbar {
-  display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; min-width: 0;
 }
 .dash-desktop-title {
   display: inline-flex; align-items: center; gap: 0.45rem; margin-right: auto; min-width: 0;
@@ -123,6 +124,7 @@
   font-size: 0.83rem; cursor: pointer;
 }
 .dash-tool-btn:hover { border-color: var(--color-accent, #2dd4bf); }
+.dash-tool-btn:focus-visible, .dash-picker-item:focus-visible, .dash-tile-tool:focus-visible, .dash-tile-handle:focus-visible, .dash-shortcut-btn:focus-visible, .dash-shortcut-tool:focus-visible, .dash-config-field input:focus-visible, .dash-config-field textarea:focus-visible, .dash-config-field select:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .dash-tool-btn .material-symbols-outlined { font-size: 17px; }
 .dash-tool-primary { background: var(--color-accent, #2dd4bf); color: #0b0e11; border-color: transparent; font-weight: 600; }
 .dash-picker {
@@ -161,10 +163,10 @@
   border-radius: 6px;
   position: relative;
 }
-.dash-editing .dash-tile-hidden { opacity: 0.45; }
+.dash-editing .dash-tile-hidden { opacity: 0.45; outline-style: dotted; }
 .dash-tile-tools {
   display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;
-  margin-bottom: 0.45rem;
+  margin-bottom: 0.45rem; min-width: 0;
 }
 .dash-tile-tools .dash-tool-btn { padding: 0.22rem 0.55rem; font-size: 0.76rem; }
 .dash-tile-handle {
@@ -195,6 +197,7 @@
   padding: 0.16rem 0.5rem; font-size: 0.7rem; cursor: pointer; opacity: 0.86;
 }
 .dash-open-app:hover, .dash-open-app:focus-visible { opacity: 1; border-color: var(--color-accent, #2dd4bf); }
+.dash-open-app:focus-visible { box-shadow: var(--os-focus-ring); }
 .dash-open-app .material-symbols-outlined { font-size: 14px; }
 .dash-config-panel {
   border: 1px solid var(--color-accent, #2dd4bf); border-radius: 12px;
@@ -211,6 +214,7 @@
   padding: 0.35rem 0.5rem; font: inherit;
 }
 .dash-config-field small { font-size: 0.68rem; }
+.dash-config-head, .dash-config-field { min-width: 0; overflow-wrap: anywhere; }
 
 /* Pinned application shortcuts */
 .dash-shortcuts { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
@@ -237,10 +241,25 @@
 .dash-widget-failure, .dash-placeholder, .dash-empty {
   display: grid; gap: 0.25rem; border: 1px dashed var(--color-danger, #b3261e);
   border-radius: 14px; padding: 0.9rem 1rem; font-size: 0.82rem;
-  color: var(--color-text, #e8eaed);
+  color: var(--color-text, #e8eaed); min-width: 0; overflow-wrap: anywhere; overflow: auto;
 }
 .dash-widget-failure strong { color: var(--color-danger, #ff8d98); }
-.dash-widget-failure span { color: var(--color-text-muted, #8a8f98); font-size: 0.78rem; }
+.dash-widget-failure span { color: var(--color-text-muted, #8a8f98); font-size: 0.78rem; overflow-wrap: anywhere; }
 .dash-placeholder { border-color: var(--color-border, #3a3f47); }
 .dash-empty { border-color: var(--color-border, #3a3f47); grid-column: 1 / -1; }
 .widget-failed { min-height: 0; }
+@media (max-width: 480px) {
+  .dashboard-root { padding: 10px 8px 8px; }
+  .dashboard-shell { gap: 0.6rem; }
+  .dash-toolbar, .dash-editbar { gap: 0.35rem; }
+  .dash-tool-btn { padding: 0.34rem 0.65rem; font-size: 0.78rem; }
+  .dash-desktop-title h2 { font-size: 0.95rem; }
+  .dash-picker { padding: 0.6rem; max-height: 50vh; }
+  .dash-picker-list { grid-template-columns: minmax(0, 1fr); }
+  .dash-config-head { flex-wrap: wrap; }
+  .dash-shortcuts { gap: 0.35rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-space-card, .dash-tool-btn, .dash-picker-item, .dash-tile-tool, .dash-open-app,
+  .dash-shortcut-btn, .dash-shortcut-tool, .dash-tile, .dash-config-panel { transition: none !important; animation: none !important; }
+}

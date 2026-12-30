@@ -9,13 +9,16 @@ index, a reader.
 
 - Docs live in `docs/` with `docs/index.json` as the table of
   contents (path, title, group, description). Add a document = add
-  the file and one index line. The library stands at 17 documents in
+  the file and one index line. The library stands at 19 documents in
   four groups (Start here / Building / How it works / Reference) —
   Dashboard rode the makeover (0.74.0), DOX rode its integration
   (0.76.0), Identity rode the identity layer (0.106.0), Dedicated
-  Vision Routing rode 0.107.0, and Constellation OS Item 1 (0.108.0)
+  Vision Routing rode 0.107.0, Constellation OS Item 1 (0.108.0)
   updated the Module Contract, The Window, and Authoring Modules for
-  shell presentation, Applications, and Settings panes.
+  shell presentation, Applications, and Settings panes, and Item 6
+  (0.113.0) added Migration and Troubleshooting, rewrote Authoring
+  Modules around presets and Presentation & Integration, and
+  refreshed the OS-surface docs and private-layer path references.
 - Rendering is the host's shared marked-backed renderer
   (`host.markdown.render`, the one renderer since 0.78.0 — the
   per-module markdown.ts copies are retired) with the sentinel

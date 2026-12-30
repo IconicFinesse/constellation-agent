@@ -1,7 +1,8 @@
 # Widgets — the module contract in miniature
 
-A space is a folder; a widget is a file in its `widgets/` folder. Two
-forms:
+A space is a folder; a space-native widget is a file in its `widgets/`
+folder. A module can also offer reusable widgets to the Desktop and Spaces
+through its manifest (below). Two space-native forms:
 
 - **Declarative (YAML)** — `widgets/<id>.yaml` with `title`, `body`,
   and optional `link`. No code. Right for text, notes, and links.
@@ -19,7 +20,8 @@ export default defineWidget({
   mount(el, ctx) {
     // el is your cell's body element. Render with plain DOM.
     // ctx.host.api is the brokered API (get/post/stream) — the only
-    // door to the backend. ctx.spaceId / ctx.widgetId say where you are.
+    // door to the backend. ctx.host.shell is the OS shell service.
+    // ctx.spaceId / ctx.widgetId / ctx.instanceId say where you are.
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer); // cleanup: ALWAYS return one
                                        // when you start anything.
@@ -43,32 +45,56 @@ Rules that keep the canvas honest:
   records; a widget re-derives what it shows on every mount and on
   its own refresh rhythm.
 
+## Module widgets (Desktop and Spaces)
+
+A module declares a reusable widget in `module.yaml` under `widgets:`
+(`id`, `title`, optional `description`/`icon`, `spans` ⊆ {1, 2, 4},
+`multiple`, optional `companion`, and typed `config` fields). Its
+fragment lives at `ext/widgets/<id>.html`; a legacy `tiles:` declaration
+and `ext/tiles/<id>.html` remain readable aliases. The fragment root may
+carry `data-panel-store="<file>.ts"`; that store mounts with the owning
+module's brokered API plus `host.widget = { kind, instanceId, config,
+ownerApp }`. Two placements of one widget type therefore keep independent
+per-instance configuration and lifecycle. A companion widget (the default
+for an application module) offers an **Open app** control. Failures are
+named, isolated surfaces: `Widget failed: <title>` with the reason beside
+it; siblings keep rendering and the placement stays in the layout record.
+Desktop layout validation enforces declared spans, config keys/types, and
+single-instance rules server-side.
+
 ## Layout
 
-Positions and sizes are tokens in the space's `space.yaml` layout map
-(`position: "col,row"`, `size: "colsxrows"` or a preset name —
-`small` 4x2, `medium` 6x3, `large` 8x4, `tall` 4x5, `full` 12x4). The
-canvas resolves overlaps with the layout engine; you don't manage
-collisions in widget code.
+Positions and sizes for space-native widgets are Canvas placement tokens
+in the space's `space.yaml` (`position: "col,row"`, `size: "colsxrows"`
+or a preset name — `small` 4x2, `medium` 6x3, `large` 8x4, `tall` 4x5,
+`full` 12x4). The canvas resolves overlaps with the layout engine; you
+don't manage collisions in widget code. The legacy `layout:` map remains
+the readable/writable alias for each surface's Canvas placement.
 
-Schema v2 (Constellation OS Item 4) wraps every widget, module widget,
-and hosted app as a Space surface instance (`instance`, `owner`, `kind`,
-optional `presentation`/`config`, and per-mode `placement` for `canvas`,
-`focus`, `tiling`). `space.yaml` also carries `mode` and `focused`.
-Legacy v1 records read as Canvas without moving cards. Modules declare a
-`widgets:` entry in `module.yaml` for a reusable module widget (`multiple:
-false` for single-instance) and `instances: singleton` if their full app
-must not appear twice in one Space; otherwise multiple instances are
-allowed and each instance keeps its own `config` and surface context.
+Schema v2 (Constellation OS Item 4) wraps every space-native widget,
+module widget, and hosted app as a Space surface instance (`instance`,
+`owner`, `kind`, optional `presentation`/`config`, and per-mode
+`placement` for `canvas`, `focus`, `tiling`). `space.yaml` also carries
+`mode` and `focused`. Focus and Tiling render the same instances without
+changing saved Canvas placements, and narrow viewports fall back to
+stacked Focus. Legacy v1 records read as Canvas without moving cards; the
+first write migrates them to v2. Modules declare a `widgets:` entry in
+`module.yaml` for a reusable module widget (`multiple: false` for
+single-instance) and `instances: singleton` if their full app must not
+appear twice in one Space; otherwise multiple instances are allowed and
+each instance keeps its own `config` and surface context.
 
 ## Creating one
 
-Write the `.ts` file into the space's `widgets/` folder (through your
-file tools — the write is versioned like everything in the writable
-layer), add it to the space's layout via the spaces API or by editing
-`space.yaml`, and it lights up on the next canvas render. A compile
-error shows in the cell with the compiler's first line — fix and
-re-render.
+The **Widget** authoring preset (`module_scaffold` → **What are you
+making?**) scaffolds an app plus a declared Desktop/Space widget
+(`widgets:`, `ext/widgets/card.html`, and `panel.ts` reading
+`host.widget.config`). For a space-native widget, write the `.ts` or
+`.yaml` file into the space's `widgets/` folder (through your file tools
+— the write is versioned like everything in the writable layer), add it
+to the space's layout via the spaces API or by editing `space.yaml`, and
+it lights up on the next canvas render. A compile error shows in the
+cell with the compiler's first line — fix and re-render.
 
 ## The canvas your widget lives on
 

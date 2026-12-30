@@ -17,7 +17,7 @@ asked to pretend it saw one.
 Main vision always wins. With neither path, `view_image` and `screenshot`
 still return an honest refusal rather than claiming to show an image.
 
-## Configuration (`L1/config.json`)
+## Configuration (`config.json`, private L2 root)
 
 These four keys are the Model Manager contract:
 

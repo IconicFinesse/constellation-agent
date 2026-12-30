@@ -1,0 +1,16 @@
+# Service preset: server-only module with no view/store and one safe tool.
+# Tools run through the broker and keep state in the module's own storage.
+title: My Module
+description: A server-only service module with one safe tool
+icon: "◆"
+server: server.ts
+shell:
+  version: 1
+  app: false
+  launcher: false
+tools:
+  - name: my_module_ping
+    description: Answer with a stored counter, to prove the service wiring
+    reach: storage
+    gate: safe
+    parameters: {"type":"object","properties":{}}

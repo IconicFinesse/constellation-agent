@@ -35,6 +35,8 @@ first write migrates the record to v2 while preserving every Canvas
 placement. Records newer than the supported schema are refused untouched
 (never downgraded). Import/export and duplication understand old and new
 records; a future-version archive is refused before any file is written.
+See [Migration and Troubleshooting](docs/migration-and-troubleshooting.md)
+for upgrade and rollback steps.
 
 ## Modes
 
@@ -63,6 +65,12 @@ windows or floating-window persistence exist.
   into the cell with `{host, spaceId, widgetId, instanceId}` and may
   return a cleanup function, which the canvas runs on re-render. A
   failing widget flags its own cell — it never breaks the canvas.
+- **Module widgets** are reusable fragments declared under `widgets:` in
+  a module's `module.yaml` (`ext/widgets/<id>.html`, per-instance
+  `host.widget` context, optional config fields, spans and companion-app
+  behavior). Placing one in a Space creates a `module-widget` surface
+  owned by that module; Desktop uses the same declarations. The Module
+  Contract and The Desktop carry the widget contract.
 
 ## Instructions
 

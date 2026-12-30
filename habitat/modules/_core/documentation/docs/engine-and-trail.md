@@ -195,10 +195,10 @@ events, trail step, gate hold.
 Tool results are capped globally: a result longer than
 `maxToolResultChars` (default 60,000; 0 disables) is stored as its
 first 20,000 characters plus a pointer line — "tool result truncated:
-N more chars — full output saved to L1/workspaces/spill/<turnId>-
+N more chars — full output saved to L2/workspaces/spill/<turnId>-
 <callId>-<tool>.txt (read it with file_read)". The full text is
-written to that file under `L1/workspaces/spill/`, one new file per
-spill, and the turn's trail records a `core/results` spill step.
+written to that file under `L2/workspaces/spill/` in the private layer, one
+new file per spill, and the turn's trail records a `core/results` spill step.
 Smaller results and gated denials are stored untouched.
 
 `file_read` takes optional `offset` (1-based line number) and `limit`
@@ -216,11 +216,11 @@ lands in the trail.
 
 ## The trail
 
-The trail is the durable record: JSONL in L1 `engine-log/`, validated
-on write and on read, ring-pruned with started/finished pairs kept
-together. It is content-free by design — facts about calls (model,
-tokens, timings, outcomes), never message text. If the window and
-the trail disagree, the trail is right.
+The trail is the durable record: JSONL in private `engine-log/`
+(`L2/engine-log/`), validated on write and on read, ring-pruned with
+started/finished pairs kept together. It is content-free by design —
+facts about calls (model, tokens, timings, outcomes), never message text.
+If the window and the trail disagree, the trail is right.
 
 ## Provider transport (0.88.0; adaptive stall budget 0.105.0)
 
@@ -247,8 +247,8 @@ numbers it applies to the shared provider):
   lowercased id after the last `/`, start-anchored with an
   end-or-separator right anchor).
 
-An explicit `providerStallMs > 0` in L1 `config.json` is the operator's
-fixed deadline and wins over the derived value (a `0` in the file is
+An explicit `providerStallMs > 0` in the private L2 `config.json` is the
+operator's fixed deadline and wins over the derived value (a `0` in the file is
 not explicit — the default stands). The engine passes its calibrated
 compaction estimate as `promptTokensEstimate`; other callers (the
 compactor digest) fall back to chars/4 over the wire messages.
@@ -583,9 +583,9 @@ window route, and the runner spawns a disposable browser container
 on the internal network — the only place the backend answers to its
 service name — which loads the window with a five-minute token the
 backend mints for the capture (the password is never involved; the
-token is never stored). The PNG lands in L1 `screenshots/` and rides
-the result like a `view_image` image, so vision materialization
-shows it to the model. The capture reports whether the app actually
+token is never stored). The PNG lands in private `screenshots/`
+(`L2/screenshots/`) and rides the result like a `view_image` image, so
+vision materialization shows it to the model. The capture reports whether the app actually
 composed; a shot of the sign-in screen is labeled as one, never
 passed off as the app. Viewing only — the tool cannot click or
 type, and its target is the habitat's own window by construction.

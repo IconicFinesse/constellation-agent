@@ -34,7 +34,7 @@
 /* Widget cards: v1's floating glass panels with the overlaying
    control bar. */
 .spaces-widget-card {
-  position: absolute; border-radius: 18px; overflow: hidden;
+  position: absolute; border-radius: 18px; overflow: hidden; min-width: 0;
   background: rgba(16, 27, 45, 0.94);
   border: 1px solid rgba(148, 167, 201, 0.16);
   transition: box-shadow 0.18s ease;
@@ -62,6 +62,7 @@
   display: inline-grid; place-items: center; cursor: pointer; flex: 0 0 auto;
 }
 .spaces-widget-control-button:hover { background: rgba(255, 255, 255, 0.06); color: var(--color-text-primary); }
+.spaces-widget-control-button:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .spaces-widget-control-button x-icon { font-size: 1.05rem; }
 .spaces-widget-card-body {
   position: absolute; inset: 0; padding: 2.65rem 1rem 1rem; overflow: hidden;
@@ -69,6 +70,7 @@
 .spaces-widget-render-target {
   width: 100%; height: 100%; overflow: auto; overscroll-behavior: none;
   color: var(--color-text-secondary); font-size: 0.94rem; line-height: 1.68;
+  min-width: 0; overflow-wrap: anywhere;
 }
 .spaces-widget-render-target a, .spaces-widget-link { color: var(--color-ice); }
 .spaces-widget-placeholder { display: grid; place-items: center; height: 100%; color: var(--color-text-secondary); font-size: 0.88rem; text-align: center; }
@@ -108,6 +110,7 @@
   color: var(--color-text-primary); cursor: pointer; font-size: 0.94rem;
 }
 .spaces-add-widget:hover { border-color: rgba(148, 188, 255, 0.45); }
+.spaces-add-widget:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .spaces-add-widget x-icon { font-size: 1.1rem; color: var(--color-ice); }
 
 /* The empty space (v1's empty-canvas treatment): a floating headline
@@ -137,6 +140,7 @@
   color: var(--color-text-primary); cursor: pointer; font-size: 0.94rem;
 }
 .spaces-empty-example:hover { border-color: rgba(148, 188, 255, 0.45); }
+.spaces-empty-example:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .spaces-empty-example-icon { display: inline-grid; place-items: center; color: var(--example-color, var(--color-ice)); }
 .spaces-empty-example-icon x-icon { font-size: 1.15rem; }
 
@@ -154,6 +158,7 @@
   color: var(--color-text-secondary); cursor: pointer; font-size: 0.88rem; white-space: nowrap;
 }
 .spaces-header-btn:hover { color: var(--color-text-primary); background: rgba(255, 255, 255, 0.05); }
+.spaces-header-btn:focus-visible, .spaces-header-toggle:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .spaces-header-btn x-icon { font-size: 1.05rem; }
 .spaces-header-btn.is-armed { color: var(--color-status-danger, #ff8b98); border-color: rgba(255, 141, 152, 0.4); }
 .spaces-header-toggle {
@@ -183,6 +188,8 @@
   transition: border-color 140ms ease, background 140ms ease;
 }
 .spaces-config-input:focus, .spaces-config-textarea:focus { outline: none; border-color: rgba(148, 188, 255, 0.55); }
+.spaces-config-input:focus-visible, .spaces-config-textarea:focus-visible, .spaces-config-color:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
+.spaces-config-apply:focus-visible, .spaces-config-delete:focus-visible, .spaces-workspace-select:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .spaces-config-textarea { resize: vertical; line-height: 1.55; }
 .spaces-config-hint { margin: 0; font-size: 0.8rem; color: var(--color-text-secondary); }
 .spaces-config-meta-row { display: flex; gap: 0.5rem; align-items: center; }
@@ -305,6 +312,8 @@
 }
 .dashboard-space-card-action x-icon { font-size: 1rem; }
 .dashboard-space-card-action:hover { background: rgba(255, 255, 255, 0.06); color: var(--color-text-primary); }
+.dashboard-space-card-open:focus-visible, .dashboard-space-card-create:focus-visible, .dashboard-space-card-action:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
+.dashboard-space-card:focus-within { outline: 1px solid rgba(125, 220, 255, 0.35); outline-offset: -1px; }
 .dashboard-space-card-action--danger:hover, .dashboard-space-card-action.is-armed {
   color: var(--color-status-danger); border-color: var(--color-status-danger);
 }
@@ -337,7 +346,7 @@
 /* ---- Constellation OS Item 4: modes, panes, overview, picker -------- */
 .spaces-view-root {
   --spaces-managed-gap: 0.75rem;
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; min-width: 0; max-width: 100vw;
 }
 .spaces-canvas, .spaces-focus-layer, .spaces-tiling-layer, .spaces-overview {
   flex: 1 1 auto; min-height: 0; position: relative;
@@ -352,10 +361,11 @@
   justify-content: center; padding: 0.3rem 0.4rem; border-radius: 999px;
   background: rgba(12, 21, 36, 0.82); border: 1px solid rgba(148, 167, 201, 0.16);
   backdrop-filter: blur(14px) saturate(1.08); -webkit-backdrop-filter: blur(14px) saturate(1.08);
-  max-width: calc(100% - 1rem);
+  max-width: calc(100% - 1rem); min-width: 0;
   transition: opacity 160ms ease, transform 160ms ease;
 }
-.spaces-toolbar-group { display: inline-flex; align-items: center; gap: 2px; }
+.spaces-toolbar:focus-within { outline: 1px solid rgba(125, 220, 255, 0.4); outline-offset: 2px; }
+.spaces-toolbar-group { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
 .spaces-toolbar-label { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; color: var(--color-text-secondary); }
 .spaces-workspace-select {
   appearance: none; border: 1px solid rgba(148, 167, 201, 0.2); background: rgba(20, 33, 54, 0.8);
@@ -363,16 +373,18 @@
   cursor: pointer;
 }
 .spaces-toolbar-btn {
-  appearance: none; border: 0; background: transparent; color: rgba(232, 240, 255, 0.72);
+  appearance: none; border: 1px solid transparent; background: transparent; color: rgba(232, 240, 255, 0.72);
   display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.34rem 0.6rem;
   border-radius: 999px; font-size: 0.8rem; cursor: pointer; white-space: nowrap;
   transition: background 140ms ease, color 140ms ease;
 }
 .spaces-toolbar-btn:hover { background: rgba(255, 255, 255, 0.07); color: var(--color-text-primary); }
 .spaces-toolbar-btn.is-active {
-  background: rgba(148, 188, 255, 0.18); color: #eaf2ff;
+  background: rgba(148, 188, 255, 0.18); color: #eaf2ff; font-weight: 650;
+  border-color: rgba(148, 188, 255, 0.35);
   box-shadow: inset 0 0 0 1px rgba(148, 188, 255, 0.35);
 }
+.spaces-toolbar-btn:focus-visible, .spaces-focus-tab:focus-visible, .spaces-new-space-btn:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .spaces-toolbar-btn x-icon { font-size: 1rem; }
 .spaces-toolbar-note { font-size: 0.7rem; color: var(--color-text-secondary); padding-left: 0.25rem; }
 
@@ -386,18 +398,20 @@
 }
 .spaces-pane.is-active {
   border-color: rgba(148, 188, 255, 0.72);
+  outline: 1px solid rgba(148, 188, 255, 0.42); outline-offset: -1px;
   box-shadow: 0 0 0 1px rgba(148, 188, 255, 0.42), 0 10px 34px rgba(0, 0, 0, 0.32);
 }
+.spaces-pane.is-active .spaces-pane-title { font-weight: 650; }
 .spaces-pane-head {
   display: flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.55rem;
   border-bottom: 1px solid rgba(168, 186, 219, 0.1); background: rgba(16, 27, 45, 0.82);
-  min-height: 2.35rem; flex: 0 0 auto;
+  min-height: 2.35rem; flex: 0 0 auto; min-width: 0;
 }
-.spaces-pane-title { font-size: 0.86rem; font-weight: 500; color: rgba(242, 247, 255, 0.86); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spaces-pane-title { font-size: 0.86rem; font-weight: 500; color: rgba(242, 247, 255, 0.86); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .spaces-pane-kind { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; color: rgba(184, 199, 226, 0.55); }
 .spaces-pane-actions { display: inline-flex; align-items: center; gap: 1px; margin-left: auto; }
-.spaces-pane-body { flex: 1 1 auto; min-height: 0; padding: 0.65rem 0.85rem; overflow: auto; }
-.spaces-pane-render-target { width: 100%; height: 100%; min-height: 0; overflow: auto; color: var(--color-text-secondary); font-size: 0.94rem; line-height: 1.68; }
+.spaces-pane-body { flex: 1 1 auto; min-height: 0; padding: 0.65rem 0.85rem; overflow: auto; overflow-wrap: anywhere; }
+.spaces-pane-render-target { width: 100%; height: 100%; min-height: 0; overflow: auto; color: var(--color-text-secondary); font-size: 0.94rem; line-height: 1.68; overflow-wrap: anywhere; }
 .spaces-pane.is-error { border-color: rgba(255, 141, 152, 0.34); }
 
 .spaces-focus-layer { display: flex; flex-direction: column; gap: var(--spaces-managed-gap); }
@@ -407,7 +421,7 @@
   color: rgba(232, 240, 255, 0.7); border-radius: 999px; padding: 0.26rem 0.7rem; font-size: 0.78rem; cursor: pointer;
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
-.spaces-focus-tab.is-active { border-color: rgba(148, 188, 255, 0.65); color: #eef4ff; background: rgba(148, 188, 255, 0.16); }
+.spaces-focus-tab.is-active { border-color: rgba(148, 188, 255, 0.65); color: #eef4ff; background: rgba(148, 188, 255, 0.16); font-weight: 650; }
 .spaces-focus-layer > .spaces-pane { flex: 1 1 auto; min-height: 0; }
 
 .spaces-tiling-grid {
@@ -425,7 +439,8 @@
 .spaces-mobile-fallback-note { margin: 0; font-size: 0.78rem; color: var(--color-text-secondary); }
 
 /* Active pane treatment inside the Canvas too. */
-.spaces-widget-card.is-active { border-color: rgba(148, 188, 255, 0.62); box-shadow: 0 0 0 1px rgba(148, 188, 255, 0.35); }
+.spaces-widget-card.is-active { border-color: rgba(148, 188, 255, 0.62); outline: 1px solid rgba(148, 188, 255, 0.35); outline-offset: -1px; box-shadow: 0 0 0 1px rgba(148, 188, 255, 0.35); }
+.spaces-widget-card.is-active .spaces-widget-card-title { font-weight: 600; }
 
 /* Overview overlay: Desktop is protected, Spaces are deletable. */
 .spaces-overview { position: absolute; inset: 0; z-index: 7; background: rgba(7, 13, 24, 0.78); backdrop-filter: blur(10px); display: grid; place-items: center; padding: 1rem; }
@@ -458,7 +473,7 @@
 
 /* Surfaces mounted inside panes/cards use the same module CSS root. */
 .spaces-module-widget-slot, .spaces-module-widget-slot > * { width: 100%; height: 100%; min-height: 0; overflow: auto; }
-.spaces-surface-error { color: #ffb9c0; gap: 0.2rem; }
+.spaces-surface-error { color: #ffb9c0; gap: 0.2rem; overflow-wrap: anywhere; min-width: 0; }
 .spaces-surface-error strong { font-size: 0.82rem; }
 .spaces-surface-error span { font-size: 0.72rem; opacity: 0.8; }
 
@@ -467,12 +482,28 @@
 .spaces-focus-layer .spaces-pane, .spaces-tiling-grid .spaces-pane { animation: spaces-pane-in 160ms ease both; }
 @media (prefers-reduced-motion: reduce) {
   .spaces-canvas.spaces-grid-enter .spaces-widget-card,
-  .spaces-focus-layer .spaces-pane, .spaces-tiling-grid .spaces-pane { animation: none !important; }
-  .spaces-widget-card, .spaces-pane, .spaces-toolbar, .spaces-focus-tab, .spaces-toolbar-btn { transition: none !important; }
+  .spaces-focus-layer .spaces-pane, .spaces-tiling-grid .spaces-pane,
+  .spaces-grid-state, .spaces-empty-headline, .spaces-empty-sub, .spaces-empty-examples { animation: none !important; }
+  .spaces-widget-card, .spaces-pane, .spaces-toolbar, .spaces-focus-tab, .spaces-toolbar-btn,
+  .spaces-config-input, .spaces-config-textarea, .spaces-widget-card-controls { transition: none !important; }
 }
 @media (max-width: 720px) {
   .spaces-toolbar { position: static; transform: none; margin: 0.25rem auto; max-width: calc(100% - 0.5rem); }
   .spaces-view-root { height: auto; min-height: calc(100dvh - var(--router-shell-start-clearance) - 3.5rem); }
   .spaces-focus-layer.is-stacked .spaces-pane { min-height: 60dvh; }
   .spaces-surface-picker { right: 0.5rem; left: 0.5rem; width: auto; }
+}
+@media (max-width: 480px) {
+  .spaces-view-root { --spaces-managed-gap: 0.5rem; }
+  .spaces-toolbar { gap: 0.2rem; padding: 0.25rem; border-radius: 14px; }
+  .spaces-toolbar-group { flex-wrap: wrap; justify-content: center; }
+  .spaces-workspace-select { max-width: 100%; }
+  .spaces-toolbar-btn { padding: 0.3rem 0.5rem; font-size: 0.76rem; }
+  .spaces-header-cluster { gap: 4px; }
+  .spaces-header-toggle-label { max-width: 7rem; }
+  .spaces-pane-head { gap: 0.25rem; padding: 0.35rem 0.45rem; }
+  .spaces-overview-grid { grid-template-columns: minmax(0, 1fr); }
+  .spaces-surface-picker { bottom: 3.6rem; max-height: 76vh; }
+  .spaces-add-widget { right: 0.6rem; bottom: 0.6rem; }
+  .dashboard-spaces-launcher-grid { --dashboard-space-card-size: min(10.75rem, 100%); }
 }

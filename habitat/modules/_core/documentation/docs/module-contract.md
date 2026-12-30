@@ -109,11 +109,24 @@ tool without running module code), which are strict.
   ids cross the contract. A failure marks the module or pane clearly;
   unknown fields, bad versions, bad ids/paths, non-safe routes, unknown
   commands, unknown context fields/providers/commands, and missing files
-  are validation errors. `module_scaffold` starts new modules explicitly as
-  applications (`app: true`, `launcher: true`). Remove old hard-coded
+  are validation errors. `module_scaffold` starts new modules from the
+  selected authoring preset (`application` defaults to an explicit
+  launcher-visible app; `settings`, `widget`, `extension`, `service`, and
+  `composite` scaffold the other ordinary archetypes; shell-surface work
+  stays core product). Remove old hard-coded
   `frame-menu` app anchors: the operating system generates the
   Applications menu from this registry and rescans feed it
   automatically, including the Dock (`_core/dock`, 0.109.0).
+
+  Private modules' presentation flags (`shell.app`, `shell.launcher`,
+  and `visible`/`enabled` on already-declared `shell.commands[]`) can be
+  changed safely from Admin → Modules → **Presentation & Integration**
+  or the admin presentation routes without removing or rewriting their
+  source, other declarations, tools, widgets, settings panes, commands,
+  or private module data. Only those booleans in `module.yaml` change
+  (validated candidate, atomic write, versioned commit, rescan). Shipped
+  `_core` modules are product source: edit them through the gated
+  `system_edit` path in Admin → System.
 
 ## The two halves
 
@@ -132,7 +145,7 @@ tool without running module code), which are strict.
 A module contributes HTML fragments into named seams
 (`ext/html/<seam>/*.html`, ordered by `data-order`). A fragment whose
 root carries `data-panel-store="<file>.ts"` mounts that file as its
-own store — that is how dashboard panels work.
+own store — that is how a widget fragment or Space contribution works.
 
 The top bar is the standing example at shell scale (0.82.0): the
 shell opens one seam (`shell-bar`), `_core/topbar`'s fragment fills
@@ -198,11 +211,13 @@ What the host hands every store, beyond the brokered API:
   `spaceOpen()` / `setSpaceOpen(open)` / `onSpaceOpen(handler)` (bar
   ownership without DOM lookups). Menu Bar, Dock, and Settings use the
   same services; avoid duplicating routes, menus, or pane mounting.
-- `module_scaffold` (a core tool, agent side) — stamps the authoring
-  kit's module template into `modules/brauk/<name>/`, manifest
-  pre-validated with the loader's own validator, versioned, and
-  loaded; refuses names that fail the module-name rule and any
-  module that already exists.
+- `module_scaffold` (a core tool, agent side) — asks "What are you
+  making?" and stamps the chosen authoring preset (`application`,
+  `settings`, `widget`, `extension`, `service`, `composite`) into
+  `modules/brauk/<name>/`, manifest pre-validated with the loader's own
+  validator, every file versioned, and loaded. Refuses unknown presets,
+  names that fail the module-name rule, and any module that already
+  exists; `module-template/` remains the legacy application fallback.
 
 ## Changing a shipped module
 

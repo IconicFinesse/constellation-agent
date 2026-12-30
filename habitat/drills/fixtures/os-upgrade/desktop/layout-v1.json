@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "tiles": [
+    {
+      "instance": "welcome",
+      "type": "_core/dashboard-welcome:welcome",
+      "span": 4
+    },
+    {
+      "instance": "reference",
+      "type": "_core/reference:reference",
+      "span": 2,
+      "hidden": true
+    },
+    {
+      "instance": "spaces",
+      "type": "_core/spaces:spaces",
+      "span": 4
+    }
+  ]
+}

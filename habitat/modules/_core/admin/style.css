@@ -78,3 +78,21 @@
 .admin-root .admin-turn-meta { color: var(--color-text-secondary); font-size: 0.82rem; }
 .admin-root .admin-turn-detail { border: 1px solid var(--color-border-soft); border-top: none; border-radius: 0 0 8px 8px; padding: 8px 12px; }
 .admin-root .admin-turn-chain { margin: 0 0 4px; font-size: 0.85rem; overflow-wrap: anywhere; }
+
+/* Constellation OS Item 6: non-destructive Presentation & Integration
+   editing for private modules — inline panel under the module card. */
+.admin-root .admin-module-note { font-size: 12.5px; }
+.admin-root .admin-btn:focus-visible,
+.admin-root .admin-check input:focus-visible { outline: 2px solid var(--color-accent-primary-strong); outline-offset: 2px; }
+.admin-root .admin-presentation { margin-top: 10px; border: 1px solid var(--color-border-soft); border-radius: 12px; padding: 12px 14px; background: var(--color-surface-1); }
+.admin-root .admin-presentation[hidden] { display: none; }
+.admin-root .admin-presentation-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 4px; }
+.admin-root .admin-presentation-note { margin: 4px 0 10px; font-size: 12.5px; line-height: 1.5; }
+.admin-root .admin-presentation-fields { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.admin-root .admin-presentation-subhead { margin: 10px 0 6px; font-size: 0.9rem; }
+.admin-root .admin-presentation-cmd { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--color-border-soft); border-radius: 8px; margin-bottom: 6px; background: var(--space-card-bg); }
+.admin-root .admin-presentation-cmd-title { margin-right: auto; font-size: 12.5px; color: var(--color-text-primary); }
+.admin-root .admin-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--color-text-primary); cursor: pointer; }
+.admin-root .admin-check input { accent-color: var(--color-accent-primary-strong); }
+.admin-root .admin-presentation-error { margin: 8px 0 0; }
+.admin-root .admin-presentation-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }

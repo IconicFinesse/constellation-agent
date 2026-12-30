@@ -1,0 +1,37 @@
+# Copy this folder to modules/<author>/<name>/ and make it yours.
+# Everything is loose except `shell` (versioned presentation contract)
+# and `tools` (the consent gate), which are strict (see ../SKILL.md).
+title: My Module
+description: What this module is, in one line
+icon: "◆"
+view: view.html
+store: store.ts
+server: server.ts
+seams:
+  - my-module-footer
+shell:
+  version: 1
+  app: true
+  launcher: true
+  # Optional in shell (see ../SKILL.md): settings[] with category/keywords,
+  # commands[] (route|system|event), menus[] for this app, status[] entries,
+  # context[] concise summaries for the Agent (publishContext/clearContext).
+# Optional Desktop widget representation (see ../../../_core/documentation/docs/dashboard.md):
+# widgets:
+#   - id: card
+#     title: My Widget
+#     description: One line for the widget library
+#     icon: "◆"
+#     spans: [1, 2]
+#     multiple: true
+#     config:
+#       - key: label
+#         label: Label
+#         type: text
+#         default: Card
+tools:
+  - name: my_module_ping
+    description: Answer with a stored counter, to prove the wiring
+    reach: storage
+    gate: safe
+    parameters: {"type":"object","properties":{}}

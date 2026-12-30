@@ -1,15 +1,28 @@
-/* Reference module — contributed Settings pane styles (0.108.0). */
-.reference-settings { display: flex; flex-direction: column; gap: 10px; }
+/* Reference module — contributed Settings pane and shared-state styles (0.108.0). */
+.reference-settings { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
 .reference-settings-intro { margin: 0; color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; }
-.reference-field { display: flex; flex-direction: column; gap: 4px; color: var(--color-text-secondary); font-size: 12px; }
+.reference-field { display: flex; flex-direction: column; gap: 4px; color: var(--color-text-secondary); font-size: 12px; min-width: 0; }
 .reference-input { background: var(--color-surface-2); border: 1px solid var(--color-border-soft); border-radius: 8px; color: var(--color-text-primary); padding: 8px 10px; font: inherit; font-size: 13px; min-width: 0; }
 .reference-input:focus { outline: none; border-color: var(--color-ice); }
+.reference-input:focus-visible { box-shadow: var(--os-focus-ring); }
 .reference-input:disabled { opacity: .55; }
 .reference-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.reference-button { height: 34px; background: var(--color-surface-2); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); border-radius: 10px; padding: 0 14px; cursor: pointer; font: inherit; font-size: 13px; }
+.reference-button { height: 34px; background: var(--color-surface-2); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); border-radius: 10px; padding: 0 14px; cursor: pointer; font: inherit; font-size: 13px; max-width: 100%; }
 .reference-button:hover:not(:disabled) { border-color: var(--color-ice); color: var(--color-ice); }
+.reference-button:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .reference-button:disabled { opacity: .45; cursor: not-allowed; }
-.reference-status { font-size: 12px; color: var(--color-text-secondary); }
+.reference-status { font-size: 12px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .reference-status.is-success { color: var(--color-status-success); }
 .reference-status.is-error { color: var(--color-status-danger); }
 .reference-settings-meta { margin: 0; color: var(--color-text-tertiary); font-size: 11.5px; }
+@media (max-width: 480px) {
+  .reference-actions { align-items: stretch; }
+  .reference-button { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reference-input, .reference-button, .reference-actions { transition: none !important; animation: none !important; }
+}
+.reference-shared { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px; background: var(--color-surface-2); border: 1px solid var(--color-border-soft); border-radius: 10px; }
+.reference-shared h3 { margin: 0; }
+.reference-note { margin: 0; color: var(--color-text-primary); font-size: 13px; }
+.reference-pings { margin: 0; color: var(--color-text-tertiary); font-size: 12px; }
