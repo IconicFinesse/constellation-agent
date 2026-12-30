@@ -79,6 +79,11 @@ runtime banner appears in explicit recovery), **Diagnostics** (v1's diagnostics 
   string that came from a record, a session, or the trail — this surface
   inspects untrusted-by-construction content.
 - Keep it dependency-free and boring. Stability is the feature.
+- **OS-fit (0.119.0):** `shell.commands` declares `open`, `modules`
+  (`?tab=Modules`), `status` (`?tab=Status`) and `refresh`
+  (`admin.refresh` re-renders the current tab); `shell.menus` adds the
+  Admin menu and `shell.context` declares the `admin` provider naming
+  the current tab with open/refresh actions; cleared on unmount.
 - Accessibility (0.115.0, OS-4): tab buttons carry `role="tab"`,
   `aria-label`, `title`, `aria-controls="admin-body"`, `id="admin-tab-<lowercase>"`,
   `aria-selected`, and roving `tabIndex`; the tablist has

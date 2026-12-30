@@ -3,6 +3,13 @@
 The settings home (Phase 3 Step 7; Fidelity Step 8 restored v1's
 user page in this frame).
 
+- **OS-fit (0.119.0):** `shell.commands` declares `open`, `provider`
+  (`?page=_core%2Fsettings%3Aprovider`), `about-agent`
+  (`?page=_core%2Fagent-page%3Aabout`) and `refresh` (`settings.refresh`
+  reloads the registry); `shell.menus` adds the Settings menu and
+  `shell.context` declares the `settings` provider naming the current
+  page and category (with error/empty states) and
+  open/provider/about-agent/refresh actions; cleared on unmount.
 - **Contributed panes (0.118.0):** module-owned Settings panes mount in
   the content column with their owner's brokered API (`_core/agent-page:about`
   is the About Constellation Agent reference pane now — it is no longer an

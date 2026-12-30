@@ -30,6 +30,22 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let mountSeq = 0;
   let activeMount: PaneHandle | null = null;
   let activePanes: PaneHandle[] = [];
+  let live = false;
+  let ctxSeq = 0;
+  let offRefresh: (() => void) | null = null;
+
+  async function publishContext(page: ShellSettingsInfo | null, note?: string): Promise<void> {
+    const seq = ++ctxSeq;
+    const summary = note ?? (page
+      ? `Settings — viewing ${page.title} (${page.category}).`
+      : 'Settings — no Settings page is open.');
+    const ok = await host.shell.publishContext('settings', {
+      summary,
+      actions: ['open', 'provider', 'about-agent', 'refresh'],
+    });
+    if (seq !== ctxSeq) return;
+    if (!live && ok) host.shell.clearContext('settings');
+  }
 
   const sortedPages = (): ShellSettingsInfo[] => {
     const rank = (cat: string): number => {
@@ -151,6 +167,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       p.className = 'settings-note';
       p.textContent = 'This Settings page is not available.';
       paneHost.appendChild(p);
+      void publishContext(null, 'Settings — this Settings page is not available.');
       return;
     }
     if (updateUrl) {
@@ -161,6 +178,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
     renderNav();
     renderHead(page);
+    void publishContext(page);
     const section = document.createElement('section');
     section.className = 'settings-module-pane';
     section.dataset.settingsOwner = page.ownerId;
@@ -200,6 +218,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       p.className = 'settings-out is-error';
       p.textContent = `Could not list Settings pages: ${err instanceof Error ? err.message : 'request failed'}`;
       paneHost.appendChild(p);
+      void publishContext(null, 'Settings — Settings pages could not be listed.');
       return;
     }
     if (disposed || seq !== loadSeq) return;
@@ -218,6 +237,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         p.textContent = 'No Settings pages are available.';
         paneHost.appendChild(p);
       }
+      void publishContext(null, 'Settings — no Settings pages are available.');
     }
   };
 
@@ -237,6 +257,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     mount(el: HTMLElement): void {
       root = el;
       disposed = false;
+      live = true;
       navHost = el.querySelector<HTMLElement>('[data-role="settings-nav"]');
       headHost = el.querySelector<HTMLElement>('[data-role="settings-head"]');
       paneHost = el.querySelector<HTMLElement>('[data-role="settings-pane"]');
@@ -244,10 +265,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       searchInput?.addEventListener('input', onSearch);
       window.addEventListener('hashchange', onHash);
       window.addEventListener('ca:shell-registry-changed', onRegistry);
+      offRefresh = host.events.on('settings.refresh', () => { void load(); });
       void load();
     },
     unmount(): void {
       disposed = true;
+      live = false;
       loadSeq++;
       mountSeq++;
       unmountActive();
@@ -255,9 +278,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         try { handle.unmount(); } catch { /* pane isolation */ }
       }
       activePanes = [];
+      offRefresh?.();
+      offRefresh = null;
       searchInput?.removeEventListener('input', onSearch);
       window.removeEventListener('hashchange', onHash);
       window.removeEventListener('ca:shell-registry-changed', onRegistry);
+      host.shell.clearContext('settings');
       root = null;
       navHost = null;
       headHost = null;

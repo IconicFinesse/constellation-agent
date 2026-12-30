@@ -82,6 +82,14 @@ owned by the backend's SpacesStore); this module is their window.
   cards/handles use `--os-focus-ring`; pointer `beginMove`/`beginResize`
   are unchanged. Blocked moves/resizes currently no-op silently rather
   than raising a toast.
+- **OS-fit (0.119.0):** `shell.commands` declares `open`
+  (`#/m/_core/spaces`), `overview` (`?overview=1`) and `refresh`
+  (`spaces.refresh` event); `shell.menus` adds the Spaces menu and
+  `shell.context` declares the `spaces` context provider with
+  open/overview/refresh actions. The store publishes a concise summary of
+  the open Space, its mode and surface count (or the overview count /
+  empty state), re-reads on `spaces.refresh`, refreshes context after
+  navigation/mutations and clears it on unmount.
 - **0.109.0:** the space header no longer reaches into the Menu Bar DOM.
   `header.ts` calls `host.shell.setSpaceOpen(true/false)`; the Menu Bar
   subscribes through `host.shell.onSpaceOpen()` and owns `.space-open`

@@ -503,6 +503,21 @@ this pass lives in `citizen.html`'s inline `<style>` block (after
   leaves the edge-hidden state (press-restore, keyboard, resize, load) —
   the wrapper is no longer blind to non-drag restores.
 
+- **OS-fit (0.119.0):** `shell.commands` declares `open`
+  (`#/m/_core/agent`), `open-beside` (`agent.open-beside`), `new-session`
+  (`agent.new-session`, calling the shared `startNewSession()` used by
+  the New session button) and `refresh` (`agent.refresh` resyncs history
+  and contexts); `shell.menus` adds the Agent menu and `shell.context`
+  declares the `agent` provider (conversation open/new and ready/working,
+  actions open/new-session/refresh), published only while Agent is the
+  active app and cleared on leaving or unmount. **Citizen follow-ups:**
+  `#citizen-head-open` wraps the full-panel header avatar as a real
+  button that opens the full routed Agent page; the floating avatar has
+  `aria-label`/title "Open chat — drag to move"; both resize grips are
+  real `<button type="button">` controls with aria-labels, titles,
+  `aria-keyshortcuts`, focus-visible rings, and ArrowUp/Down or
+  ArrowLeft/Right resize the panel by 24px per press with the same bounds
+  and persisted presence as pointer drag.
 - **0.114.0 chat images are keyboard buttons:** `chatImage` renders
   `role="button"`, `tabIndex=0`, `aria-label="Open attached image in a new
   tab"` and handles Enter/Space with `preventDefault` to call the same

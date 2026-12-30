@@ -6,3 +6,54 @@ store: store.ts
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Admin
+      description: Open the Admin dashboard
+      icon: settings
+      category: Admin
+      order: 10
+      keywords: ["admin", "troubleshooting", "dashboard"]
+      action:
+        kind: route
+        route: "#/m/_core/admin"
+    - id: modules
+      title: Admin Modules
+      description: Open the module manager
+      icon: package_2
+      category: Admin
+      order: 20
+      keywords: ["admin", "modules", "installed", "rescan"]
+      action:
+        kind: route
+        route: "#/m/_core/admin?tab=Modules"
+    - id: status
+      title: Admin Status
+      description: Open engine and provider status
+      icon: monitoring
+      category: Admin
+      order: 30
+      keywords: ["admin", "status", "health", "provider"]
+      action:
+        kind: route
+        route: "#/m/_core/admin?tab=Status"
+    - id: refresh
+      title: Refresh Admin
+      description: Re-read the current Admin section
+      icon: refresh
+      category: Admin
+      order: 40
+      keywords: ["reload", "admin", "diagnostics"]
+      action:
+        kind: event
+        event: admin.refresh
+  menus:
+    - id: admin
+      title: Admin
+      order: 10
+      commands: ["open", "modules", "status", "refresh"]
+  context:
+    - id: admin
+      title: Admin app
+      description: The Admin section currently on screen.
+      commands: ["open", "refresh"]

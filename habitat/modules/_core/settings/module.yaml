@@ -8,6 +8,57 @@ surfaces:
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Settings
+      description: Open System Settings
+      icon: settings
+      category: Settings
+      order: 10
+      keywords: ["settings", "preferences", "config"]
+      action:
+        kind: route
+        route: "#/m/_core/settings"
+    - id: provider
+      title: Model Provider Settings
+      description: Open the provider and model pane
+      icon: hub
+      category: Settings
+      order: 20
+      keywords: ["settings", "provider", "model", "api", "endpoint"]
+      action:
+        kind: route
+        route: "#/m/_core/settings?page=_core%2Fsettings%3Aprovider"
+    - id: about-agent
+      title: About Constellation Agent
+      description: Open the about-agent reference page
+      icon: info
+      category: Settings
+      order: 30
+      keywords: ["settings", "about", "agent", "identity"]
+      action:
+        kind: route
+        route: "#/m/_core/settings?page=_core%2Fagent-page%3Aabout"
+    - id: refresh
+      title: Refresh Settings
+      description: Re-read Settings pages and the current pane
+      icon: refresh
+      category: Settings
+      order: 40
+      keywords: ["reload", "settings"]
+      action:
+        kind: event
+        event: settings.refresh
+  menus:
+    - id: settings
+      title: Settings
+      order: 10
+      commands: ["open", "provider", "about-agent", "refresh"]
+  context:
+    - id: settings
+      title: Settings app
+      description: The Settings page currently on screen and safe shortcuts.
+      commands: ["open", "provider", "about-agent", "refresh"]
   settings:
     - id: profile
       title: Profile

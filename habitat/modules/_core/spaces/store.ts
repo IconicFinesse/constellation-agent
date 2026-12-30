@@ -93,6 +93,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let picker: HTMLElement | null = null;
   let overviewOpen = false;
   let keyHandler: ((e: KeyboardEvent) => void) | null = null;
+  let live = false;
+  let ctxSeq = 0;
+  let offRefresh: (() => void) | null = null;
 
   /* ---------------- surfaces & placement ---------------- */
 
@@ -163,8 +166,28 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     return current.mode ?? 'canvas';
   }
 
+  async function publishContext(): Promise<void> {
+    const seq = ++ctxSeq;
+    const count = current ? surfacesOf(current).length : 0;
+    const summary = overviewOpen
+      ? `Spaces — overview with ${spacesList.length} Space${spacesList.length === 1 ? '' : 's'}.`
+      : current
+        ? `Spaces — ${current.title}: ${count} surface${count === 1 ? '' : 's'}, ${current.mode ?? 'canvas'} mode.`
+        : 'Spaces — no Space is open.';
+    const ok = await host.shell.publishContext('spaces', {
+      summary,
+      actions: ['open', 'overview', 'refresh'],
+    });
+    if (seq !== ctxSeq) return;
+    if (!live && ok) host.shell.clearContext('spaces');
+  }
+
   function updateShellContext(surface?: string | null): void {
-    if (!current) { host.shell.setActiveSpace(null); return; }
+    if (!current) {
+      try { host.shell.setActiveSpace(null); } catch { /* older host */ }
+      void publishContext();
+      return;
+    }
     try {
       host.shell.setActiveSpace({
         id: current.id,
@@ -174,6 +197,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       });
     } catch { /* older host */ }
     try { localStorage.setItem('ca2-space', current.id); } catch { /* private mode */ }
+    void publishContext();
   }
 
   function updateHash(): void {
@@ -1068,6 +1092,13 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       spacesList = (await host.api.get('/api/spaces') as { spaces: SpaceSummary[] }).spaces;
     } catch { /* the workspace switch simply stays empty */ }
     renderToolbar();
+    void publishContext();
+  }
+
+  async function refreshFromShell(): Promise<void> {
+    if (overviewOpen) { await refreshSpacesList(); renderOverview(); return; }
+    if (current) { await openSpace(current.id, true); return; }
+    await refreshSpacesList();
   }
 
   function setOverview(open: boolean): void {
@@ -1079,6 +1110,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   function renderOverview(): void {
     if (!overviewLayer) return;
     overviewLayer.hidden = !overviewOpen;
+    void publishContext();
     if (!overviewOpen) { overviewLayer.replaceChildren(); return; }
     overviewLayer.replaceChildren();
     const panel = document.createElement('div');
@@ -1463,6 +1495,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   return {
     mount(el: HTMLElement): void {
       disposed = false;
+      live = true;
       root = el;
       canvas = el.querySelector('[data-role="canvas"]');
       focusLayer = el.querySelector('[data-role="focus-layer"]');
@@ -1499,6 +1532,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         applyFrames();
       }, { passive: false });
       offSpaceChanged = host.events.on(SPACE_CHANGED_EVENT, onSpaceChanged);
+      offRefresh = host.events.on('spaces.refresh', () => { void refreshFromShell(); });
       window.addEventListener('hashchange', onHashChange);
       window.addEventListener('resize', onResize);
       installKeys();
@@ -1531,13 +1565,16 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     },
     unmount(): void {
       disposed = true;
+      live = false;
       closePicker();
       for (const instance of [...disposers.keys()]) disposeSurface(instance);
       offSpaceChanged?.(); offSpaceChanged = null;
+      offRefresh?.(); offRefresh = null;
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('resize', onResize);
       if (keyHandler) { window.removeEventListener('keydown', keyHandler); keyHandler = null; }
       try { if (host.shell.activeSpace()?.id === current?.id) host.shell.setActiveSpace(null); } catch { /* older host */ }
+      host.shell.clearContext('spaces');
       root = null; canvas = null; focusLayer = null; tilingLayer = null; overviewLayer = null;
       workspaceSwitch = null; modeSwitch = null; current = null; cardEls = new Map();
     },
