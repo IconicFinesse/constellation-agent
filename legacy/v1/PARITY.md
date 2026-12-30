@@ -1,8 +1,11 @@
 # CA v1 → CA 2.0 feature-parity inventory
 
-**Date:** 2026-12-29  
-**Source baseline:** `IconicFinesse/constellation-agent`, `main@49ad566ce84e3bb26f9b0766a1aead9de6d9e898` (`v2.0-beta.3`)  
-**Purpose:** source-backed input to the v1 archive plan; intended to become `legacy/v1/PARITY.md` in the approved restructure PR.  
+**Date:** 2026-12-29
+
+**Source baseline:** `IconicFinesse/constellation-agent`, `main@49ad566ce84e3bb26f9b0766a1aead9de6d9e898` (`v2.0-beta.3`)
+
+**Purpose:** source-backed input to the v1 archive plan; intended to become `legacy/v1/PARITY.md` in the approved restructure PR.
+
 **Scope:** repository source only. No live v1 or CA 2.0 service was probed, no private L2 modules were inspected, and no runtime, browser, desktop, provider, or packaging test was run. `app/L1` and the untracked root are out of scope because they are not source at this baseline.
 
 ## Reading the statuses
