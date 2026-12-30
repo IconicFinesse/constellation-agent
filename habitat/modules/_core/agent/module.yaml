@@ -1,5 +1,5 @@
 title: Agent
-description: The chat surface — and the floating citizen: avatar, compact mode, the conversation itself
+description: "The chat surface — and the floating citizen: avatar, compact mode, the conversation itself"
 icon: "✦"
 view: view.html
 citizenView: citizen.html
@@ -7,3 +7,6 @@ store: store-citizen.ts
 surfaces:
   - main
   - citizen
+shell:
+  version: 1
+  app: true

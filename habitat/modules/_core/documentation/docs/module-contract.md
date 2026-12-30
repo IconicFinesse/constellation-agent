@@ -6,9 +6,9 @@ root shadows the shipped one **per file**.
 
 ## module.yaml
 
-The manifest is thin. Everything is loose except `tools`, which is
-strict — the gate must be able to classify a tool without running
-module code.
+The manifest is thin. Everything is loose except `shell` (versioned
+presentation metadata) and `tools` (the gate must be able to classify a
+tool without running module code), which are strict.
 
 - `title`, `icon`, `description` — presentation.
 - `view` / `store` — the routed page and its TypeScript store.
@@ -21,6 +21,36 @@ module code.
   (`^[a-z][a-z0-9_-]*$`), `title`, optional `icon`, optional `spans`
   (⊆ {1, 2, 4}, default [1]). The fragment lives at
   `ext/tiles/<id>.html`; see *The Dashboard*.
+- `shell` — versioned OS presentation contract (currently version 1):
+  ```yaml
+  shell:
+    version: 1
+    app: true          # build an application for this module's routed view
+    launcher: true     # show it in the generated Applications menu
+    settings:
+      - id: preferences
+        title: Preferences
+        description: What this pane configures
+        icon: "tune"
+        order: 50
+        view: settings-pane.html
+        store: settings-pane.ts
+  ```
+  `app` defaults to whether a routed `view` exists, and `launcher`
+  defaults to `app`. A module with a `view` becomes a launcher-visible
+  application automatically; an explicit `app: false` keeps a view
+  internal. `launcher: false` keeps the app addressable by its stable
+  route without listing it in Applications. `settings` contributes
+  one or more panes to the Settings surface: Settings owns the card
+  and header, while the host mounts the pane's root-level view/store
+  with the CONTRIBUTING module's brokered API. A failure marks the
+  module or pane clearly; unknown fields, bad versions, bad pane ids,
+  paths that are not safe root filenames, and missing files are
+  validation errors. `module_scaffold` starts new modules explicitly
+  as applications (`app: true`, `launcher: true`). Remove old
+  hard-coded `frame-menu` app anchors: the operating system generates
+  the Applications menu from this registry and rescans feed it
+  automatically.
 
 ## The two halves
 
@@ -46,6 +76,10 @@ shell opens one seam (`shell-bar`), `_core/topbar`'s fragment fills
 it, and the bar in turn hosts `bar_start`, `frame-menu`, and
 `topbar-left` / `topbar-center` / `topbar-right` for other modules.
 A seam's host is just a module whose fragment contains the slot.
+The generated Applications menu is the standard app entry point;
+`frame-menu` remains a legacy visual contribution seam, not a place
+core apps should register themselves. Ship an app through `shell` in
+its manifest instead.
 
 ## Hooks
 
@@ -81,6 +115,12 @@ What the host hands every store, beyond the brokered API:
   unsubscribe handle. Cross-module names follow
   `<author>.<module>.<event>`; signals carry small details, never
   data or state.
+- `host.shell` — OS shell services: `listApps()` (launcher-visible
+  loaded apps), `openApp(id)` (stable module route), `activeApp()` and
+  `onActiveApp(handler)` (current app identity), and
+  `mountSettingsPane(target, ownerId, paneId)` (mount a declared pane
+  with its contributor's host API). Settings uses the same service;
+  avoid duplicating routes or pane mounting.
 - `module_scaffold` (a core tool, agent side) — stamps the authoring
   kit's module template into `modules/brauk/<name>/`, manifest
   pre-validated with the loader's own validator, versioned, and

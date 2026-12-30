@@ -24,6 +24,53 @@ export interface ModuleInfo {
   seams: string[];
   hasView: boolean;
   hasStore: boolean;
+  shell?: ModuleShell;
+}
+
+export interface SettingsPaneContribution {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  order: number;
+  view: string;
+  store: string | null;
+}
+
+export interface ModuleShell {
+  version: 1;
+  application: boolean;
+  launcher: boolean;
+  settings: SettingsPaneContribution[];
+}
+
+export interface ShellAppInfo {
+  id: string;
+  author: string;
+  name: string;
+  title: string;
+  description: string;
+  icon: string;
+  route: string;
+}
+
+export interface SettingsPaneMount {
+  mounted: boolean;
+  error?: string;
+  unmount(): void;
+}
+
+export interface ShellService {
+  /** Launcher-visible, loaded applications in stable alphabetical order. */
+  listApps(): Promise<ShellAppInfo[]>;
+  /** Open a declared application through its stable module route. */
+  openApp(id: string): Promise<boolean>;
+  /** Application identity for the currently mounted route, if it is an app. */
+  activeApp(): ShellAppInfo | null;
+  /** Subscribe to route application identity; returns an unsubscribe function. */
+  onActiveApp(handler: (app: ShellAppInfo | null) => void): () => void;
+  /** Mount one declared Settings pane using its contributor's own store/API. */
+  mountSettingsPane(target: HTMLElement, ownerId: string, paneId: string): Promise<SettingsPaneMount>;
 }
 
 export interface BrokeredApi {
@@ -107,6 +154,9 @@ export interface ModuleHostApi {
     emit(name: string, detail?: unknown): void;
     on(name: string, handler: (detail: unknown) => void): () => void;
   };
+  /** OS shell services (0.108.0): application catalog/routes and typed
+   *  Settings-pane hosting. Pane mounts run with the contributor's API. */
+  shell: ShellService;
 }
 
 export interface ModuleStore {

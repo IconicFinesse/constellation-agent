@@ -24,6 +24,12 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 export interface Health { ok: boolean; authConfigured: boolean; phase: number; phaseLabel?: string; step: number; image: string }
 
 export interface ModuleContribution { seam: string; path: string }
+export interface SettingsPaneContribution {
+  id: string; title: string; description: string; icon: string; order: number; view: string; store: string | null;
+}
+export interface ModuleShell {
+  version: 1; application: boolean; launcher: boolean; settings: SettingsPaneContribution[];
+}
 export interface ModuleInfo {
   id: string; author: string; name: string; title: string; description: string; icon: string; color: string;
   layers: string[]; forkedFrom: string | null; status: string; loadError: string | null; warnings: string[];
@@ -31,8 +37,11 @@ export interface ModuleInfo {
   tiles: { id: string; title: string; icon: string; spans: number[] }[];
   hooks: string[]; surfaces: string[]; seams: string[];
   hasView: boolean; citizenView: string | null; hasServer: boolean; hasStore: boolean; storeFile: string | null;
+  shell: ModuleShell;
   contributions: ModuleContribution[];
 }
+export const moduleRoute = (author: string, name: string) =>
+  `#/m/${encodeURIComponent(author)}/${encodeURIComponent(name)}`;
 export const getModules = () => api<{ modules: ModuleInfo[] }>('/api/modules');
 export const rescanModules = () => api<{ modules: ModuleInfo[] }>('/api/admin/modules/rescan', { method: 'POST' });
 

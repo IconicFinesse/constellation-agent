@@ -5,3 +5,6 @@ tiles:
   - id: launchpad
     title: Launchpad
     spans: [4]
+shell:
+  version: 1
+  app: false

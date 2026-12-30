@@ -52,9 +52,10 @@ modules/<author>/<name>/
 
 ## The manifest
 
-`module.yaml` is a thin declaration. Everything is loose EXCEPT `tools`,
-which is strict — because the consent gate must classify a tool **without
-running your code**:
+`module.yaml` is a thin declaration. Everything is loose EXCEPT `shell`
+(versioned presentation metadata) and `tools` (the consent gate), which
+are strict — because the gate must classify a tool **without running
+your code**:
 
 ```yaml
 title: Star Log
@@ -65,6 +66,18 @@ store: store.ts
 server: server.ts
 seams:            # seam names this module's view opens to others
   - dashboard-main
+shell:
+  version: 1
+  app: true               # a routed view is an application by default
+  launcher: true          # list it in the generated Applications menu
+  settings:               # optional panes contributed to Settings
+    - id: starlog
+      title: Star Log
+      description: Journal preferences
+      icon: "tune"
+      order: 50
+      view: settings-pane.html
+      store: settings-pane.ts
 tools:
   - name: starlog_add
     description: Append an entry to the star log
@@ -75,6 +88,13 @@ tools:
 
 Rules that matter:
 
+- A `view` makes the module a launcher-visible application automatically
+  when `shell` is omitted. With `shell:` present, `app` defaults to whether
+  a `view` exists and `launcher` defaults to `app`. `app: false` keeps a
+  view internal; `launcher: false` keeps the route addressable without an
+  Applications entry. `settings[].view` / `settings[].store` are safe
+  root-level files in this module and receive this module's own brokered
+  API when Settings mounts the pane.
 - Tool names match `^[a-z][a-z0-9_]*$` and must not collide with core tools
   (the core wins collisions; yours is refused and the refusal is recorded).
 - `gate: gated` means the call **holds for the admin's decision** before it
@@ -140,9 +160,11 @@ for their subtrees. The private layer's root contract is L2/AGENTS.md; the produ
 - Keep modules small and single-purpose; compose with seams, don't sprawl.
 - Your per-module storage is namespaced and yours alone; don't hoard —
   storage is for the module's own state, not a second workspace.
-- The shipped `_core/reference` module exercises the whole contract. Its
-  source is copied at `../reference-module/` — read it before your first
-  module, copy from it freely.
+- The shipped `_core/reference` module exercises the whole contract,
+  including an application manifest and a contributed Settings pane. Read
+  it at `L1/modules/_core/reference/` before your first module, and copy
+  from it freely. The console starts your own module from
+  `module-template/` via `module_scaffold`.
 
 ## Load order
 

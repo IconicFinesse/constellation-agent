@@ -3,3 +3,6 @@ description: The stable troubleshooting interface — status, sessions, modules,
 icon: "settings"
 view: view.html
 store: store.ts
+shell:
+  version: 1
+  app: true

@@ -3,9 +3,38 @@
 // its seams from every module's contributions, load its compiled store
 // and hand it the brokered API. The host holds no truth — the index, the
 // view files, and every API read come from the backend, every time.
-import { api, getToken, getModules, moduleFileText, compiledModuleUrl, type ModuleInfo } from './api.js';
+import { api, getToken, getModules, moduleFileText, compiledModuleUrl, moduleRoute, type ModuleInfo } from './api.js';
 import { __setCurrentHost } from './host-api.js';
 import { renderMarkdown } from './markdown.js';
+
+export interface ShellAppInfo {
+  id: string;
+  author: string;
+  name: string;
+  title: string;
+  description: string;
+  icon: string;
+  route: string;
+}
+
+export interface SettingsPaneMount {
+  mounted: boolean;
+  error?: string;
+  unmount(): void;
+}
+
+export interface ShellService {
+  /** Launcher-visible, loaded applications in stable alphabetical order. */
+  listApps(): Promise<ShellAppInfo[]>;
+  /** Open a declared application through its stable module route. */
+  openApp(id: string): Promise<boolean>;
+  /** Application identity for the currently mounted route, if it is an app. */
+  activeApp(): ShellAppInfo | null;
+  /** Subscribe to route application identity; returns an unsubscribe function. */
+  onActiveApp(handler: (app: ShellAppInfo | null) => void): () => void;
+  /** Mount one declared Settings pane using its contributor's own store/API. */
+  mountSettingsPane(target: HTMLElement, ownerId: string, paneId: string): Promise<SettingsPaneMount>;
+}
 
 export interface StorageListing { ok: true; path: string; entries: { name: string; dir: boolean; size: number }[] }
 export interface StorageRead { ok: true; file: { path: string; content?: string; size?: number; truncated?: boolean; binary?: boolean } }
@@ -62,6 +91,10 @@ export interface ModuleHostApi {
     emit(name: string, detail?: unknown): void;
     on(name: string, handler: (detail: unknown) => void): () => void;
   };
+  /** OS shell services (0.108.0): application catalog/routes and typed
+   *  Settings-pane hosting. Pane mounts always receive the CONTRIBUTING
+   *  module's brokered API, never the host Settings module's. */
+  shell: ShellService;
 }
 
 /** The toast stack (Fidelity Pass Step 2; v1's space.visual.showToast as a
@@ -134,6 +167,8 @@ export class WindowHost {
   private cssLoaded = new Set<string>();
   private styleEl: HTMLStyleElement | null = null;
   private mountedId: string | null = null;
+  private activeAppInfo: ShellAppInfo | null = null;
+  private activeAppListeners = new Set<(app: ShellAppInfo | null) => void>();
 
   constructor(private stage: HTMLElement) {}
 
@@ -155,6 +190,7 @@ export class WindowHost {
     });
     this.store = null;
     this.mountedId = null;
+    this.setActiveApp(null);
     this.styleEl?.remove();
     this.styleEl = null;
     this.stage.innerHTML = '';
@@ -164,12 +200,107 @@ export class WindowHost {
   async mount(author: string, name: string): Promise<void> {
     this.unmount();
     const handle = await this.mountInto(this.stage, author, name);
-    if (handle) { this.store = handle.store; this.styleEl = handle.styleEl; this.mountedId = handle.id; }
+    if (handle) {
+      this.store = handle.store;
+      this.styleEl = handle.styleEl;
+      this.mountedId = handle.id;
+      this.setActiveApp(handle.info.shell?.application ? this.appFromInfo(handle.info) : null);
+    }
   }
 
-  /** The shared mount sequence, used by the stage and the overlay: fetch
-   *  the view, inject the module stylesheet, compose seams, run the store. */
-  private async mountInto(target: HTMLElement, author: string, name: string, viewFile = 'view.html'): Promise<{ store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string } | null> {
+  private appFromInfo(info: ModuleInfo): ShellAppInfo {
+    return {
+      id: info.id, author: info.author, name: info.name,
+      title: info.title, description: info.description, icon: info.icon,
+      route: moduleRoute(info.author, info.name),
+    };
+  }
+
+  private setActiveApp(app: ShellAppInfo | null): void {
+    if (this.activeAppInfo?.id === app?.id) return;
+    this.activeAppInfo = app;
+    for (const handler of [...this.activeAppListeners]) {
+      try { handler(app); } catch { /* one listener never breaks the shell */ }
+    }
+  }
+
+  async listApps(): Promise<ShellAppInfo[]> {
+    const { modules } = await getModules();
+    return modules
+      .filter((m) => m.status === 'loaded' && m.shell?.application && m.shell?.launcher)
+      .map((m) => this.appFromInfo(m))
+      .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+  }
+
+  async openApp(id: string): Promise<boolean> {
+    const { modules } = await getModules();
+    const info = modules.find((m) => m.id === id && m.status === 'loaded' && m.shell?.application);
+    if (!info) return false;
+    const route = moduleRoute(info.author, info.name);
+    if (location.hash !== route) location.hash = route;
+    return true;
+  }
+
+  activeApp(): ShellAppInfo | null { return this.activeAppInfo; }
+
+  onActiveApp(handler: (app: ShellAppInfo | null) => void): () => void {
+    this.activeAppListeners.add(handler);
+    return () => { this.activeAppListeners.delete(handler); };
+  }
+
+  /** Mount a Settings pane declared by another module. Rejects undeclared
+   *  panes; the pane's compiled store runs with the contributor's own host
+   *  API. A failure is isolated to that pane and returned to Settings. */
+  async mountSettingsPane(target: HTMLElement, ownerId: string, paneId: string): Promise<SettingsPaneMount> {
+    const { modules } = await getModules().catch(() => ({ modules: [] as ModuleInfo[] }));
+    const info = modules.find((m) => m.id === ownerId);
+    const pane = info?.shell?.settings?.find((p) => p.id === paneId);
+    if (!info || info.status !== 'loaded' || !pane) {
+      return { mounted: false, error: 'This settings pane is not declared by a loaded module.', unmount() {} };
+    }
+    try {
+      const handle = await this.mountInto(target, info.author, info.name, pane.view, {
+        storeFile: pane.store ? pane.store.replace(/\.ts$/, '.js') : null,
+        globalCss: true,
+      });
+      if (!handle) return { mounted: false, error: 'The settings pane could not be mounted.', unmount() {} };
+      let disposed = false;
+      return {
+        mounted: true,
+        unmount: () => {
+          if (disposed) return;
+          disposed = true;
+          try { handle.store?.unmount?.(); } catch { /* isolated */ }
+          this.retirePanelStores(target);
+          target.replaceChildren();
+        },
+      };
+    } catch (err) {
+      try { this.retirePanelStores(target); } catch { /* isolated */ }
+      target.replaceChildren();
+      return { mounted: false, error: err instanceof Error ? err.message.split('\n')[0] : 'settings pane failed', unmount() {} };
+    }
+  }
+
+  private retirePanelStores(root: HTMLElement): void {
+    this.panelStores = this.panelStores.filter(({ root: panelRoot, store }) => {
+      if (panelRoot === root || root.contains(panelRoot)) {
+        try { store.unmount?.(); } catch { /* isolated */ }
+        return false;
+      }
+      return true;
+    });
+  }
+
+  /** The shared mount sequence, used by the stage, overlay and Settings
+   *  pane host: fetch view, apply module CSS, compose seams, run store. */
+  private async mountInto(
+    target: HTMLElement,
+    author: string,
+    name: string,
+    viewFile = 'view.html',
+    opts: { storeFile?: string | null; globalCss?: boolean } = {},
+  ): Promise<{ store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string; info: ModuleInfo } | null> {
     const { modules } = await getModules();
     const info = modules.find((m) => m.author === author && m.name === name);
     if (!info) { target.innerHTML = `<p class="muted">Module ${author}/${name} not found.</p>`; return null; }
@@ -183,33 +314,45 @@ export class WindowHost {
     target.innerHTML = viewHtml;
 
     // Module stylesheet: global by design (v1's rule — modules behave).
+    // Settings panes load the contributor sheet once; page mounts keep
+    // their per-route style element so navigation removes it.
     let styleEl: HTMLStyleElement | null = null;
-    const css = await moduleFileText(author, name, 'style.css').catch(() => '');
-    if (css) {
-      styleEl = document.createElement('style');
-      styleEl.dataset.module = info.id;
-      styleEl.textContent = css;
-      document.head.appendChild(styleEl);
+    if (opts.globalCss) {
+      await this.ensureModuleCss(info);
+    } else {
+      const css = await moduleFileText(author, name, 'style.css').catch(() => '');
+      if (css) {
+        styleEl = document.createElement('style');
+        styleEl.dataset.module = info.id;
+        styleEl.textContent = css;
+        document.head.appendChild(styleEl);
+      }
     }
 
     await this.composeSeamsIn(target, modules);
 
     let store: ModuleStore | null = null;
-    if (info.hasStore && info.storeFile) {
+    const storeFile = opts.storeFile !== undefined ? opts.storeFile : (info.hasStore ? info.storeFile : null);
+    if (storeFile) {
       const hostApi = this.makeHostApi(info);
       __setCurrentHost(hostApi);
-      const mod = (await import(/* @vite-ignore */ compiledModuleUrl(author, name, info.storeFile))) as { createStore?: (h: ModuleHostApi) => ModuleStore };
+      const mod = (await import(/* @vite-ignore */ compiledModuleUrl(author, name, storeFile))) as { createStore?: (h: ModuleHostApi) => ModuleStore };
       if (typeof mod.createStore !== 'function') throw new Error(`${info.id}: store has no createStore export`);
       store = mod.createStore(hostApi);
-      await store.mount(target);
+      try {
+        await store.mount(target);
+      } catch (err) {
+        try { store.unmount?.(); } catch { /* isolated */ }
+        throw err;
+      }
     }
-    return { store, styleEl, id: info.id };
+    return { store, styleEl, id: info.id, info };
   }
 
   /* ---- the overlay mount (Step 8): one module, second citizenship ---- */
 
   private overlayEl: HTMLElement | null = null;
-  private overlayHandle: { store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string } | null = null;
+  private overlayHandle: { store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string; info: ModuleInfo } | null = null;
 
   get overlayOpen(): boolean { return this.overlayEl !== null; }
 
@@ -258,7 +401,7 @@ export class WindowHost {
      twice is a no-op; the citizen owns its own visibility. */
 
   private citizenEl: HTMLElement | null = null;
-  private citizenHandle: { store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string } | null = null;
+  private citizenHandle: { store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string; info: ModuleInfo } | null = null;
 
   get citizenMounted(): boolean { return this.citizenEl !== null; }
 
@@ -491,6 +634,13 @@ export class WindowHost {
           window.addEventListener(name, fn);
           return () => { window.removeEventListener(name, fn); };
         },
+      },
+      shell: {
+        listApps: () => this.listApps(),
+        openApp: (id: string) => this.openApp(id),
+        activeApp: () => this.activeApp(),
+        onActiveApp: (handler) => this.onActiveApp(handler),
+        mountSettingsPane: (target, ownerId, paneId) => this.mountSettingsPane(target, ownerId, paneId),
       },
     };
   }

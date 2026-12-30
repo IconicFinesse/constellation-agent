@@ -45,6 +45,14 @@ user page in this frame).
   dirty, Profile has a Reload, status lines are toned (success
   #9ce3b2, error #ff9eab), buttons are 34px / 10px radius.
 - **Engine** is read-only facts from `/health`.
+- **Module settings (0.108.0):** Settings renders the `Module settings`
+  card from loaded modules' `shell.settings` declarations in `order` then
+  module/pane title order. It owns the heading/description chrome and
+  calls `host.shell.mountSettingsPane(body, ownerId, paneId)` per pane;
+  the host mounts the pane with the CONTRIBUTOR'S view/store, CSS, and
+  brokered API. Pane unmounts are collected and run with Settings; a
+  failing pane is replaced by its error line locally, never blanking the
+  page. Reference's `reference` pane is the working example.
 - Admin keeps Status / Sessions / Modules / Trail — the stable
   troubleshooting surface, per Brauk's Step 2B direction that admin
   stays lean and stable.

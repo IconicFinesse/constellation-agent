@@ -4,3 +4,7 @@ icon: "✦"
 view: view.html
 surfaces:
   - main
+shell:
+  version: 1
+  app: true
+  launcher: false

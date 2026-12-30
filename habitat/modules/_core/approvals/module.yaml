@@ -7,3 +7,6 @@ tiles:
   - id: approvals
     title: Approvals
     spans: [1, 2]
+shell:
+  version: 1
+  app: true

@@ -11,6 +11,11 @@ What this module is for, in two sentences. What it is deliberately NOT for.
 ## Surfaces
 
 - View: what the view shows and where its data comes from (which API reads).
+- Shell: `module.yaml`'s versioned `shell` block decides app/launcher
+  presentation and contributed Settings panes. The template starts as a
+  launcher-visible app (`app: true`, `launcher: true`). Use `app: false`
+  for internal views, `launcher: false` for routable hidden apps, and
+  `settings[]` root-level `view`/`store` files for Settings contributions.
 - Seams opened: each seam name, what belongs there.
 - Contributions made: which seams of other modules this one writes into.
 

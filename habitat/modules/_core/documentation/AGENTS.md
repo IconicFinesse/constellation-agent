@@ -12,8 +12,10 @@ index, a reader.
   the file and one index line. The library stands at 17 documents in
   four groups (Start here / Building / How it works / Reference) —
   Dashboard rode the makeover (0.74.0), DOX rode its integration
-  (0.76.0), Identity rode the identity layer (0.106.0), and Dedicated
-  Vision Routing rode 0.107.0.
+  (0.76.0), Identity rode the identity layer (0.106.0), Dedicated
+  Vision Routing rode 0.107.0, and Constellation OS Item 1 (0.108.0)
+  updated the Module Contract, The Window, and Authoring Modules for
+  shell presentation, Applications, and Settings panes.
 - Rendering is the host's shared marked-backed renderer
   (`host.markdown.render`, the one renderer since 0.78.0 — the
   per-module markdown.ts copies are retired) with the sentinel
