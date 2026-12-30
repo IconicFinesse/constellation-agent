@@ -106,10 +106,12 @@ Repo-level desktop publishing lives in `.github/workflows/release-desktop.yml`.
 
 Current release contract:
 
-- the workflow runs automatically on pushed `v*` tags
+- the workflow (`Release Desktop (v1)`) runs automatically on pushed `v*` tags
 - normal `main` branch pushes do not publish desktop releases unless the `v*` tag ref is pushed too
-- automatic tag-push runs publish desktop artifacts when the selected tag is already on `origin/main` history and no newer `v*` tag is already on `origin/main` after it
-- manual `workflow_dispatch` runs require an existing Git tag input and use that same gate, so failed or partial releases can be rebuilt after `main` has advanced as long as no newer release tag has already landed on `main` after the requested one
+- only v1 release tags and the existing `v0.66-fork.N` line are desktop build inputs; CA 2.0 (`v2+`) tags are skipped with an explicit `CA 2.0 desktop is not defined; no assets built.` result rather than building v1 source under a CA 2.0 version
+- automatic tag-push runs publish desktop artifacts when the selected tag is already on `origin/main` history and no newer supported v1/fork desktop tag is already on `origin/main` after it
+- manual `workflow_dispatch` runs require an existing Git tag input and use that same gate, so failed or partial releases can be rebuilt after `main` has advanced as long as no newer supported desktop tag has already landed on `main` after the requested one
+- after validation, `.github/scripts/release-desktop.js` resolves the v1 application root from the selected tag's Git tree (`legacy/v1` for nested post-move tags, `.` for pre-move tags) before checkout; parser/notes paths, setup-node caches, dependency installs, platform builds, artifact upload, metadata merge, and asset staging all use that root
 - fresh builds cover Windows, macOS, and Linux on both x64 and arm64 runners
 - local and CI builds share the same packaging scripts, with CI passing the tag-derived semver build version through `SPACE_APP_VERSION`
 - release notes are generated automatically from the commit range between the previous published release and the current tag, with an empty previous tag allowed when no prior published release is available, and CI prepends a fixed `## Downloads` table that links the canonical DMG, AppImage, and EXE assets for x86 and ARM before requiring the OpenRouter prompt helper under `packaging/resources/release-notes/` to return a non-empty AI-written body whose Markdown starts directly with the overview paragraph instead of repeating the release title, tag, or version that GitHub already renders outside the body

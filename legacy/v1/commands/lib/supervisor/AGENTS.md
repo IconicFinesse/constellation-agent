@@ -40,7 +40,7 @@ Stable behavior:
 - `supervise` should stay independent from server runtime-param parsing so new `space serve` flags can flow through without a supervisor-specific change
 - the watched update repository is resolved in shared order: `--remote-url`, then `GIT_URL`, then the local `origin` remote URL, then the canonical fallback
 - GitHub update checks and staged release clones use the same `SPACE_GITHUB_TOKEN` auth rule as `node space update`, and send no GitHub auth header when that variable is unset
-- when the auto-update interval is greater than `0`, updates are staged by cloning the watched branch, checking out the exact remote revision, running `npm install --omit=optional`, then starting and health-checking the replacement child
+- when the auto-update interval is greater than `0`, updates are staged by cloning the watched branch, checking out the exact remote revision, resolving the application root (`<clone>/legacy/v1` when that nested app exists, otherwise the clone root for pre-move releases), running `npm install --omit=optional` in that application root, then starting and health-checking the replacement child
 - update attempts never overlap; the next interval is scheduled only after the current attempt finishes or fails
 - Git remote checks, release staging commands, dependency installs, and child readiness waits are bounded so one stalled update attempt cannot block future intervals forever
 - an unhealthy replacement child is stopped by the child-startup path, left unpromoted, and retried on the next eligible update interval
@@ -61,7 +61,7 @@ External commands used by this subtree:
 
 - `git` for source checkout discovery, remote polling, cloning, and exact checkout
 - `npm install --omit=optional` for staged release dependencies
-- `node <release>/space serve ...` for child servers
+- `node <release>/space serve ...` for child servers, where `<release>` is the resolved application root (nested `legacy/v1` or pre-move clone root)
 
 Supervisor logs use `[supervise]`, `[serve:<label>]`, `[supervise:git]`, and `[supervise:npm]` prefixes so operator output stays attributable.
 

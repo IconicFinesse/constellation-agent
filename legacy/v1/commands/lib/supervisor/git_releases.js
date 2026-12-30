@@ -280,6 +280,18 @@ async function writeReleaseMetadata(releaseDir, metadata) {
   );
 }
 
+async function resolveReleaseRoot(releaseDir) {
+  const nestedRoot = path.join(releaseDir, "legacy", "v1");
+  if (
+    (await pathExists(path.join(nestedRoot, "space"))) &&
+    (await pathExists(path.join(nestedRoot, "package.json")))
+  ) {
+    return nestedRoot;
+  }
+
+  return releaseDir;
+}
+
 async function installReleaseDependencies(releaseDir, env) {
   if (!(await pathExists(path.join(releaseDir, "package.json")))) {
     return;
@@ -316,7 +328,8 @@ async function cloneRelease({ branchName, env, remoteUrl, revision, targetDir, t
     env,
     logPrefix: "[supervise:git] "
   });
-  await installReleaseDependencies(tempDir, env);
+  const releaseRoot = await resolveReleaseRoot(tempDir);
+  await installReleaseDependencies(releaseRoot, env);
   await writeReleaseMetadata(tempDir, {
     branchName,
     createdAt: new Date().toISOString(),
@@ -342,7 +355,7 @@ async function ensureReleaseForRevision(options) {
     return {
       label: shortName,
       revision,
-      rootDir: targetDir
+      rootDir: await resolveReleaseRoot(targetDir)
     };
   }
 
@@ -382,7 +395,7 @@ async function ensureReleaseForRevision(options) {
   return {
     label: shortName,
     revision,
-    rootDir: targetDir
+    rootDir: await resolveReleaseRoot(targetDir)
   };
 }
 
@@ -390,6 +403,7 @@ export {
   buildGitAuthConfigArgs,
   ensureReleaseForRevision,
   readRemoteBranchRevision,
+  resolveReleaseRoot,
   resolveUpdateSource,
   sanitizeRemoteUrl,
   shortRevision

@@ -27,6 +27,10 @@ register(new URL("./p4b2c_tree_loader.mjs", import.meta.url), import.meta.url);
 
 const BASE_COMMIT = "eaedf70";
 const ROOT = new URL("..", import.meta.url).pathname;
+// Git history lives at the enclosing checkout root. In post-archive checkouts
+// this test file is under legacy/v1, while historical trees still use app/ at
+// repository root, so archives must be read from the checkout that owns .git.
+const CHECKOUT_ROOT = execSync("git rev-parse --show-toplevel", { cwd: ROOT, encoding: "utf8" }).trim();
 const MODULES_DIR = "app/L0/_all/modules";
 const SHARED = `${MODULES_DIR}/_core/framework/js/execution-format.js`;
 const ADMIN = `${MODULES_DIR}/_core/admin/views/agent/execution.js`;
@@ -57,7 +61,7 @@ function makeScratch(prefix) {
 const baseRoot = makeScratch("p4b2c-base-");
 
 execSync(`git archive ${BASE_COMMIT} ${MODULES_DIR} | tar -x -C ${baseRoot}`, {
-  cwd: ROOT,
+  cwd: CHECKOUT_ROOT,
   shell: "bash"
 });
 

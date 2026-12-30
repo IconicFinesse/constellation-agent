@@ -1,237 +1,137 @@
-<p align="center">
-  <a href="https://github.com/IconicFinesse/constellation-agent"><img src="./.github/readme-banner-thin.svg" alt="Constellation Agent banner" /></a>
-</p>
+# Constellation Agent 2.0
+
+Constellation Agent is a self-hosted AI agent rebuilt around modules all the
+way down. CA 2.0 runs as a Debian container: a TypeScript backend engine, a thin
+web window that projects backend state, and product modules that are editable
+source. The current source image reports **0.104.0** in `habitat/Dockerfile`.
+
+**CA v1 is preserved, not deleted.** The complete v1 application, its native
+packaging, tests, documentation, and history live under
+[`legacy/v1/`](legacy/v1/). The v1-to-v2 capability record is
+[`legacy/v1/PARITY.md`](legacy/v1/PARITY.md): some capabilities are ported,
+some are partial, and others remain absent while their future is decided.
 
 <p align="center">
-<br>
-  <a href="#run-it-yourself"><img alt="Run it yourself" height="50" src="https://img.shields.io/badge/Run%20it%20yourself-59F0A8?style=for-the-badge&labelColor=07111F&color=59F0A8" /></a>
-  <a href="ROADMAP.md"><img alt="Roadmap" height="50" src="https://img.shields.io/badge/Roadmap-FFFFFF?style=for-the-badge&labelColor=07111F&color=FFFFFF" /></a>
+  <img src=".github/brand/readme-hero.webp" alt="Constellation Agent standing on a planet ledge beneath a star field" width="640" />
 </p>
 
-<h3 align="center">A self-hosted agent that builds its own interface.<br />Forked from Space Agent, hardened for real deployments.</h3>
+## Architecture
 
-<p align="center">
-  <em>Constellation Agent is an independent project built on the
-  <a href="https://github.com/agent0ai/space-agent">Space Agent</a> codebase.</em>
-</p>
+- **L0 — program image.** Read-only CA program at `/opt/ca`: backend engine,
+  window build, module compiler/host, and `VERSION`. It carries no product
+  modules or private state.
+- **L1 — editable product source.** A sparse git checkout at `/l1/system`
+  containing shipped `_core` modules, the authoring kit, starter assets, and
+  the product rail. Changes go through validated changesets and can be reset
+  to the accepted release without an image rebuild.
+- **L2 — private lived-in state.** The `/l1` volume root holds config,
+  `.service/`, private modules, spaces, memory, skills, sessions, the trail,
+  workspaces, and uploads. L2 has its own git history and never goes to GitHub.
 
-## Repository layout — read this first
+The backend owns turns, tool dispatch, the consent gate, sessions, and the
+durable trail. It holds no Docker socket. A runner sidecar is the only
+component with Docker socket access; `run_code` executes in disposable,
+network-off sandbox containers and screenshot captures use a disposable
+browser container. The window is served by the backend and holds no truth of
+its own.
 
-This repo holds **two generations** of Constellation Agent:
+Start with the product documentation index at
+[`habitat/modules/_core/documentation/docs/index.json`](habitat/modules/_core/documentation/docs/index.json)
+or the [overview](habitat/modules/_core/documentation/docs/overview.md).
 
-- **`habitat/` — CA 2.0, the living program.** A ground-up TypeScript rebuild:
-  heavy backend in a Debian container, thin web window, modules all the way
-  down, L0 boot/recovery layer, L1 editable system layer, L2 private state.
-  This is the daily driver and where all current development happens. It is
-  in **beta** (`v2.0-beta.*` tags) until a real release is called. Per-build
-  record: `habitat/AGENTS.md`.
-- **Repository root — CA v1, frozen.** The browser-resident program forked
-  from Space Agent (`app/`, `server/`, `space.js`, …), last released as
-  v1.6.1 "Second Light, steadied". It still runs, but it is not developed;
-  the sections below describe v1. It will be archived once CA 2.0 leaves
-  beta.
-- **`packaging/` and `.github/` — release machinery** shared by both,
-  including the desktop release workflow.
+## Quick start
 
-`main` is the single source of record. All branches PR into `main`.
-
-## What this is
-
-[Space Agent](https://github.com/agent0ai/space-agent) is a browser-resident agent
-runtime. The agent loop runs inside the same JavaScript realm as the page, modules,
-and widgets it reshapes, with a deliberately thin server behind it that holds no
-agent state. That architecture is the interesting part, and this fork keeps it.
-
-Constellation Agent takes that base and works on what it takes to run it for real:
-read-only filesystems, absent system binaries, plain-HTTP LAN hosts, mislabeled
-provider transports, and packaged desktop builds.
-
-<p align="center">
-  <img src="./.github/brand/readme-hero.webp" alt="Constellation Agent standing on a planet ledge beneath a star field" width="640" />
-</p>
-
-## Built on Space Agent
-
-Most of what makes this project worth running is upstream work, and it is credited
-as such. The GitHub fork badge is deliberate.
-
-Inherited from [agent0ai/space-agent](https://github.com/agent0ai/space-agent):
-
-- **The agent lives in the frontend runtime.** It works directly with the same
-  framework, modules, spaces, and UI it reshapes, in a tab or in the desktop app.
-- **Text-based capabilities.** New behaviour can live in `SKILL.md` files the agent
-  writes and extends itself, in plain text.
-- **Token-efficient execution.** No bulky tool-call JSON; the agent can stay in plain
-  text and plain JavaScript inside the same message.
-- **L0 / L1 / L2 layering.** Firmware, group, and personal layers, with the layer
-  acting as the permission.
-- **Layered extension with seams.** Modules can be added, removed, or overridden by
-  ranked layer rather than welded into one app.
-- **Hierarchical users and groups**, per-user work with group sharing, admin mode,
-  and Git-backed Time Travel over file layers.
-- **AI-driven development and documentation.** The DOX `AGENTS.md` hierarchy plus
-  skills, so agents can understand ownership and architecture while maintaining it.
-
-Upstream's own demo and community:
-
-- Hosted demo: [space-agent.ai](https://space-agent.ai)
-- The upstream project walkthrough:
-  [![Space Agent walkthrough](https://img.youtube.com/vi/CNRHxEZ8yqs/0.jpg)](https://www.youtube.com/watch?v=CNRHxEZ8yqs)
-
-Upstream was created by [Agent Zero](https://agent-zero.ai). The original MIT notice
-is retained in [`LICENSE`](./LICENSE).
-
-## What this fork adds
-
-Only claims that are true today:
-
-<p align="center">
-  <img src="./.github/brand/readme-features.webp" alt="Constellation Agent arranging floating interface panels" width="720" />
-</p>
-
-### Hardening for hosts that actually exist
-
-A focused campaign fixed ten upstream issue areas plus three self-found
-infrastructure defects, shipped across `v0.66-fork.1` through `v0.66-fork.5`.
-The recurring shape of the bugs is the point:
-
-- **Read-only and packaged hosts.** Folder downloads and hosted-share extraction
-  staged temp files in a bundled, read-only tree. Both now use the resolved runtime
-  temp root.
-- **Absent system binaries.** Space import shelled out to `unzip`; a missing binary
-  or corrupt archive surfaced as a redacted `500`. Import now validates and extracts
-  in-process and returns a clear `400` on a bad archive.
-- **Plain-HTTP LAN hosts.** Browsers withhold `crypto.subtle` outside secure contexts,
-  and the compatibility gate demanded it unconditionally — dead-ending self-hosters.
-  The gate is now mode-aware, and the blocked copy names `SINGLE_USER_APP=true`.
-- **Mislabeled provider transports.** Chat transport dispatched on
-  `content-type.includes('text/event-stream')` and sent everything else to an
-  unguarded `response.json()`. Responses are now framed by body.
-- **Silent failures.** A CLI-sealed password verifier plus environment-injected
-  keys produced a generic `401`. The server now logs a loud diagnostic naming the
-  user and the active key source, while the client response stays generic.
-- **Vanishing work.** Opening `/admin` mid-turn tore down the running agent and lost
-  the in-flight prompt. Submitted turns are now persisted at prompt start with
-  interrupted mid-stream checkpoints. (The interruption itself is architectural and
-  still parked — see the roadmap.)
-- **Unrecoverable truncation.** Prompt-budget trimming replaced the middle of
-  over-budget contributors, and the read path could only re-read the head. Placeholders
-  now name the real removed range and the read API can step through it.
-- **Repeated absent-file probes.** Missing thumbnails and dashboard prefs were
-  re-probed on every render. Both are now negatively cached.
-
-### Its own product direction
-
-The fork is not a pull-request staging area. [`PROJECT-THESIS.md`](./PROJECT-THESIS.md)
-records the scope decision and [`FORK.md`](./FORK.md) records the divergence policy,
-provenance, and baseline tag.
-
-<p align="center">
-  <img src="./.github/brand/readme-docs.webp" alt="Constellation Agent reading in a library" width="420" />
-</p>
-
-### One module tree
-
-> Shipped Modules live in `app/L0/_all/modules/_core/` — inherited and fork-built alike, one tree.
-
-There is no second root for our modules. The default framework stays light, and the few
-shipped modules this project makes sit in the default location alongside the rest. It also
-gives one mental model at every layer: a module built for a user inside a chat session lands
-in that user's own `_core` folder under `L2`, so `_core` is the natural default location there
-too.
-
-Provenance is not a folder question. Whether a module is Constellation-original or inherited
-is answered by git history and by the module's own `AGENTS.md`, which every fork-built module
-carries and which says so. The tree will not tell you, so the module has to.
-
-Modules stay self-contained and independently removable, which keeps upstream pulls cheap —
-a module can be replaced wholesale without touching the firmware beneath it. Extending the
-framework is preferred; editing it is allowed when a seam genuinely cannot express the change.
-
-`app/L1` and `app/L2` are gitignored runtime state, so fork code is never placed there.
-
-### Its own release line
-
-Releases are tagged `vX.Y.Z` from this repository. Release titles read `vX.Y.Z — First Light`:
-the moniker applies to every `v1.x` release and changes only at a major
-version bump. Earlier fork
-builds used `v0.66-fork.N`; those tags stay valid, and because `1.0.0` sorts
-above `0.66.7` an existing install updates forward cleanly. Downstream instances
-(a container test instance, an UmbrelOS VM) update by git pull or release against
-`origin`, and their `L1`/`L2` state is expected to survive every update untouched —
-the same contract upstream gave its users, now given by this fork.
-
-## What's new
-
-<!-- WHATS-NEW:START -->
-
-**`v1.6.0`**
-
-- Record Second Light in the roadmap and plan
-- Bump manifests to 1.6.0 and take the engine out of beta
-- Bound the widget renderer await and make space writes read back immediately
-- Remove the iteration cap so long turns finish their work
-- Record hold releases and provider facts in the engine turn log
-- Add the Diagnostics module and teach the agent to read the turn log
-
-**`v1.6.1`**
-
-- Dispatches are outside the watchdog's jurisdiction (C4)
-- Move the engine turn log to durable server storage (AUD-ENGINE-STALL-002)
-- Add durable-storage tests for the engine turn log (AUD-ENGINE-STALL-002)
-- Release the SSE reader on every exit and skip malformed frames (AUD-ENGINE-STALL-001)
-- Add reader-release tests for the SSE stream reader (AUD-ENGINE-STALL-001)
-
-_Newest releases only. The full per-release record lives in [`ROADMAP.md`](./ROADMAP.md). Generated from `baseline-2026-06-08..HEAD` by `packaging/scripts/whats-new.js`._
-<!-- WHATS-NEW:END -->
-
-Generated from git history by `packaging/scripts/whats-new.js`. Run it before a
-release; do not hand-edit the block.
-
-## Roadmap
-
-See [`ROADMAP.md`](./ROADMAP.md) for shipped work, what is in progress, and what is
-being explored. The roadmap is deliberately tiered: shipped items are verifiable in
-git history, and exploring items are labelled as ambition rather than commitment.
-
-<a id="run-it-yourself"></a>
-
-## Run it yourself
-
-Constellation Agent is MIT-licensed and runs from source. There are no prebuilt
-binaries published yet — release artifacts are a separate, unfinished step, and this
-section will say so until it is done.
-
-<p align="center">
-  <img src="./.github/brand/readme-selfhost.webp" alt="Constellation Agent exploring a cave with a lantern" width="420" />
-</p>
+Requirements: Docker Engine with Compose, plus Node.js >= 20 for host-side
+product-release commands.
 
 ```bash
 git clone https://github.com/IconicFinesse/constellation-agent.git
 cd constellation-agent
-npm install
 
-# create yourself an admin (a fresh server has no accounts and no browser signup)
-node space user create admin --password "change-me-now" --full-name "Admin" --groups _admin
+# Compose requires both deployment doors to be set.
+export CA2_BIND_LAN=<lan-bind-address>
+export CA2_BIND_TAILNET=<tailnet-bind-address>
 
-# start the server
-node space serve
+# Build the runtime image and the build-only sandbox/browser images.
+docker compose -f habitat/compose.yaml --profile build-only build
+
+# Prepare and import the product bundle into a fresh L1 volume, then start.
+bash habitat/drills/prepare-product-release.sh
+docker compose -f habitat/compose.yaml up -d
+bash habitat/provision.sh
+bash habitat/drills/import-product.sh --release habitat/.product-release
+docker compose -f habitat/compose.yaml restart ca2
 ```
 
-For development, `npm run dev` starts the server with auto-reload. The checked-in VS
-Code launch entry `Dev Server (npm run dev)` attaches breakpoints across restarts.
+The backend listens on port `3220` on the two configured bind addresses. The
+running service writes `config.json` under L1; the provider endpoint, model,
+and write-only API key are configured through **Settings**. Provider keys and
+auth material stay in the L2 `.service/` corner and are never exposed to the
+sandbox or agent-visible environment. See
+[runtime and config](habitat/modules/_core/documentation/docs/runtime-config.md)
+and
+[provider and models](habitat/modules/_core/documentation/docs/provider-and-models.md).
 
-For production:
+## Development and verification
+
+All commands below run from the repository root:
 
 ```bash
-node space set CUSTOMWARE_PATH=/srv/space/customware
-node space supervise HOST=0.0.0.0 PORT=3000 # zero downtime auto-update
+# Backend: TypeScript build, full backend suite, and runner web tests.
+cd habitat/backend
+npm ci
+npm run build
+npm test
+node --test ../runner/web.test.mjs
+cd ../..
+
+# Window: compile the browser bundle.
+cd habitat/window
+npm ci
+npm run build
+cd ../..
 ```
 
-Run `node space help` for the full command surface, documented per command in
-[`commands/params.yaml`](./commands/params.yaml).
+The habitat Docker build also compiles the backend and window and runs the
+backend tests inside the build stage. Build one image at a time on a
+deployment host. Use `docker compose -f habitat/compose.yaml config` to
+validate the stack, and the lifecycle scripts under `habitat/drills/` to prove
+updates, backup/restore, and recovery against canary files.
 
-## License
+## Editing the product
 
-MIT, per upstream. The original copyright notice stays in [`LICENSE`](./LICENSE)
-alongside this fork's own.
+L1 (`/l1/system`) is the editable product checkout. Use `system_edit` for a
+multi-file changeset or a routed single-file `file_write`/`file_delete` aimed
+at L1; the candidate is compiled, loaded, committed once, and activated only
+if validation passes. Use `system_reset` or **Admin → System** to restore a
+module to the accepted release, inspect release diffs, or export a product
+bundle for a normal PR handoff. Export bundles contain product history only —
+never private L2 data.
+
+The host-side release flow is documented in
+[the system layer](habitat/modules/_core/documentation/docs/system-layer.md).
+Detailed architecture, module contracts, layers, safety, API reference, and
+DOX rules live under
+[`habitat/modules/_core/documentation/docs/`](habitat/modules/_core/documentation/docs/).
+
+## Legacy v1
+
+[`legacy/v1/`](legacy/v1/) is the complete archived CA v1 tree: browser-resident
+runtime, thin server, CLI, tests, native Electron packaging, VS Code launch
+configuration, and the original planning/provenance documents. It remains
+runnable from that directory with its own `npm ci` and `node space serve`
+instructions in [`legacy/v1/README.md`](legacy/v1/README.md).
+
+v1 release tags and releases stay unchanged. The root
+[`Release Desktop (v1)`](.github/workflows/release-desktop.yml) workflow is
+explicitly v1/v0.66-fork-only and resolves both historical pre-move tags and
+the nested layout; CA 2.0 tags are skipped because no CA 2.0 desktop edition
+has been defined.
+
+## Provenance and license
+
+Constellation Agent is an independent project built on the
+[Space Agent](https://github.com/agent0ai/space-agent) codebase. See
+[`FORK.md`](FORK.md) for current provenance and the preserved
+[`legacy/v1/FORK.md`](legacy/v1/FORK.md) for the original v1 fork charter.
+MIT-licensed; the original copyright notice is retained in [`LICENSE`](LICENSE).

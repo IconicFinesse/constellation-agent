@@ -459,5 +459,6 @@ export const __test = {
   resolveDefaultStateDir,
   resolvePublicHost,
   resolvePublicPort,
-  resolveRequiredCustomwarePath
+  resolveRequiredCustomwarePath,
+  resolveSupervisorSource
 };

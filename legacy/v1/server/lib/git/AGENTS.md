@@ -31,6 +31,8 @@ Current backend order:
 Current rules:
 
 - `createGitClient({ projectRoot, runtimeParams? })` resolves the best available client for local repo operations
+- update operations resolve application root separately from enclosing checkout root: `resolveGitContext` walks ancestors from the app root to the nearest `.git` directory or worktree pointer, and native/isomorphic clients run tracked-file checks and Git commands from that checkout root
+- when the app root is nested inside a larger checkout, the nearest enclosing `.git` owns the update; an app-local `.git` still wins and missing checkout metadata still fails with the source-checkout error
 - `cloneGitRepository({ ..., runtimeParams? })` resolves the best available clone client for remote installs
 - `createLocalGitHistoryClient({ repoRoot, runtimeParams? })` resolves the best available local-history client for per-owner `L1/<group>/` and `L2/<user>/` repositories
 - runtime param `GIT_BACKEND` may force a specific backend name for server-owned Git flows; `auto` keeps the default `native -> isomorphic` fallback order

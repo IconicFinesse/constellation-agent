@@ -1,4 +1,4 @@
-name: Release Desktop
+name: Release Desktop (v1)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing Git v* tag to rebuild and publish
+        description: Existing v1 or v0.66-fork tag to rebuild and publish (CA 2.0 tags are skipped)
         required: true
         type: string
 
@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       should_release: ${{ steps.release_gate.outputs.should_release }}
+      v1_root: ${{ steps.release_layout.outputs.v1_root }}
       release_tag: ${{ steps.release_version.outputs.release_tag }}
       build_version: ${{ steps.release_version.outputs.build_version }}
       release_version: ${{ steps.release_version.outputs.release_version }}
@@ -40,17 +41,28 @@ jobs:
         env:
           REQUESTED_RELEASE_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
         run: |
-          release_json="$(node packaging/scripts/release-version.js "$REQUESTED_RELEASE_TAG" --json)"
-          echo "release_tag=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.releaseTag);' "$release_json")" >> "$GITHUB_OUTPUT"
-          echo "build_version=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.semver);' "$release_json")" >> "$GITHUB_OUTPUT"
-          echo "release_version=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.releaseVersion);' "$release_json")" >> "$GITHUB_OUTPUT"
-          echo "release_name=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.releaseName);' "$release_json")" >> "$GITHUB_OUTPUT"
+          release_json="$(node .github/scripts/release-desktop.js prepare "$REQUESTED_RELEASE_TAG")"
+          echo "release_tag=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.release_tag);' "$release_json")" >> "$GITHUB_OUTPUT"
+          echo "build_version=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.build_version);' "$release_json")" >> "$GITHUB_OUTPUT"
+          echo "release_version=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.release_version);' "$release_json")" >> "$GITHUB_OUTPUT"
+          echo "release_name=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.release_name);' "$release_json")" >> "$GITHUB_OUTPUT"
+          echo "supported=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.supported);' "$release_json")" >> "$GITHUB_OUTPUT"
+          echo "skip_message=$(node -e 'const value = JSON.parse(process.argv[1]); process.stdout.write(value.skip_message);' "$release_json")" >> "$GITHUB_OUTPUT"
 
       - id: release_gate
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.release_version.outputs.release_tag }}
+          REQUESTED_RELEASE_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
+          SUPPORTED: ${{ steps.release_version.outputs.supported }}
+          SKIP_MESSAGE: ${{ steps.release_version.outputs.skip_message }}
         run: |
+          if [ "$SUPPORTED" != "true" ]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "${SKIP_MESSAGE:-Skipping Release Desktop for $REQUESTED_RELEASE_TAG: unsupported desktop release tag.}" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           git fetch --force origin \
             "+refs/heads/main:refs/remotes/origin/main" \
             "+refs/tags/*:refs/tags/*"
@@ -76,6 +88,10 @@ jobs:
             [ -n "$candidate_tag" ] || continue
             [ "$candidate_tag" = "$RELEASE_TAG" ] && continue
 
+            if ! node .github/scripts/release-desktop.js supports "$candidate_tag"; then
+              continue
+            fi
+
             candidate_ref="refs/tags/$candidate_tag"
             if ! git rev-parse --verify --quiet "$candidate_ref^{commit}" >/dev/null; then
               continue
@@ -98,11 +114,21 @@ jobs:
 
           if [ -n "$newer_tag" ]; then
             echo "should_release=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping desktop release because newer tag $newer_tag is already on origin/main after $RELEASE_TAG." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping desktop release because newer v1 desktop tag $newer_tag is already on origin/main after $RELEASE_TAG." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           echo "should_release=true" >> "$GITHUB_OUTPUT"
+
+      - id: release_layout
+        if: steps.release_gate.outputs.should_release == 'true'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release_version.outputs.release_tag }}
+        run: |
+          v1_root="$(node .github/scripts/release-desktop.js resolve-ref "$RELEASE_TAG")"
+          echo "v1_root=$v1_root" >> "$GITHUB_OUTPUT"
+          echo "Desktop v1 application root for $RELEASE_TAG: $v1_root" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check out release tag
         if: steps.release_gate.outputs.should_release == 'true'
@@ -163,7 +189,8 @@ jobs:
           OPENROUTER_MODEL_NAME: ${{ vars.OPENROUTER_MODEL_NAME }}
           PREVIOUS_RELEASE_TAG: ${{ steps.release_context.outputs.previous_tag }}
           RELEASE_TAG: ${{ steps.release_version.outputs.release_tag }}
-        run: node packaging/scripts/release-notes.js --current-tag "$RELEASE_TAG" --previous-tag "$PREVIOUS_RELEASE_TAG" --require-ai >/dev/null
+          V1_ROOT: ${{ steps.release_layout.outputs.v1_root }}
+        run: node "$V1_ROOT/packaging/scripts/release-notes.js" --current-tag "$RELEASE_TAG" --previous-tag "$PREVIOUS_RELEASE_TAG" --require-ai >/dev/null
 
   build:
     needs: prepare
@@ -216,8 +243,8 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: |
-            package-lock.json
-            packaging/package-lock.json
+            ${{ needs.prepare.outputs.v1_root }}/package-lock.json
+            ${{ needs.prepare.outputs.v1_root }}/packaging/package-lock.json
 
       - name: Import macOS signing certificate
         if: runner.os == 'macOS' && env.HAS_MACOS_SIGNING_CERT == '1'
@@ -236,12 +263,15 @@ jobs:
           security find-identity -p codesigning -v
 
       - name: Install repo dependencies
+        working-directory: ${{ needs.prepare.outputs.v1_root }}
         run: npm ci --omit=optional
 
       - name: Install packaging dependencies
+        working-directory: ${{ needs.prepare.outputs.v1_root }}
         run: npm ci --prefix packaging
 
       - name: Build desktop artifacts
+        working-directory: ${{ needs.prepare.outputs.v1_root }}
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
@@ -254,7 +284,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: dist/desktop/${{ matrix.platform_dir }}/
+          path: ${{ needs.prepare.outputs.v1_root }}/dist/desktop/${{ matrix.platform_dir }}/
           if-no-files-found: error
 
   publish:
@@ -275,7 +305,7 @@ jobs:
           node-version: 20
 
       - name: Merge updater metadata
-        run: node packaging/scripts/release-metadata-merge.js release-assets
+        run: node "${{ needs.prepare.outputs.v1_root }}/packaging/scripts/release-metadata-merge.js" release-assets
 
       - name: Create or update release
         uses: actions/github-script@v7
@@ -334,7 +364,7 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
         run: |
           upload_dir="release-upload"
-          node packaging/scripts/release-assets-stage.js release-assets "$upload_dir" "$RELEASE_VERSION"
+          node "${{ needs.prepare.outputs.v1_root }}/packaging/scripts/release-assets-stage.js" release-assets "$upload_dir" "$RELEASE_VERSION"
 
           manifest_path="$upload_dir/.manifest.json"
           if [ ! -f "$manifest_path" ]; then

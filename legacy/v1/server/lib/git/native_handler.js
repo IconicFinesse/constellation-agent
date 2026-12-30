@@ -453,8 +453,9 @@ function readRemoteDefaultBranch(projectRoot, remoteName) {
   return remoteRef.slice(prefix.length) || null;
 }
 
-export async function createNativeGitClient({ projectRoot }) {
-  const availability = readNativeGitAvailability(projectRoot);
+export async function createNativeGitClient({ projectRoot, gitContext }) {
+  const checkoutRoot = gitContext?.dir || projectRoot;
+  const availability = readNativeGitAvailability(checkoutRoot);
   if (!availability.available) {
     return createUnavailableBackendResult("native", availability.reason);
   }
@@ -464,7 +465,7 @@ export async function createNativeGitClient({ projectRoot }) {
     label: "native git backend",
 
     async ensureCleanTrackedFiles() {
-      const unstagedDiff = runGit(projectRoot, ["diff", "--quiet"], { check: false });
+      const unstagedDiff = runGit(checkoutRoot, ["diff", "--quiet"], { check: false });
       if (unstagedDiff.status === 1) {
         throw new Error("Update refused because tracked files have unstaged changes. Commit or stash them first.");
       }
@@ -472,7 +473,7 @@ export async function createNativeGitClient({ projectRoot }) {
         throw createGitError(["diff", "--quiet"], unstagedDiff.stderr, unstagedDiff.stdout);
       }
 
-      const stagedDiff = runGit(projectRoot, ["diff", "--cached", "--quiet"], { check: false });
+      const stagedDiff = runGit(checkoutRoot, ["diff", "--cached", "--quiet"], { check: false });
       if (stagedDiff.status === 1) {
         throw new Error(
           "Update refused because tracked files have staged changes. Commit, unstage, or stash them first."
@@ -484,9 +485,9 @@ export async function createNativeGitClient({ projectRoot }) {
     },
 
     async fetchRemote(remoteName, authOptions = {}) {
-      const remoteUrl = authOptions.remoteUrl || readRemoteUrl(projectRoot, remoteName) || "";
+      const remoteUrl = authOptions.remoteUrl || readRemoteUrl(checkoutRoot, remoteName) || "";
 
-      runGit(projectRoot, [
+      runGit(checkoutRoot, [
         ...buildGitAuthConfigArgs(remoteUrl, authOptions),
         "fetch",
         "--tags",
@@ -494,24 +495,24 @@ export async function createNativeGitClient({ projectRoot }) {
       ]);
 
       return {
-        defaultBranch: readRemoteDefaultBranch(projectRoot, remoteName)
+        defaultBranch: readRemoteDefaultBranch(checkoutRoot, remoteName)
       };
     },
 
     async readCurrentBranch() {
-      return readGit(projectRoot, ["branch", "--show-current"]) || null;
+      return readGit(checkoutRoot, ["branch", "--show-current"]) || null;
     },
 
     async hasLocalBranch(branchName) {
-      return hasLocalBranch(projectRoot, branchName);
+      return hasLocalBranch(checkoutRoot, branchName);
     },
 
     async hasRemoteBranch(remoteName, branchName) {
-      return hasRemoteBranch(projectRoot, remoteName, branchName);
+      return hasRemoteBranch(checkoutRoot, remoteName, branchName);
     },
 
     async readConfig(path) {
-      const result = runGit(projectRoot, ["config", "--local", "--get", path], { check: false });
+      const result = runGit(checkoutRoot, ["config", "--local", "--get", path], { check: false });
       if (result.status !== 0) {
         return null;
       }
@@ -521,23 +522,23 @@ export async function createNativeGitClient({ projectRoot }) {
 
     async writeConfig(path, value) {
       if (value === undefined) {
-        runGit(projectRoot, ["config", "--local", "--unset-all", path], { check: false });
+        runGit(checkoutRoot, ["config", "--local", "--unset-all", path], { check: false });
         return;
       }
 
-      runGit(projectRoot, ["config", "--local", path, String(value)]);
+      runGit(checkoutRoot, ["config", "--local", path, String(value)]);
     },
 
     async readHeadCommit() {
-      return readGit(projectRoot, ["rev-parse", "HEAD"]);
+      return readGit(checkoutRoot, ["rev-parse", "HEAD"]);
     },
 
     async readShortCommit(revision = "HEAD") {
-      return readGit(projectRoot, ["rev-parse", "--short", revision]);
+      return readGit(checkoutRoot, ["rev-parse", "--short", revision]);
     },
 
     async resolveTagRevision(tagName) {
-      return tryReadRevision(projectRoot, `refs/tags/${tagName}^{commit}`);
+      return tryReadRevision(checkoutRoot, `refs/tags/${tagName}^{commit}`);
     },
 
     async resolveCommitRevision(target, remoteName, authOptions = {}) {
@@ -545,42 +546,42 @@ export async function createNativeGitClient({ projectRoot }) {
         return null;
       }
 
-      let commitRevision = tryReadRevision(projectRoot, `${target}^{commit}`);
+      let commitRevision = tryReadRevision(checkoutRoot, `${target}^{commit}`);
       if (commitRevision) {
         return commitRevision;
       }
 
-      const remoteUrl = authOptions.remoteUrl || readRemoteUrl(projectRoot, remoteName) || "";
+      const remoteUrl = authOptions.remoteUrl || readRemoteUrl(checkoutRoot, remoteName) || "";
 
       runGit(
-        projectRoot,
+        checkoutRoot,
         [...buildGitAuthConfigArgs(remoteUrl, authOptions), "fetch", "--no-tags", remoteName, target],
         { check: false }
       );
-      commitRevision = tryReadRevision(projectRoot, `${target}^{commit}`);
+      commitRevision = tryReadRevision(checkoutRoot, `${target}^{commit}`);
 
       return commitRevision || null;
     },
 
     async checkoutBranch(remoteName, branchName) {
-      if (hasLocalBranch(projectRoot, branchName)) {
-        runGit(projectRoot, ["switch", branchName]);
+      if (hasLocalBranch(checkoutRoot, branchName)) {
+        runGit(checkoutRoot, ["switch", branchName]);
         return;
       }
 
-      runGit(projectRoot, ["switch", "--create", branchName, "--track", `${remoteName}/${branchName}`]);
+      runGit(checkoutRoot, ["switch", "--create", branchName, "--track", `${remoteName}/${branchName}`]);
     },
 
     async fastForward(remoteName, branchName) {
-      runGit(projectRoot, ["merge", "--ff-only", `${remoteName}/${branchName}`]);
+      runGit(checkoutRoot, ["merge", "--ff-only", `${remoteName}/${branchName}`]);
     },
 
     async hardReset(revision) {
-      runGit(projectRoot, ["reset", "--hard", revision]);
+      runGit(checkoutRoot, ["reset", "--hard", revision]);
     },
 
     async checkoutDetached(revision) {
-      runGit(projectRoot, ["checkout", "--detach", revision]);
+      runGit(checkoutRoot, ["checkout", "--detach", revision]);
     }
   };
 
