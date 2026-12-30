@@ -50,6 +50,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       }
       body.replaceChildren(rendered);
       current = entry;
+      for (const link of root?.querySelectorAll<HTMLElement>('.docs-link') ?? []) {
+        const active = link.dataset.docPath === entry.path;
+        link.classList.toggle('is-active', active);
+        if (active) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      }
       void publishContext();
     } catch {
       body.innerHTML = '<p class="docs-note">This document could not be read.</p>';
@@ -80,6 +86,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
               const b = document.createElement('button');
               b.type = 'button';
               b.className = 'docs-link';
+              b.dataset.docPath = d.path;
               const title = document.createElement('span');
               title.className = 'docs-link-title';
               title.textContent = d.title;

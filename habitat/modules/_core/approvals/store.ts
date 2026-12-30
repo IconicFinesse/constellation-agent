@@ -29,6 +29,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
     if (!holds.length) {
       const empty = el('div', 'approvals-empty');
+      empty.appendChild(el('x-icon', 'approvals-empty-icon', 'task_alt'));
       empty.appendChild(el('p', 'approvals-empty-title', 'Nothing is waiting on you.'));
       empty.appendChild(el('p', 'muted', 'When the agent reaches for a gated tool, the call parks here until you approve or deny it.'));
       listEl.appendChild(empty);

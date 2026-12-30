@@ -12,7 +12,8 @@ for the app's standing surfaces, restored as its own module.
 - **Nine of v1's ten live chips** (visual-parity pass, 2026-12-17):
   v1's row is five _core manifests plus the writable-layer modules'
   own (Constellation Atlas, Memory Atlas, Starforge, Starlog) and
-  Diagnostics. Agent → `_core/agent-page`, Constellation Atlas →
+  Diagnostics. Agent → `_core/agent` (the chat/citizen; 0.118.0 moved the old
+  agent-page character reference into Settings → Agent), Constellation Atlas →
   `brauk/space-atlas`, Diagnostics → `_core/admin` (its Trail tab is
   the turn log), Files → `_core/file-explorer`, Memory Atlas →
   `brauk/memory-atlas`, Starforge → `brauk/starforge`, Starlog →

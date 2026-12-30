@@ -3,6 +3,16 @@
 The settings home (Phase 3 Step 7; Fidelity Step 8 restored v1's
 user page in this frame).
 
+- **Contributed panes (0.118.0):** module-owned Settings panes mount in
+  the content column with their owner's brokered API (`_core/agent-page:about`
+  is the About Constellation Agent reference pane now — it is no longer an
+  app route). Nav rows drop the owner subline when it merely repeats the
+  title (or for the Settings host's own panes); the pane meta line follows the
+  same rule, so contributed panes keep their owner only when it adds meaning.
+- **Visual polish (0.118.0):** the content surface is stronger
+  (`rgba(12, 21, 36, 0.46)`) to reduce starfield bleed, and disabled buttons
+  keep readable label/border contrast instead of vanishing at .45 opacity.
+
 - **Layout:** v1's two-column shell — the sticky identity card
   (Account badge, big display name, @handle, summary, Groups /
   Managed Groups chips) beside the form column. The profile record

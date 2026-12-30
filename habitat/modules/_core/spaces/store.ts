@@ -1325,7 +1325,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         } catch (err) { host.toast(`Example failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error'); }
       })();
     });
-    addExample('Ask the agent', 'smart_toy', '#8fd9b2', () => host.navigate('#/m/_core/agent-page'));
+    addExample('Ask the agent', 'smart_toy', '#8fd9b2', () => host.navigate('#/m/_core/agent'));
     host2.append(headline, sub, examples);
     host2.addEventListener('pointerdown', () => host2.classList.add('is-final'));
     root.appendChild(host2);

@@ -1,41 +1,47 @@
 <section class="agent-page">
   <div class="agent-page-grid">
     <article class="card agent-page-card">
-      <div class="agent-page-avatar-stage" aria-hidden="true">
-        <img class="agent-page-avatar-image" src="/static/astronaut_no_bg.webp" alt="" decoding="async" draggable="false">
-      </div>
-      <div class="agent-page-info-copy">
-        <p class="agent-page-eyebrow">Container-Native AI Runtime</p>
-        <h2>Constellation Agent</h2>
-        <p>
-          Constellation Agent lives in its own habitat — a container it can inspect,
-          extend, and rebuild from within — so the agent works inside the same
-          system it is changing.
-        </p>
-        <p>
-          Instead of being trapped inside a fixed product surface, it can build
-          modules, tools, widgets, and workflows directly into the running
-          workspace, and every change is versioned in the open.
-        </p>
-        <div class="agent-page-highlights">
-          <section class="agent-page-highlight">
-            <h3>The interface can evolve live</h3>
-            <p>
-              Ask for a new tool or workflow and the agent can extend the workspace
-              from within the system itself — modules load without a rebuild.
-            </p>
-          </section>
-          <section class="agent-page-highlight">
-            <h3>Built to be yours</h3>
-            <p>
-              Your memory, your spaces, your modules — files in the open, under
-              your hand, with the agent's power gated by your consent.
-            </p>
-          </section>
+      <div class="agent-page-hero">
+        <div class="agent-page-avatar-stage" aria-hidden="true">
+          <img class="agent-page-avatar-image" src="/static/astronaut_no_bg.webp" alt="" decoding="async" draggable="false">
+        </div>
+        <div class="agent-page-info-copy">
+          <p class="agent-page-eyebrow">Constellation habitat</p>
+          <h2>Constellation Agent</h2>
+          <p>
+            Constellation Agent lives in its own habitat — a container it can inspect,
+            extend, and rebuild from within — so the agent works inside the same
+            system it is changing.
+          </p>
         </div>
       </div>
+      <p>
+        Instead of being trapped inside a fixed product surface, it can build
+        modules, tools, widgets, and workflows directly into the running
+        workspace, and every change is versioned in the open.
+      </p>
+      <div class="agent-page-highlights">
+        <section class="agent-page-highlight">
+          <h3><x-icon>bolt</x-icon> The interface can evolve live</h3>
+          <p>
+            Ask for a new tool or workflow and the agent can extend the workspace
+            from within the system itself — modules load without a rebuild.
+          </p>
+        </section>
+        <section class="agent-page-highlight">
+          <h3><x-icon>shield</x-icon> Built to be yours</h3>
+          <p>
+            Your memory, your spaces, your modules — files in the open, under
+            your hand, with the agent's power gated by your consent.
+          </p>
+        </section>
+      </div>
       <div class="agent-page-link-row">
-        <a class="secondary-button" href="https://github.com/IconicFinesse/constellation-agent" target="_blank" rel="noreferrer">
+        <a class="agent-page-btn agent-page-btn--primary" href="#/m/_core/agent">
+          <x-icon>forum</x-icon>
+          <span>Open Agent chat</span>
+        </a>
+        <a class="agent-page-btn" href="https://github.com/IconicFinesse/constellation-agent" target="_blank" rel="noreferrer">
           <x-icon>open_in_new</x-icon>
           <span>Repo</span>
         </a>
@@ -44,23 +50,39 @@
 
     <article class="card agent-page-card">
       <div class="agent-page-card-header">
-        <h2>Agent Personality</h2>
+        <p class="agent-page-eyebrow">Where to edit</p>
+        <h2>Identity &amp; memory</h2>
         <p>
-          In 2.0 the agent's identity is not one hidden file: your profile lives in
-          Settings, and what the agent remembers lives in the Memory Atlas — both
-          editable by you, both visible in every turn they shape.
+          In 2.0 the agent's identity is not one hidden file: your profile and identity
+          documents live in Settings, and what the agent remembers lives in the Memory
+          Atlas — both editable by you, both visible in every turn they shape.
         </p>
       </div>
       <div class="agent-page-actions">
-        <a class="secondary-button" href="#/m/_core/settings"><x-icon>tune</x-icon><span>Profile &amp; settings</span></a>
-        <a class="secondary-button" href="#/m/brauk/memory-atlas"><x-icon>psychology</x-icon><span>Memory Atlas</span></a>
+        <a class="agent-page-btn" href="#/m/_core/settings?page=_core%2Fsettings%3Aidentity-soul">
+          <x-icon>auto_awesome</x-icon>
+          <span>Agent soul</span>
+        </a>
+        <a class="agent-page-btn" href="#/m/_core/settings?page=_core%2Fsettings%3Aidentity-user">
+          <x-icon>person</x-icon>
+          <span>About Brauk</span>
+        </a>
+        <a class="agent-page-btn" href="#/m/brauk/memory-atlas">
+          <x-icon>psychology</x-icon>
+          <span>Memory Atlas</span>
+        </a>
       </div>
       <p class="agent-page-note">
-        v1 kept personality in a prompt-include file edited here. The 2.0 mapping is
-        deliberate: identity in the profile record, memory in canonical memory
-        files — the correction loop (edit in the UI, reflected next turn) is the
-        same promise, kept in the open.
+        v1 kept personality in a prompt-include file edited on this page. The 2.0 mapping
+        is deliberate: identity in the profile record and identity documents, memory in
+        canonical memory files — the correction loop (edit in the UI, reflected next turn)
+        is the same promise, kept in the open.
       </p>
+      <div class="agent-page-facts" aria-label="Where each part lives">
+        <div class="agent-page-fact"><span class="k">Character &amp; boundaries</span><span>Settings → Agent soul</span></div>
+        <div class="agent-page-fact"><span class="k">About you</span><span>Settings → About Brauk</span></div>
+        <div class="agent-page-fact"><span class="k">Remembered notes</span><span>Memory Atlas</span></div>
+      </div>
     </article>
   </div>
 </section>

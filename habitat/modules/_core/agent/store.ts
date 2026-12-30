@@ -914,12 +914,13 @@ class ChatSurface {
       const b = el('button', 'agent-footer-btn') as HTMLButtonElement;
       b.type = 'button';
       b.title = title;
+      b.setAttribute('aria-label', title);
       b.appendChild(icon(iconName));
       b.addEventListener('click', fn);
       return b;
     };
     footer.appendChild(mk('tune', 'Settings', () => this.host.navigate('#/m/_core/settings')));
-    footer.appendChild(mk('info', 'About the agent', () => this.host.navigate('#/m/_core/agent-page')));
+    footer.appendChild(mk('info', 'About the agent', () => { void this.host.shell.openSettings('_core/agent-page', 'about'); }));
     footer.appendChild(mk('restart_alt', 'New session', () => {
       if (this.sending) return;
       this.setSession(null);

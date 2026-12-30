@@ -19,3 +19,6 @@ panel — sharing `queue.ts` so they can never disagree.
   publishes the `approvals` context summary with the pending count and
   clears it on unmount. Auto-refresh stays at 2.5 s while mounted;
   there are still no bulk decisions.
+- Visual polish (0.118.0): the empty state gains a mint `task_alt` mark,
+  stronger dashed border and solid-surface fill, a scannable title above
+  its note, and the page heading is larger and left-aligned with the card.

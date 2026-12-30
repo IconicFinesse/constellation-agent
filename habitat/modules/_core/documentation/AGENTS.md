@@ -39,3 +39,7 @@ index, a reader.
   is active; `store.ts` publishes the `documentation` context provider
   with the current document title/group and library size, cleared on
   unmount. The reader's open document drives the summary.
+- Visual polish (0.118.0): the reader now marks the open document in
+  the tree (`.docs-link.is-active` + `aria-current="page"`), the frame is
+  capped at 1120px with a 78ch prose measure, the grid uses
+  `minmax(0, 1fr)` columns, and links/body padding tighten at narrow widths.
