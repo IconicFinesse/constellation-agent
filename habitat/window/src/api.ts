@@ -51,6 +51,7 @@ export interface ModuleInfo {
   layers: string[]; forkedFrom: string | null; status: string; loadError: string | null; warnings: string[];
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
   widgets: WidgetInfo[];
+  instances?: 'multi' | 'singleton';
   hooks: string[]; surfaces: string[]; seams: string[];
   hasView: boolean; citizenView: string | null; hasServer: boolean; hasStore: boolean; storeFile: string | null;
   shell: ModuleShell;

@@ -1070,8 +1070,12 @@ class ChatSurface {
     this.abortCtl = new AbortController();
     let sseBuffer = '';
     try {
+      // Explicit shell Space context (OS Item 4) first; localStorage stays a
+      // compatibility fallback for older windows/deep links. The Space id is
+      // sent once per turn; the engine injects its instructions exactly once.
       let spaceId: string | null = null;
-      try { spaceId = localStorage.getItem('ca2-space'); } catch { /* private mode */ }
+      try { spaceId = this.host.shell.activeSpace()?.id ?? null; } catch { /* older host */ }
+      if (!spaceId) { try { spaceId = localStorage.getItem('ca2-space'); } catch { /* private mode */ } }
       let benchId: string | null = null;
       try { benchId = localStorage.getItem('ca2-bench'); } catch { /* private mode */ }
       const payload: Record<string, unknown> = { message: text };

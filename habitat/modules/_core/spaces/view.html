@@ -1,6 +1,16 @@
 <section class="spaces-view-root stage-bleed">
+  <div class="spaces-toolbar" data-role="toolbar">
+    <div class="spaces-toolbar-group spaces-workspace-switch" data-role="workspace-switch"></div>
+    <div class="spaces-toolbar-group spaces-mode-switch" data-role="mode-switch" role="group" aria-label="Space layout mode"></div>
+    <button type="button" class="spaces-toolbar-btn" data-role="overview-toggle" title="Spaces overview">
+      <x-icon>apps</x-icon><span>Overview</span>
+    </button>
+  </div>
   <div class="spaces-canvas" data-role="canvas"></div>
-  <button type="button" class="spaces-add-widget" data-role="add-widget" title="Add a widget">
-    <x-icon>add</x-icon><span>Add widget</span>
+  <div class="spaces-focus-layer" data-role="focus-layer" hidden></div>
+  <div class="spaces-tiling-layer" data-role="tiling-layer" hidden></div>
+  <div class="spaces-overview" data-role="overview" hidden></div>
+  <button type="button" class="spaces-add-widget" data-role="add-widget" title="Add a widget or app">
+    <x-icon>add</x-icon><span>Add surface</span>
   </button>
 </section>

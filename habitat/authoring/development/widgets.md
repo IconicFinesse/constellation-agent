@@ -51,6 +51,16 @@ Positions and sizes are tokens in the space's `space.yaml` layout map
 canvas resolves overlaps with the layout engine; you don't manage
 collisions in widget code.
 
+Schema v2 (Constellation OS Item 4) wraps every widget, module widget,
+and hosted app as a Space surface instance (`instance`, `owner`, `kind`,
+optional `presentation`/`config`, and per-mode `placement` for `canvas`,
+`focus`, `tiling`). `space.yaml` also carries `mode` and `focused`.
+Legacy v1 records read as Canvas without moving cards. Modules declare a
+`widgets:` entry in `module.yaml` for a reusable module widget (`multiple:
+false` for single-instance) and `instances: singleton` if their full app
+must not appear twice in one Space; otherwise multiple instances are
+allowed and each instance keeps its own `config` and surface context.
+
 ## Creating one
 
 Write the `.ts` file into the space's `widgets/` folder (through your

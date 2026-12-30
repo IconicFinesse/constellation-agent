@@ -9,6 +9,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { readLayout, writeLayout, currentTileRegistry, currentApplicationRegistry, type TilePlacement, type DesktopShortcut } from './dashboard';
+import { SpacesStore, SPACE_ID_RE, validateSpaceSurface, type SpaceSurface } from './spaces';
+import { getActiveHost } from './modules';
 import { scaffoldModule } from './scaffold';
 import { readFileText, readFileTextLines, listFiles, readBinaryLayered, L0_READONLY_ERROR, isPrivateReserved } from './files';
 import type { SystemLayer } from './system-layer';
@@ -697,6 +699,217 @@ export const TOOLS: ToolManifest[] = [
       shortcut.pinned = args.pinned;
       writeLayout(ctx.dataDir, layout, currentTileRegistry(), currentApplicationRegistry());
       return `shortcut ${shortcut.id} (${shortcut.app}) is now ${shortcut.pinned ? 'pinned' : 'unpinned'}.`;
+    },
+  },
+  // ---- Space surface/layout tools (Constellation OS Item 4) ----
+  // Reads are safe; every Space mutation is GATED and versioned through the
+  // SpacesStore. Spaces are disposable workspaces — Desktop is not a Space
+  // and has no delete verb anywhere. Surfaces use the schema-v2 model
+  // (app / module-widget / space-native-widget) over Canvas, Focus, Tiling.
+  {
+    name: 'space_get',
+    description: 'Read Spaces: with no space argument, list every Space plus the surface catalog (loaded applications, module widgets, instance rules); with a space, return its versioned surface/layout model (surfaces, mode, focused surface, per-mode placements) and its widget records. Safe.',
+    parameters: {
+      type: 'object',
+      properties: { space: { type: 'string', description: 'Space id (optional; omit to list all spaces)' } },
+    },
+    risk: 'safe',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const store = new SpacesStore(ctx.dataDir, { modules: () => getActiveHost()?.listModules() ?? [] });
+      const modules = getActiveHost()?.listModules() ?? [];
+      const catalog = {
+        applications: modules.filter((m) => m.status === 'loaded' && m.shell?.application).map((m) => ({ id: m.id, title: m.title, icon: m.icon, instances: m.instances })),
+        widgets: modules.flatMap((m) => m.status === 'loaded' ? m.widgets.map((w) => ({ type: `${m.id}:${w.id}`, owner: m.id, widget: w.id, title: w.title, multiple: w.multiple, instances: m.instances })) : []),
+      };
+      const id = typeof args.space === 'string' ? args.space : '';
+      if (!id) return JSON.stringify({ spaces: store.list(), catalog }, null, 2);
+      try {
+        const space = store.read(id);
+        if (!space) throw new Error(`space not found: "${id}"`);
+        return JSON.stringify({ space, catalog }, null, 2);
+      } catch (err) {
+        throw new Error(err instanceof Error ? err.message : 'space read failed');
+      }
+    },
+  },
+  {
+    name: 'space_create',
+    description: 'Create a new Space (a disposable workspace, not the Desktop). Applies a surface/layout model from the start: Canvas mode with an empty surface list. GATED: creating a Space changes the user\'s private layer.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Space id ([a-z0-9-_], starts alphanumeric)' },
+        title: { type: 'string', description: 'Display title' },
+        icon: { type: 'string', description: 'Material Symbols icon name (optional)' },
+        color: { type: 'string', description: 'Accent color #hex (optional)' },
+        instructions: { type: 'string', description: 'Standing agent instructions for this Space (optional)' },
+      },
+      required: ['id'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const id = str(args.id);
+      if (!SPACE_ID_RE.test(id)) throw new Error(`space id invalid: "${id}"`);
+      const store = new SpacesStore(ctx.dataDir, { modules: () => getActiveHost()?.listModules() ?? [] });
+      const opts: { icon?: string; color?: string; instructions?: string } = {};
+      if (typeof args.icon === 'string' && args.icon) opts.icon = args.icon;
+      if (typeof args.color === 'string' && args.color) opts.color = args.color;
+      if (typeof args.instructions === 'string') opts.instructions = args.instructions;
+      const space = store.create(id, typeof args.title === 'string' && args.title ? args.title : id, opts);
+      return `created space ${space.id} "${space.title}" (mode ${space.mode}, ${space.surfaces.length} surfaces). Open it at #/m/_core/spaces?space=${space.id}.`;
+    },
+  },
+  {
+    name: 'space_add_surface',
+    description: 'Add or update a surface instance in a Space. Kinds: app (full app module owner "<author>/<name>"), module-widget (owner + widget id from a module\'s widgets declaration), or space-native-widget (owner "space", requires the widget file to exist). Singleton declarations are refused when an instance already exists; multi instances must use distinct instance ids. Optional per-mode placement, presentation and config. GATED: changing a Space layout needs user approval.',
+    parameters: {
+      type: 'object',
+      properties: {
+        space: { type: 'string' },
+        kind: { type: 'string', enum: ['app', 'module-widget', 'space-native-widget'] },
+        owner: { type: 'string', description: 'Module id (<author>/<name>) or "space" for a native widget' },
+        instance: { type: 'string', description: 'Stable surface instance id (optional; generated from widget/owner when omitted)' },
+        widget: { type: 'string', description: 'Module widget id (required for kind module-widget)' },
+        config: { type: 'object', description: 'Per-instance configuration object (optional)' },
+        presentation: { type: 'object', description: '{ title?, minimized? } (optional)' },
+        placement: { type: 'object', description: '{ canvas?, focus?, tiling? } placements (optional)' },
+      },
+      required: ['space', 'kind', 'owner'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const store = new SpacesStore(ctx.dataDir, { modules: () => getActiveHost()?.listModules() ?? [] });
+      const spaceId = str(args.space);
+      const space = store.read(spaceId);
+      if (!space) throw new Error(`space not found: "${spaceId}"`);
+      const kind = str(args.kind);
+      if (kind !== 'app' && kind !== 'module-widget' && kind !== 'space-native-widget') throw new Error('kind must be app|module-widget|space-native-widget');
+      const owner = str(args.owner);
+      const widget = str(args.widget);
+      let instance = str(args.instance);
+      if (instance) {
+        if (!/^[a-z0-9][a-z0-9-_]*$/.test(instance)) throw new Error(`surface instance id invalid: "${instance}"`);
+      } else {
+        const base = (kind === 'module-widget' ? `${widget || 'widget'}-${owner.split('/').pop() ?? 'mod'}` : owner === 'space' ? 'widget' : owner.split('/').pop() ?? 'surface')
+          .toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || 'surface';
+        instance = base;
+        for (let n = 2; space.surfaces.some((s) => s.instance === instance); n++) instance = `${base}-${n}`;
+      }
+      const surface: Record<string, unknown> = { instance, owner, kind };
+      if (kind === 'module-widget') {
+        if (!widget) throw new Error('widget required for kind module-widget');
+        surface.widgetId = widget;
+      }
+      if (args.config !== undefined) {
+        if (typeof args.config !== 'object' || args.config === null || Array.isArray(args.config)) throw new Error('config must be an object');
+        surface.config = args.config;
+      }
+      if (args.presentation !== undefined) {
+        if (typeof args.presentation !== 'object' || args.presentation === null || Array.isArray(args.presentation)) throw new Error('presentation must be an object');
+        surface.presentation = args.presentation;
+      }
+      if (args.placement !== undefined) {
+        if (typeof args.placement !== 'object' || args.placement === null || Array.isArray(args.placement)) throw new Error('placement must be an object');
+        const existing = space.surfaces.find((s) => s.instance === instance);
+        surface.placement = { ...(existing?.placement ?? {}), ...(args.placement as Record<string, unknown>) };
+      }
+      const err = validateSpaceSurface(surface);
+      if (err) throw new Error(err);
+      const next = store.upsertSurface(spaceId, surface);
+      if (!next) throw new Error(`space not found: "${spaceId}"`);
+      return `placed surface ${instance} (${kind} ${owner}${widget ? `:${widget}` : ''}) in space ${spaceId}; the space now has ${next.surfaces.length} surfaces.`;
+    },
+  },
+  {
+    name: 'space_remove_surface',
+    description: 'Remove one surface instance from a Space. Native widget surfaces also delete their widget file; module app/widget surfaces only remove the placement. Sibling instances are untouched. GATED.',
+    parameters: { type: 'object', properties: { space: { type: 'string' }, instance: { type: 'string' } }, required: ['space', 'instance'] },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const store = new SpacesStore(ctx.dataDir, { modules: () => getActiveHost()?.listModules() ?? [] });
+      const spaceId = str(args.space);
+      const instance = str(args.instance);
+      const next = store.removeSurface(spaceId, instance);
+      if (!next) throw new Error(`no surface "${instance}" in space "${spaceId}"`);
+      return `removed surface ${instance} from space ${spaceId}; the space now has ${next.surfaces.length} surfaces.`;
+    },
+  },
+  {
+    name: 'space_set_mode',
+    description: 'Switch a Space between Canvas, Focus, and Tiling layout modes over the same surface instances. Optionally set the focused surface. Per-mode placements of every surface are preserved unchanged. GATED.',
+    parameters: {
+      type: 'object',
+      properties: {
+        space: { type: 'string' },
+        mode: { type: 'string', enum: ['canvas', 'focus', 'tiling'] },
+        focused: { type: 'string', description: 'Surface instance to focus (optional)' },
+      },
+      required: ['space', 'mode'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const store = new SpacesStore(ctx.dataDir, { modules: () => getActiveHost()?.listModules() ?? [] });
+      const spaceId = str(args.space);
+      const focusedArg = typeof args.focused === 'string' ? args.focused : undefined;
+      const next = store.setMode(spaceId, str(args.mode), focusedArg);
+      if (!next) throw new Error(`space not found: "${spaceId}"`);
+      return `space ${spaceId} is now in ${next.mode} mode${next.focused ? ` (focused: ${next.focused})` : ''}.`;
+    },
+  },
+  {
+    name: 'space_focus',
+    description: 'Set the focused surface of a Space to an existing surface instance (or clear it with an empty string). Does not change Canvas placements. GATED.',
+    parameters: { type: 'object', properties: { space: { type: 'string' }, instance: { type: 'string', description: 'Surface instance id; empty to clear' } }, required: ['space', 'instance'] },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const store = new SpacesStore(ctx.dataDir, { modules: () => getActiveHost()?.listModules() ?? [] });
+      const spaceId = str(args.space);
+      const instance = str(args.instance);
+      const next = store.setFocused(spaceId, instance || null);
+      if (!next) throw new Error(`space not found: "${spaceId}"`);
+      return next.focused ? `space ${spaceId} focused on ${next.focused}.` : `space ${spaceId} has no focused surface.`;
+    },
+  },
+  {
+    name: 'space_set_placement',
+    description: 'Set one surface\'s placement for one mode (canvas, focus, or tiling). Only that mode\'s placement changes; the other modes and every other surface keep their saved placements. GATED.',
+    parameters: {
+      type: 'object',
+      properties: {
+        space: { type: 'string' },
+        instance: { type: 'string' },
+        mode: { type: 'string', enum: ['canvas', 'focus', 'tiling'] },
+        placement: { type: 'object', description: 'Mode placement: canvas { position?, size?, minimized? }, focus { order? }, tiling { slot?, span? }' },
+      },
+      required: ['space', 'instance', 'mode', 'placement'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const store = new SpacesStore(ctx.dataDir, { modules: () => getActiveHost()?.listModules() ?? [] });
+      const spaceId = str(args.space);
+      const instance = str(args.instance);
+      const mode = str(args.mode);
+      if (mode !== 'canvas' && mode !== 'focus' && mode !== 'tiling') throw new Error('mode must be canvas|focus|tiling');
+      if (typeof args.placement !== 'object' || args.placement === null || Array.isArray(args.placement)) throw new Error('placement must be an object');
+      const space = store.read(spaceId);
+      if (!space) throw new Error(`space not found: "${spaceId}"`);
+      const existing = space.surfaces.find((s) => s.instance === instance);
+      if (!existing) throw new Error(`no surface "${instance}" in space "${spaceId}"`);
+      const placement = { ...(existing.placement ?? {}) } as Record<string, unknown>;
+      placement[mode] = args.placement;
+      const updated: SpaceSurface = { ...existing, placement: placement as SpaceSurface['placement'] };
+      const err = validateSpaceSurface(updated);
+      if (err) throw new Error(err);
+      const next = store.upsertSurface(spaceId, updated);
+      if (!next) throw new Error(`space not found: "${spaceId}"`);
+      return `surface ${instance} placement for ${mode} updated in space ${spaceId}.`;
     },
   },
 ];

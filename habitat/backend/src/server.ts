@@ -12,7 +12,7 @@ import { buildPrefix, assembleMessages, IDENTITY_V1, ChatMessage } from './prefi
 import { TrailRecord, TurnEvent, ModelCallFacts, TrailStep } from './types';
 import { runTurn, compactHistory, fixedPromptEstimate } from './engine';
 import { CORE_COMMANDS, commandForChat } from './commands';
-import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
+import { SpacesStore, SPACE_ID_RE, ensureStarterSpace, validateSpaceYamlSchema } from './spaces';
 import { readLayout, writeLayout, tileRegistry, applicationRegistry, starterLayout, setTileRegistrySource, setApplicationRegistrySource } from './dashboard';
 import { setScaffoldHost } from './scaffold';
 import { seedLayerRail, buildDoxContext } from './dox';
@@ -188,7 +188,7 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
   // rail, seeded once when absent and never overwritten (dox.ts).
   try { seedLayerRail(dataDir); } catch { /* the chain injection reports a missing rail honestly */ }
   const cfg = applyProviderOverride(loadConfig(dataDir), dataDir);
-  const SPACES = new SpacesStore(dataDir);
+  const SPACES = new SpacesStore(dataDir, { modules: () => host.listModules() });
   const MEMORY = new MemoryStore(dataDir);
   const IDENTITY = new IdentityStore(dataDir);
   const SKILLS = new SkillsStore(dataDir);
@@ -958,7 +958,13 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
           const tops = new Set(entries.map((e) => e.name.split('/')[0]));
           if (tops.size !== 1) return json(400, { ok: false, error: 'the archive must contain exactly one space folder' });
           const top = [...tops][0];
-          if (!entries.some((e) => e.name === `${top}/space.yaml`)) return json(400, { ok: false, error: 'no space.yaml in the archive — not a space export' });
+          const yamlEntry = entries.find((e) => e.name === `${top}/space.yaml`);
+          if (!yamlEntry) return json(400, { ok: false, error: 'no space.yaml in the archive — not a space export' });
+          // Import understands legacy and current schemas and refuses a
+          // future schema before any file is written (never silently
+          // downgrade or overwrite an unknown Space record).
+          const schema = validateSpaceYamlSchema(yamlEntry.data.toString('utf8'));
+          if (schema.error) return json(400, { ok: false, error: schema.error });
           let total = 0;
           for (const e of entries) {
             total += e.data.length;
@@ -984,19 +990,62 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
         }
         const spaceMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)$/);
         if (spaceMatch && req.method === 'GET') {
-          const space = SPACES.read(spaceMatch[1]);
-          return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          try {
+            const space = SPACES.read(spaceMatch[1]);
+            return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          } catch (err) { return json(409, { ok: false, error: err instanceof Error ? err.message : 'space schema unreadable' }); }
         }
         if (spaceMatch && req.method === 'DELETE') {
           return SPACES.remove(spaceMatch[1]) ? json(200, { ok: true }) : json(404, { ok: false, error: 'space not found' });
         }
         if (spaceMatch && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { title?: string; instructions?: string; icon?: string; color?: string };
-          let space = null;
-          if (typeof body.title === 'string') space = SPACES.rename(spaceMatch[1], body.title);
-          if (typeof body.instructions === 'string') space = SPACES.setInstructions(spaceMatch[1], body.instructions) ?? space;
-          if (typeof body.icon === 'string' || typeof body.color === 'string') space = SPACES.setMeta(spaceMatch[1], body) ?? space;
-          return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          try {
+            let space = null;
+            if (typeof body.title === 'string') space = SPACES.rename(spaceMatch[1], body.title);
+            if (typeof body.instructions === 'string') space = SPACES.setInstructions(spaceMatch[1], body.instructions) ?? space;
+            if (typeof body.icon === 'string' || typeof body.color === 'string') space = SPACES.setMeta(spaceMatch[1], body) ?? space;
+            return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          } catch (err) { return json(409, { ok: false, error: err instanceof Error ? err.message : 'space write refused' }); }
+        }
+        const modeMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)\/mode$/);
+        if (modeMatch && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { mode?: unknown; focused?: unknown };
+          try {
+            const space = SPACES.setMode(modeMatch[1], body.mode, body.focused);
+            return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'mode write failed' }); }
+        }
+        const focusMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)\/focus$/);
+        if (focusMatch && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { instance?: unknown };
+          try {
+            const space = SPACES.setFocused(focusMatch[1], body.instance ?? null);
+            return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'focus write failed' }); }
+        }
+        const surfaceMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)\/surfaces\/([a-z0-9][a-z0-9-_]*)$/);
+        if (surfaceMatch && req.method === 'DELETE') {
+          try {
+            const space = SPACES.removeSurface(surfaceMatch[1], surfaceMatch[2]);
+            return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'surface or space not found' });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'surface remove failed' }); }
+        }
+        const presentationMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)\/surfaces\/([a-z0-9][a-z0-9-_]*)\/presentation$/);
+        if (presentationMatch && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as Record<string, unknown>;
+          try {
+            const space = SPACES.setSurfacePresentation(presentationMatch[1], presentationMatch[2], body);
+            return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'presentation write failed' }); }
+        }
+        const surfacesMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)\/surfaces$/);
+        if (surfacesMatch && req.method === 'POST') {
+          const body = JSON.parse(await readBody(req)) as { surface?: unknown } & Record<string, unknown>;
+          try {
+            const space = SPACES.upsertSurface(surfacesMatch[1], body.surface ?? body);
+            return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'surface write failed' }); }
         }
         const widgetMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)\/widgets\/([a-z0-9][a-z0-9-_]*)$/);
         if (widgetMatch && req.method === 'POST') {
@@ -1030,8 +1079,10 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
         const layoutMatch = url.pathname.match(/^\/api\/spaces\/([a-z0-9][a-z0-9-_]*)\/layout$/);
         if (layoutMatch && req.method === 'POST') {
           const body = JSON.parse(await readBody(req)) as { layout?: Record<string, { position?: string; size?: string }> };
-          const space = SPACES.setLayout(layoutMatch[1], body.layout ?? {});
-          return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          try {
+            const space = SPACES.setLayout(layoutMatch[1], body.layout ?? {});
+            return space ? json(200, { ok: true, space }) : json(404, { ok: false, error: 'space not found' });
+          } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'layout write failed' }); }
         }
         if (url.pathname === '/api/benches' && req.method === 'GET') {
           return json(200, { ok: true, benches: BENCHES.list() });

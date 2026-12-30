@@ -333,3 +333,146 @@
   font-size: 0.85rem; font-weight: 600;
 }
 .spaces-new-space-btn x-icon { font-size: 1.05rem; }
+
+/* ---- Constellation OS Item 4: modes, panes, overview, picker -------- */
+.spaces-view-root {
+  --spaces-managed-gap: 0.75rem;
+  display: flex; flex-direction: column;
+}
+.spaces-canvas, .spaces-focus-layer, .spaces-tiling-layer, .spaces-overview {
+  flex: 1 1 auto; min-height: 0; position: relative;
+}
+.spaces-focus-layer, .spaces-tiling-layer { padding: var(--spaces-managed-gap); overflow: auto; }
+.spaces-focus-layer[hidden], .spaces-tiling-layer[hidden], .spaces-overview[hidden], .spaces-canvas[hidden] { display: none; }
+
+/* Floating toolbar: workspace switching, mode switching, overview. */
+.spaces-toolbar {
+  position: absolute; top: 0.5rem; left: 50%; transform: translateX(-50%);
+  z-index: 6; display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;
+  justify-content: center; padding: 0.3rem 0.4rem; border-radius: 999px;
+  background: rgba(12, 21, 36, 0.82); border: 1px solid rgba(148, 167, 201, 0.16);
+  backdrop-filter: blur(14px) saturate(1.08); -webkit-backdrop-filter: blur(14px) saturate(1.08);
+  max-width: calc(100% - 1rem);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.spaces-toolbar-group { display: inline-flex; align-items: center; gap: 2px; }
+.spaces-toolbar-label { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; color: var(--color-text-secondary); }
+.spaces-workspace-select {
+  appearance: none; border: 1px solid rgba(148, 167, 201, 0.2); background: rgba(20, 33, 54, 0.8);
+  color: var(--color-text-primary); border-radius: 999px; padding: 0.3rem 1.4rem 0.3rem 0.65rem; font-size: 0.8rem;
+  cursor: pointer;
+}
+.spaces-toolbar-btn {
+  appearance: none; border: 0; background: transparent; color: rgba(232, 240, 255, 0.72);
+  display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.34rem 0.6rem;
+  border-radius: 999px; font-size: 0.8rem; cursor: pointer; white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+.spaces-toolbar-btn:hover { background: rgba(255, 255, 255, 0.07); color: var(--color-text-primary); }
+.spaces-toolbar-btn.is-active {
+  background: rgba(148, 188, 255, 0.18); color: #eaf2ff;
+  box-shadow: inset 0 0 0 1px rgba(148, 188, 255, 0.35);
+}
+.spaces-toolbar-btn x-icon { font-size: 1rem; }
+.spaces-toolbar-note { font-size: 0.7rem; color: var(--color-text-secondary); padding-left: 0.25rem; }
+
+/* Hyprland-inspired pane treatment: active pane gets an accent ring and
+   gentle lift; managed gaps between tiling panes; restrained motion. */
+.spaces-pane {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  border-radius: 16px; overflow: hidden; background: rgba(14, 24, 41, 0.9);
+  border: 1px solid rgba(148, 167, 201, 0.14);
+  transition: border-color 160ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+.spaces-pane.is-active {
+  border-color: rgba(148, 188, 255, 0.72);
+  box-shadow: 0 0 0 1px rgba(148, 188, 255, 0.42), 0 10px 34px rgba(0, 0, 0, 0.32);
+}
+.spaces-pane-head {
+  display: flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.55rem;
+  border-bottom: 1px solid rgba(168, 186, 219, 0.1); background: rgba(16, 27, 45, 0.82);
+  min-height: 2.35rem; flex: 0 0 auto;
+}
+.spaces-pane-title { font-size: 0.86rem; font-weight: 500; color: rgba(242, 247, 255, 0.86); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spaces-pane-kind { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; color: rgba(184, 199, 226, 0.55); }
+.spaces-pane-actions { display: inline-flex; align-items: center; gap: 1px; margin-left: auto; }
+.spaces-pane-body { flex: 1 1 auto; min-height: 0; padding: 0.65rem 0.85rem; overflow: auto; }
+.spaces-pane-render-target { width: 100%; height: 100%; min-height: 0; overflow: auto; color: var(--color-text-secondary); font-size: 0.94rem; line-height: 1.68; }
+.spaces-pane.is-error { border-color: rgba(255, 141, 152, 0.34); }
+
+.spaces-focus-layer { display: flex; flex-direction: column; gap: var(--spaces-managed-gap); }
+.spaces-focus-rail { display: flex; gap: 0.25rem; flex-wrap: wrap; flex: 0 0 auto; }
+.spaces-focus-tab {
+  appearance: none; border: 1px solid rgba(148, 167, 201, 0.16); background: rgba(14, 24, 41, 0.72);
+  color: rgba(232, 240, 255, 0.7); border-radius: 999px; padding: 0.26rem 0.7rem; font-size: 0.78rem; cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.spaces-focus-tab.is-active { border-color: rgba(148, 188, 255, 0.65); color: #eef4ff; background: rgba(148, 188, 255, 0.16); }
+.spaces-focus-layer > .spaces-pane { flex: 1 1 auto; min-height: 0; }
+
+.spaces-tiling-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+  grid-auto-rows: minmax(16rem, 1fr); gap: var(--spaces-managed-gap); height: 100%; align-content: stretch;
+}
+.spaces-tiling-grid > .spaces-pane { min-height: 16rem; }
+.spaces-pane[data-tiling-span="2"] { grid-column: span 2; }
+.spaces-pane[data-tiling-span="3"] { grid-column: span 3; }
+.spaces-pane[data-tiling-span="4"] { grid-column: 1 / -1; }
+
+/* Mobile / narrow: deliberate Focus (stacked) fallback. */
+.spaces-focus-layer.is-stacked { display: flex; flex-direction: column; gap: var(--spaces-managed-gap); }
+.spaces-focus-layer.is-stacked .spaces-pane { min-height: 18rem; }
+.spaces-mobile-fallback-note { margin: 0; font-size: 0.78rem; color: var(--color-text-secondary); }
+
+/* Active pane treatment inside the Canvas too. */
+.spaces-widget-card.is-active { border-color: rgba(148, 188, 255, 0.62); box-shadow: 0 0 0 1px rgba(148, 188, 255, 0.35); }
+
+/* Overview overlay: Desktop is protected, Spaces are deletable. */
+.spaces-overview { position: absolute; inset: 0; z-index: 7; background: rgba(7, 13, 24, 0.78); backdrop-filter: blur(10px); display: grid; place-items: center; padding: 1rem; }
+.spaces-overview-panel { width: min(56rem, 100%); max-height: 100%; overflow: auto; border-radius: 20px; padding: 1rem; background: rgba(14, 24, 41, 0.96); border: 1px solid rgba(148, 167, 201, 0.18); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45); }
+.spaces-overview-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }
+.spaces-overview-head h2 { margin: 0; font-size: 1.05rem; }
+.spaces-overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.75rem; }
+.spaces-overview-card { display: flex; flex-direction: column; gap: 0.4rem; padding: 0.85rem; border-radius: 14px; background: rgba(18, 31, 51, 0.85); border: 1px solid rgba(148, 167, 201, 0.16); }
+.spaces-overview-card > span { font-size: 0.78rem; color: var(--color-text-secondary); }
+.spaces-overview-card.is-protected { border-style: dashed; }
+.spaces-overview-delete.is-armed { background: rgba(255, 110, 120, 0.24); color: #ffd9dc; }
+
+/* Surface picker (apps + module widgets + native note). */
+.spaces-surface-picker {
+  position: absolute; z-index: 8; right: 1rem; bottom: 4.2rem; width: min(26rem, calc(100% - 2rem));
+  max-height: min(70vh, 34rem); overflow: auto; padding: 0.75rem; border-radius: 18px;
+  background: rgba(12, 21, 36, 0.97); border: 1px solid rgba(148, 167, 201, 0.2);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.48); display: flex; flex-direction: column; gap: 0.6rem;
+}
+.spaces-surface-picker-head { display: flex; align-items: center; justify-content: space-between; }
+.spaces-surface-picker-section { display: flex; flex-direction: column; gap: 0.3rem; }
+.spaces-surface-picker-section h3 { margin: 0; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-text-secondary); }
+.spaces-surface-picker-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem; border-radius: 10px; background: rgba(20, 33, 54, 0.6); }
+.spaces-surface-picker-icon x-icon { font-size: 1.1rem; color: var(--color-ice); }
+.spaces-surface-picker-copy { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.spaces-surface-picker-copy strong { font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spaces-surface-picker-copy span { font-size: 0.7rem; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spaces-surface-picker-actions { display: inline-flex; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
+.spaces-surface-picker-actions .spaces-toolbar-btn { padding: 0.25rem 0.45rem; font-size: 0.72rem; }
+
+/* Surfaces mounted inside panes/cards use the same module CSS root. */
+.spaces-module-widget-slot, .spaces-module-widget-slot > * { width: 100%; height: 100%; min-height: 0; overflow: auto; }
+.spaces-surface-error { color: #ffb9c0; gap: 0.2rem; }
+.spaces-surface-error strong { font-size: 0.82rem; }
+.spaces-surface-error span { font-size: 0.72rem; opacity: 0.8; }
+
+/* Restrained transitions; reduced motion turns them off entirely. */
+@keyframes spaces-pane-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.spaces-focus-layer .spaces-pane, .spaces-tiling-grid .spaces-pane { animation: spaces-pane-in 160ms ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .spaces-canvas.spaces-grid-enter .spaces-widget-card,
+  .spaces-focus-layer .spaces-pane, .spaces-tiling-grid .spaces-pane { animation: none !important; }
+  .spaces-widget-card, .spaces-pane, .spaces-toolbar, .spaces-focus-tab, .spaces-toolbar-btn { transition: none !important; }
+}
+@media (max-width: 720px) {
+  .spaces-toolbar { position: static; transform: none; margin: 0.25rem auto; max-width: calc(100% - 0.5rem); }
+  .spaces-view-root { height: auto; min-height: calc(100dvh - var(--router-shell-start-clearance) - 3.5rem); }
+  .spaces-focus-layer.is-stacked .spaces-pane { min-height: 60dvh; }
+  .spaces-surface-picker { right: 0.5rem; left: 0.5rem; width: auto; }
+}

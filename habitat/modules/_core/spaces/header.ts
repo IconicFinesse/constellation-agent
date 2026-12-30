@@ -16,6 +16,9 @@ interface SpaceFull {
   id: string; title: string; icon: string; color: string; instructions: string;
   widgets: { id: string }[];
   layout: Record<string, { position?: string; size?: string; minimized?: boolean }>;
+  focused?: string | null;
+  mode?: 'canvas' | 'focus' | 'tiling';
+  surfaces?: { instance: string }[];
 }
 
 function iconEl(name: string): HTMLElement {
@@ -38,7 +41,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   function routeSpaceId(): string | null {
     const m = /[?&]space=([a-z0-9][a-z0-9-_]*)/.exec(location.hash);
     if (m) return m[1];
-    try { return localStorage.getItem('ca2-space'); } catch { return null; }
+    try { return host.shell.activeSpace()?.id ?? localStorage.getItem('ca2-space'); } catch { return null; }
   }
 
   // While a space is open, v1's pill carries the space controls
@@ -98,7 +101,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     share.title = 'Copy a link to this space';
     share.append(iconEl('share'), document.createTextNode('Share'));
     share.addEventListener('click', () => {
-      const link = `${location.origin}${location.pathname}#/m/_core/spaces?space=${s.id}`;
+      const params = new URLSearchParams();
+      params.set('space', s.id);
+      if (s.focused) params.set('surface', s.focused);
+      if (s.mode && s.mode !== 'canvas') params.set('mode', s.mode);
+      const link = `${location.origin}${location.pathname}#/m/_core/spaces?${params.toString()}`;
       void navigator.clipboard?.writeText(link)
         .then(() => host.toast('Link to this space copied.', 'success'))
         .catch(() => host.toast('Copy failed — the link is in the address bar when the space is open.', 'error'));
@@ -259,6 +266,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         try {
           await host.api.del(`/api/spaces/${s.id}`);
           try { localStorage.removeItem('ca2-space'); } catch { /* ignore */ }
+          try { host.shell.setActiveSpace(null); } catch { /* older host */ }
           host.toast(`Space "${s.title}" deleted.`, 'success');
           host.navigate('#/');
         } catch (err) { host.toast(`Delete failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error'); }

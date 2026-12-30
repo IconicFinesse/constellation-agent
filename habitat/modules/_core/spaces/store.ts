@@ -2,25 +2,44 @@ import type { ModuleHostApi, ModuleStore } from 'ca:host';
 import { resolveSpaceLayout, findFirstFitWidgetPlacement, positionToToken, sizeToToken, normalizeWidgetSize } from './layout.js';
 import { SPACE_CHANGED_EVENT } from './events.js';
 
-// The spaces canvas (Fidelity Step 5): v1's camera canvas restored.
-// Cards are absolutely-positioned frames computed from the centered
-// logical coordinate system through a camera offset — the layout
-// engine's signed world is the world, not a normalized flow grid.
-// Navigation is the camera: background-drag pan, wheel pan in both
-// axes, and a default framing that centers the content horizontally
-// with its top row under the shell bar. Widget drags and resizes are
-// live (the card follows the pointer; the grid overlay shows the
-// steps), resolving through the ported layout engine on release and
-// persisting to space.yaml. The space's own header (rename, icon/
-// color, instructions, share/rearrange/clear) lives in the shell
-// header's bar_start cluster — see header.ts; this view is canvas-only,
-// as v1's routed spaces page was.
+// Spaces (Constellation OS Item 4): layout-independent application
+// workspaces. Canvas, Focus, and Tiling render the SAME versioned surface
+// instances (schema v2: app / module-widget / space-native-widget). The
+// existing camera Canvas and its layout engine are preserved verbatim;
+// Focus and Tiling mount the same surfaces without touching their module
+// stores or the saved Canvas placements. Hyprland-inspired touches: a
+// clear active-pane treatment, managed gaps, predictable keyboard focus
+// movement (Alt+arrows), workspace switching (Alt+1..9 / toolbar), and
+// restrained transitions with a reduced-motion fallback. Narrow/mobile
+// viewports intentionally fall back to Focus/stacked presentation.
 
 interface WidgetDescriptor { id: string; kind: 'yaml' | 'code'; meta: Record<string, unknown> }
+type SpaceMode = 'canvas' | 'focus' | 'tiling';
+type SurfaceKind = 'app' | 'module-widget' | 'space-native-widget';
+interface CanvasPlacement { position?: string; size?: string; minimized?: boolean }
+interface Surface {
+  instance: string;
+  owner: string;
+  kind: SurfaceKind;
+  widgetId?: string;
+  presentation?: { title?: string; minimized?: boolean };
+  config?: Record<string, unknown>;
+  placement?: { canvas?: CanvasPlacement; focus?: { order?: number }; tiling?: { slot?: number; span?: number } };
+}
 interface SpaceFull {
   id: string; title: string; icon: string; color: string; instructions: string;
   widgets: WidgetDescriptor[];
-  layout: Record<string, { position?: string; size?: string; minimized?: boolean }>;
+  layout: Record<string, CanvasPlacement>;
+  version?: number;
+  mode?: SpaceMode;
+  focused?: string | null;
+  surfaces?: Surface[];
+}
+interface SpaceSummary { id: string; title: string; icon: string; color: string; widgetCount: number; updatedAt: number }
+interface ModuleLite {
+  id: string; title: string; icon: string; status?: string; hasView?: boolean; instances?: 'multi' | 'singleton';
+  shell?: { application?: boolean };
+  widgets?: { id: string; title: string; description?: string; icon?: string; multiple?: boolean }[];
 }
 
 interface Metrics {
@@ -30,10 +49,11 @@ interface Metrics {
 interface Bounds { minCol: number; maxCol: number; minRow: number; maxRow: number }
 
 const MIN_VISIBLE_EDGE = 1; // GRID_CAMERA_MIN_VISIBLE_EDGE_COLS/ROWS in v1
+const MOBILE_BREAKPOINT = 720;
 
 interface WidgetDefinitionShape {
   title?: string;
-  mount(el: HTMLElement, ctx: { host: ModuleHostApi; spaceId: string; widgetId: string }): void | (() => void);
+  mount(el: HTMLElement, ctx: { host: ModuleHostApi; spaceId: string; widgetId: string; instanceId?: string }): void | (() => void);
 }
 
 function iconEl(name: string): HTMLElement {
@@ -45,11 +65,24 @@ function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'widget';
 }
 function clamp(v: number, lo: number, hi: number): number { return Math.min(hi, Math.max(lo, v)); }
+function prefersReducedMotion(): boolean {
+  try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
+}
+function isNarrow(): boolean {
+  try { return window.innerWidth <= MOBILE_BREAKPOINT || window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`).matches; } catch { return window.innerWidth <= MOBILE_BREAKPOINT; }
+}
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let root: HTMLElement | null = null;
   let canvas: HTMLElement | null = null;
+  let focusLayer: HTMLElement | null = null;
+  let tilingLayer: HTMLElement | null = null;
+  let overviewLayer: HTMLElement | null = null;
+  let workspaceSwitch: HTMLElement | null = null;
+  let modeSwitch: HTMLElement | null = null;
   let current: SpaceFull | null = null;
+  let spacesList: SpaceSummary[] = [];
+  let modulesCache: ModuleLite[] | null = null;
   let disposers = new Map<string, (() => void)[]>();
   let cardEls = new Map<string, HTMLElement>();
   let camera = { x: 0, y: 0 };
@@ -57,6 +90,124 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let sizeTokens: Record<string, string> = {};
   let disposed = false;
   let offSpaceChanged: (() => void) | null = null;
+  let picker: HTMLElement | null = null;
+  let overviewOpen = false;
+  let keyHandler: ((e: KeyboardEvent) => void) | null = null;
+
+  /* ---------------- surfaces & placement ---------------- */
+
+  function surfacesOf(space: SpaceFull): Surface[] {
+    if (Array.isArray(space.surfaces) && space.surfaces.length) return space.surfaces;
+    // Fallback for an older window/backend response: derive native surfaces.
+    return space.widgets.map((w) => {
+      const surface: Surface = { instance: w.id, owner: 'space', kind: 'space-native-widget' };
+      const c = space.layout[w.id];
+      if (c) surface.placement = { canvas: { ...c } };
+      return surface;
+    });
+  }
+
+  function nativeDescriptor(id: string): WidgetDescriptor | undefined {
+    return current?.widgets.find((w) => w.id === id);
+  }
+
+  function surfaceTitle(s: Surface): string {
+    if (s.presentation?.title) return s.presentation.title;
+    if (s.kind === 'space-native-widget') {
+      const d = nativeDescriptor(s.instance);
+      if (d && typeof d.meta.name === 'string' && d.meta.name) return d.meta.name;
+      if (d && typeof d.meta.title === 'string' && d.meta.title) return d.meta.title;
+      return s.instance;
+    }
+    const mod = modulesCache?.find((m) => m.id === s.owner);
+    if (s.kind === 'module-widget') {
+      const decl = mod?.widgets?.find((w) => w.id === s.widgetId);
+      return decl?.title || s.widgetId || s.instance;
+    }
+    return mod?.title || s.owner;
+  }
+
+  function surfaceIsMinimized(s: Surface): boolean {
+    return Boolean(s.presentation?.minimized || s.placement?.canvas?.minimized);
+  }
+
+  function orderedSurfaces(space: SpaceFull, mode: SpaceMode | 'stacked'): Surface[] {
+    const list = surfacesOf(space);
+    if (mode === 'focus' || mode === 'stacked') {
+      const ordered = [...list].sort((a, b) => {
+        const ao = a.placement?.focus?.order;
+        const bo = b.placement?.focus?.order;
+        if (ao !== undefined || bo !== undefined) return (ao ?? Number.MAX_SAFE_INTEGER) - (bo ?? Number.MAX_SAFE_INTEGER);
+        return list.indexOf(a) - list.indexOf(b);
+      });
+      if (mode === 'stacked') {
+        const focused = space.focused;
+        if (focused) ordered.sort((a, b) => (a.instance === focused ? -1 : b.instance === focused ? 1 : 0));
+      }
+      return ordered;
+    }
+    if (mode === 'tiling') {
+      return [...list].sort((a, b) => {
+        const ao = a.placement?.tiling?.slot;
+        const bo = b.placement?.tiling?.slot;
+        if (ao !== undefined || bo !== undefined) return (ao ?? Number.MAX_SAFE_INTEGER) - (bo ?? Number.MAX_SAFE_INTEGER);
+        return list.indexOf(a) - list.indexOf(b);
+      });
+    }
+    return list;
+  }
+
+  function effectiveMode(): SpaceMode | 'stacked' {
+    if (!current) return 'canvas';
+    if (isNarrow()) return 'stacked';
+    return current.mode ?? 'canvas';
+  }
+
+  function updateShellContext(surface?: string | null): void {
+    if (!current) { host.shell.setActiveSpace(null); return; }
+    try {
+      host.shell.setActiveSpace({
+        id: current.id,
+        mode: current.mode ?? 'canvas',
+        focused: current.focused ?? null,
+        surface: surface !== undefined ? surface : null,
+      });
+    } catch { /* older host */ }
+    try { localStorage.setItem('ca2-space', current.id); } catch { /* private mode */ }
+  }
+
+  function updateHash(): void {
+    if (overviewOpen) {
+      const want = '#/m/_core/spaces?overview=1';
+      if (location.hash !== want) history.replaceState(null, '', want);
+      return;
+    }
+    if (!current) {
+      if (location.hash.startsWith('#/m/_core/spaces?')) history.replaceState(null, '', '#/m/_core/spaces');
+      return;
+    }
+    const params = new URLSearchParams();
+    params.set('space', current.id);
+    if (current.focused) params.set('surface', current.focused);
+    if ((current.mode ?? 'canvas') !== 'canvas') params.set('mode', current.mode ?? 'canvas');
+    const want = `#/m/_core/spaces?${params.toString()}`;
+    if (location.hash !== want) history.replaceState(null, '', want);
+  }
+
+  function routeSpaceId(): string | null {
+    const m = /[?&]space=([a-z0-9][a-z0-9-_]*)/.exec(location.hash);
+    if (m) return m[1];
+    if (location.hash.startsWith('#/m/_core/spaces')) {
+      try { return localStorage.getItem('ca2-space'); } catch { return null; }
+    }
+    return null;
+  }
+  function routeParam(name: string): string | null {
+    const m = new RegExp(`[?&]${name}=([a-z0-9][a-z0-9-_]*)`).exec(location.hash);
+    return m ? m[1] : null;
+  }
+
+  /* ---------------- camera canvas metrics ---------------- */
 
   function metrics(): Metrics {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -70,28 +221,42 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     };
   }
 
-  function resolveCurrent(space: SpaceFull) {
+  function layoutInputs(space: SpaceFull) {
+    const surfaces = surfacesOf(space);
     const widgetPositions: Record<string, unknown> = {};
     const widgetSizes: Record<string, unknown> = {};
     const minimizedWidgetIds: string[] = [];
-    sizeTokens = {};
-    for (const w of space.widgets) {
-      widgetPositions[w.id] = space.layout[w.id]?.position;
-      widgetSizes[w.id] = space.layout[w.id]?.size;
-      sizeTokens[w.id] = sizeToToken(normalizeWidgetSize(space.layout[w.id]?.size));
-      if (space.layout[w.id]?.minimized) minimizedWidgetIds.push(w.id);
+    for (const s of surfaces) {
+      const canvasPlacement = s.placement?.canvas ?? {};
+      widgetPositions[s.instance] = canvasPlacement.position;
+      widgetSizes[s.instance] = canvasPlacement.size;
+      if (surfaceIsMinimized(s)) minimizedWidgetIds.push(s.instance);
     }
-    return resolveSpaceLayout({ widgetIds: space.widgets.map((w) => w.id), widgetPositions, widgetSizes, minimizedWidgetIds });
+    return { surfaceIds: surfaces.map((s) => s.instance), widgetPositions, widgetSizes, minimizedWidgetIds };
+  }
+
+  function resolveCurrent(space: SpaceFull) {
+    const input = layoutInputs(space);
+    sizeTokens = {};
+    for (const s of surfacesOf(space)) {
+      sizeTokens[s.instance] = sizeToToken(normalizeWidgetSize(s.placement?.canvas?.size));
+    }
+    return resolveSpaceLayout({
+      widgetIds: input.surfaceIds, widgetPositions: input.widgetPositions,
+      widgetSizes: input.widgetSizes, minimizedWidgetIds: input.minimizedWidgetIds,
+    });
   }
 
   function contentBounds(): Bounds | null {
-    if (!layout || !current || !current.widgets.length) return null;
+    if (!layout || !current) return null;
+    const surfaces = surfacesOf(current);
+    if (!surfaces.length) return null;
     const b: Bounds = { minCol: Infinity, maxCol: -Infinity, minRow: Infinity, maxRow: -Infinity };
-    for (const w of current.widgets) {
-      const p = layout.positions[w.id]; const s = layout.renderedSizes[w.id];
-      if (!p || !s) continue;
-      b.minCol = Math.min(b.minCol, p.col); b.maxCol = Math.max(b.maxCol, p.col + s.cols);
-      b.minRow = Math.min(b.minRow, p.row); b.maxRow = Math.max(b.maxRow, p.row + s.rows);
+    for (const s of surfaces) {
+      const p = layout.positions[s.instance]; const sz = layout.renderedSizes[s.instance];
+      if (!p || !sz) continue;
+      b.minCol = Math.min(b.minCol, p.col); b.maxCol = Math.max(b.maxCol, p.col + sz.cols);
+      b.minRow = Math.min(b.minRow, p.row); b.maxRow = Math.max(b.maxRow, p.row + sz.rows);
     }
     return Number.isFinite(b.minCol) ? b : null;
   }
@@ -168,129 +333,316 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
   }
 
-  function disposeWidget(wid: string): void {
-    for (const d of disposers.get(wid) ?? []) { try { d(); } catch { /* a widget's cleanup never breaks the canvas */ } }
-    disposers.delete(wid);
+  /* ---------------- surface lifecycle ---------------- */
+
+  function retireWidgetPanels(): void {
+    if (!root || !root.isConnected) return;
+    // Retires panel stores whose slots left the DOM; never mounts new slots.
+    void host.composeTiles(root).catch(() => { /* failure isolated */ });
   }
+
+  function disposeSurface(instance: string): void {
+    for (const d of disposers.get(instance) ?? []) { try { d(); } catch { /* a widget's cleanup never breaks the canvas */ } }
+    disposers.delete(instance);
+    retireWidgetPanels();
+  }
+
+  function addDisposer(instance: string, fn: () => void): void {
+    disposers.set(instance, [...(disposers.get(instance) ?? []), fn]);
+  }
+
+  function markSurfaceFailure(target: HTMLElement, title: string, message: string): void {
+    target.classList.add('spaces-surface-failed');
+    target.replaceChildren();
+    const box = document.createElement('div');
+    box.className = 'spaces-widget-placeholder spaces-surface-error';
+    const strong = document.createElement('strong');
+    strong.textContent = `Widget failed: ${title}`;
+    const detail = document.createElement('span');
+    detail.textContent = message.slice(0, 180);
+    box.append(strong, detail);
+    target.appendChild(box);
+  }
+
+  async function mountSurfaceBody(s: Surface, target: HTMLElement, titleEl: HTMLElement): Promise<void> {
+    if (!current) return;
+    const space = current;
+    disposeSurface(s.instance);
+    target.replaceChildren();
+    if (s.kind === 'space-native-widget') {
+      const d = nativeDescriptor(s.instance);
+      if (!d) { markSurfaceFailure(target, surfaceTitle(s), 'widget record not found'); return; }
+      if (d.kind === 'code') {
+        const loading = document.createElement('div');
+        loading.className = 'spaces-widget-placeholder';
+        loading.textContent = 'Loading widget...';
+        target.appendChild(loading);
+        try {
+          const mod = await import(`/api/spaces/${space.id}/widgets/${s.instance}/compiled`) as { default?: WidgetDefinitionShape };
+          const def = mod.default;
+          if (!def || typeof def.mount !== 'function') throw new Error('widget has no defineWidget default export');
+          if (disposed || current !== space) return;
+          target.replaceChildren();
+          const cleanup = def.mount(target, { host, spaceId: space.id, widgetId: s.instance, instanceId: s.instance });
+          if (typeof cleanup === 'function') addDisposer(s.instance, cleanup);
+          if (def.title) titleEl.textContent = def.title;
+        } catch (err) {
+          if (disposed) return;
+          markSurfaceFailure(target, surfaceTitle(s), err instanceof Error ? err.message.split('\n')[0] : 'unknown error');
+          target.closest('.spaces-widget-card, .spaces-pane')?.classList.add('is-error');
+        }
+        return;
+      }
+      // YAML widgets: markdown body + optional link (v1's YAML type system).
+      const bodyText = typeof d.meta.body === 'string' ? d.meta.body : '';
+      if (bodyText) target.appendChild(host.markdown.render(bodyText, 'widget'));
+      if (typeof d.meta.link === 'string' && d.meta.link) {
+        const a = document.createElement('a');
+        a.href = d.meta.link; a.target = '_blank'; a.rel = 'noreferrer';
+        a.className = 'spaces-widget-link';
+        a.textContent = bodyText ? 'Open link' : d.meta.link;
+        target.appendChild(a);
+      }
+      if (!bodyText && !d.meta.link) {
+        const p = document.createElement('div');
+        p.className = 'spaces-widget-placeholder';
+        p.textContent = 'Empty widget.';
+        target.appendChild(p);
+      }
+      return;
+    }
+    if (s.kind === 'module-widget') {
+      const slot = document.createElement('div');
+      slot.className = 'spaces-module-widget-slot';
+      slot.setAttribute('data-tile', `${s.owner}:${s.widgetId}`);
+      slot.setAttribute('data-widget-title', surfaceTitle(s));
+      slot.setAttribute('data-widget-instance', s.instance);
+      slot.setAttribute('data-widget-surface', 'space-widget');
+      slot.setAttribute('data-widget-app', s.owner);
+      slot.setAttribute('data-widget-config', JSON.stringify(s.config ?? {}));
+      target.appendChild(slot);
+      addDisposer(s.instance, () => { slot.remove(); });
+      await host.composeTiles(target);
+      return;
+    }
+    // Full app surface: same owner brokered API/URLs/CSS, fresh store and
+    // per-instance SurfaceContext via the validated host seam.
+    const loading = document.createElement('div');
+    loading.className = 'spaces-widget-placeholder';
+    loading.textContent = 'Opening app...';
+    target.appendChild(loading);
+    try {
+      const request: { spaceId: string; instanceId: string; owner: string; kind: 'app'; config?: Record<string, unknown>; title?: string } = {
+        spaceId: space.id, instanceId: s.instance, owner: s.owner, kind: 'app',
+      };
+      if (s.config) request.config = s.config;
+      request.title = surfaceTitle(s);
+      const mounted = await host.shell.mountSurface(target, request);
+      if (disposed || current !== space) { mounted.unmount(); return; }
+      if (!mounted.mounted) {
+        markSurfaceFailure(target, surfaceTitle(s), mounted.error ?? 'app surface failed to mount');
+        target.closest('.spaces-widget-card, .spaces-pane')?.classList.add('is-error');
+        return;
+      }
+      addDisposer(s.instance, mounted.unmount);
+    } catch (err) {
+      if (disposed) return;
+      markSurfaceFailure(target, surfaceTitle(s), err instanceof Error ? err.message.split('\n')[0] : 'app surface failed');
+      target.closest('.spaces-widget-card, .spaces-pane')?.classList.add('is-error');
+    }
+  }
+
+  /* ---------------- persistence ---------------- */
 
   async function persistLayout(out: ReturnType<typeof resolveSpaceLayout>, tokens: Record<string, string>): Promise<void> {
     if (!current) return;
     const space = current;
     const record: Record<string, { position: string; size: string; minimized?: boolean }> = {};
-    for (const w of space.widgets) {
-      const p = out.positions[w.id];
+    for (const s of surfacesOf(space)) {
+      const p = out.positions[s.instance];
       if (!p) continue;
-      record[w.id] = { position: positionToToken(p), size: tokens[w.id] ?? sizeTokens[w.id], ...(out.minimizedMap[w.id] ? { minimized: true } : {}) };
+      record[s.instance] = { position: positionToToken(p), size: tokens[s.instance] ?? sizeTokens[s.instance], ...(out.minimizedMap[s.instance] ? { minimized: true } : {}) };
     }
     const rects = new Map<string, DOMRect>();
     for (const [wid, el] of cardEls) rects.set(wid, el.getBoundingClientRect());
     const res = await host.api.post(`/api/spaces/${space.id}/layout`, { layout: record }) as { space: SpaceFull };
     current = res.space;
     layout = resolveCurrent(current);
-    render(rects);
+    renderMode(rects);
   }
 
   function resolvedWith(patch: Parameters<typeof resolveSpaceLayout>[0]): ReturnType<typeof resolveSpaceLayout> {
     if (!current) throw new Error('no space');
-    const widgetPositions: Record<string, unknown> = {};
-    const widgetSizes: Record<string, unknown> = {};
-    const minimizedWidgetIds: string[] = [];
-    for (const w of current.widgets) {
-      widgetPositions[w.id] = current.layout[w.id]?.position;
-      widgetSizes[w.id] = current.layout[w.id]?.size;
-      if (current.layout[w.id]?.minimized) minimizedWidgetIds.push(w.id);
-    }
-    return resolveSpaceLayout({ widgetIds: current.widgets.map((w) => w.id), widgetPositions, widgetSizes, minimizedWidgetIds, ...patch });
+    const input = layoutInputs(current);
+    return resolveSpaceLayout({
+      widgetIds: input.surfaceIds, widgetPositions: input.widgetPositions,
+      widgetSizes: input.widgetSizes, minimizedWidgetIds: input.minimizedWidgetIds, ...patch,
+    });
   }
 
-  /* ---------------- widget bodies ---------------- */
+  /* ---------------- small surface actions ---------------- */
 
-  function mountBody(w: WidgetDescriptor, target: HTMLElement, titleEl: HTMLElement): void {
+  async function focusSurface(instance: string): Promise<void> {
+    if (!current || current.focused === instance) { renderMode(); return; }
+    try {
+      const res = await host.api.post(`/api/spaces/${current.id}/focus`, { instance }) as { space: SpaceFull };
+      current = res.space;
+      updateHash();
+      updateShellContext(current.focused ?? null);
+      renderMode();
+    } catch (err) {
+      host.toast(`Focus failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
+    }
+  }
+
+  async function setMode(mode: SpaceMode, focused?: string): Promise<void> {
     if (!current) return;
-    const space = current;
-    disposeWidget(w.id);
-    target.replaceChildren();
-    if (w.kind === 'code') {
-      const loading = document.createElement('div');
-      loading.className = 'spaces-widget-placeholder';
-      loading.textContent = 'Loading widget...';
-      target.appendChild(loading);
-      void (async () => {
-        try {
-          const mod = await import(`/api/spaces/${space.id}/widgets/${w.id}/compiled`) as { default?: WidgetDefinitionShape };
-          const def = mod.default;
-          if (!def || typeof def.mount !== 'function') throw new Error('widget has no defineWidget default export');
-          if (disposed || current !== space) return;
-          target.replaceChildren();
-          const cleanup = def.mount(target, { host, spaceId: space.id, widgetId: w.id });
-          if (typeof cleanup === 'function') disposers.set(w.id, [cleanup]);
-          if (def.title) titleEl.textContent = def.title;
-        } catch (err) {
-          if (disposed) return;
-          target.replaceChildren();
-          const card = target.closest('.spaces-widget-card');
-          card?.classList.add('is-error');
-          const flag = document.createElement('div');
-          flag.className = 'spaces-widget-placeholder';
-          flag.textContent = `Widget failed to load — ${err instanceof Error ? err.message.split('\n')[0] : 'unknown error'}`;
-          target.appendChild(flag);
-        }
-      })();
-      return;
-    }
-    // YAML widgets: the body is markdown content (v1's widget type
-    // system), with an optional link row. Arbitrary renderer functions
-    // were v1's YAML form; in 2.0 that power is what code widgets are.
-    const bodyText = typeof w.meta.body === 'string' ? w.meta.body : '';
-    if (bodyText) target.appendChild(host.markdown.render(bodyText, 'widget'));
-    if (typeof w.meta.link === 'string' && w.meta.link) {
-      const a = document.createElement('a');
-      a.href = w.meta.link; a.target = '_blank'; a.rel = 'noreferrer';
-      a.className = 'spaces-widget-link';
-      a.textContent = bodyText ? 'Open link' : w.meta.link;
-      target.appendChild(a);
-    }
-    if (!bodyText && !w.meta.link) {
-      const p = document.createElement('div');
-      p.className = 'spaces-widget-placeholder';
-      p.textContent = 'Empty widget.';
-      target.appendChild(p);
+    try {
+      const body: { mode: SpaceMode; focused?: string } = { mode };
+      if (focused) body.focused = focused;
+      const res = await host.api.post(`/api/spaces/${current.id}/mode`, body) as { space: SpaceFull };
+      current = res.space;
+      updateHash();
+      updateShellContext(current.focused ?? null);
+      renderMode();
+    } catch (err) {
+      host.toast(`Mode change failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
     }
   }
 
-  /* ---------------- cards ---------------- */
+  async function setSurfaceMinimized(s: Surface, minimized: boolean): Promise<void> {
+    if (!current) return;
+    try {
+      const res = await host.api.post(`/api/spaces/${current.id}/surfaces/${s.instance}/presentation`, { minimized }) as { space: SpaceFull };
+      current = res.space;
+      renderMode();
+    } catch (err) {
+      host.toast(`Minimize failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
+    }
+  }
 
-  function buildCard(w: WidgetDescriptor): HTMLElement {
-    const space = current as SpaceFull;
-    const minimized = Boolean(layout?.minimizedMap[w.id]);
+  async function removeSurface(s: Surface): Promise<void> {
+    if (!current) return;
+    const title = surfaceTitle(s);
+    try {
+      await host.api.del(`/api/spaces/${current.id}/surfaces/${s.instance}`);
+      disposeSurface(s.instance);
+      const fresh = (await host.api.get(`/api/spaces/${current.id}`) as { space: SpaceFull }).space;
+      current = fresh;
+      layout = resolveCurrent(fresh);
+      updateHash();
+      updateShellContext(current.focused ?? null);
+      renderMode();
+      host.toast(`Removed "${title}".`, 'success');
+    } catch (err) {
+      host.toast(`Remove failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
+    }
+  }
+
+  function openFullApp(s: Surface): void {
+    if (s.kind === 'space-native-widget') return;
+    void host.shell.openApp(s.owner).then((ok) => {
+      if (!ok) host.navigate(`#/m/${encodeURIComponent(s.owner.split('/')[0] ?? '')}/${encodeURIComponent(s.owner.split('/')[1] ?? '')}`);
+    }).catch(() => host.navigate('#/m/_core/spaces'));
+  }
+
+  async function openSurfaceBeside(s: Surface): Promise<void> {
+    if (!current) return;
+    const existingSlots = surfacesOf(current).map((x) => x.placement?.tiling?.slot ?? 0);
+    const nextSlot = existingSlots.length ? Math.max(...existingSlots) + 1 : 0;
+    try {
+      await host.api.post(`/api/spaces/${current.id}/surfaces`, {
+        surface: {
+          instance: s.instance, owner: s.owner, kind: s.kind,
+          ...(s.widgetId ? { widgetId: s.widgetId } : {}),
+          ...(s.config ? { config: s.config } : {}),
+          ...(s.presentation ? { presentation: s.presentation } : {}),
+          placement: { ...(s.placement ?? {}), tiling: { slot: nextSlot } },
+        },
+      });
+      const res = await host.api.post(`/api/spaces/${current.id}/mode`, { mode: 'tiling', focused: s.instance }) as { space: SpaceFull };
+      current = res.space;
+      layout = resolveCurrent(current);
+      updateHash();
+      updateShellContext(current.focused ?? null);
+      renderMode();
+    } catch (err) {
+      host.toast(`Open beside failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
+    }
+  }
+
+  async function openInNewSpace(owner: string, kind: SurfaceKind, widgetId?: string, title?: string): Promise<void> {
+    try {
+      const base = slug(title || widgetId || owner.split('/').pop() || 'space');
+      const existing = (await host.api.get('/api/spaces') as { spaces: SpaceSummary[] }).spaces.map((s) => s.id);
+      let id = base;
+      for (let n = 2; existing.includes(id); n += 1) id = `${base}-${n}`;
+      await host.api.post('/api/spaces', { id, title: title || widgetId || owner.split('/').pop() || id });
+      const surface: Record<string, unknown> = { instance: widgetId || owner.split('/').pop() || 'surface', owner, kind };
+      if (kind === 'module-widget' && widgetId) surface.widgetId = widgetId;
+      await host.api.post(`/api/spaces/${id}/surfaces`, { surface });
+      await host.api.post(`/api/spaces/${id}/mode`, { mode: 'focus', focused: surface.instance });
+      const target = `#/m/_core/spaces?space=${id}&surface=${encodeURIComponent(String(surface.instance))}&mode=focus`;
+      if (location.hash === target) { await openSpace(id); } else { location.hash = target; }
+    } catch (err) {
+      host.toast(`New Space failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
+    }
+  }
+
+  /* ---------------- cards (Canvas) ---------------- */
+
+  function paneActions(s: Surface, light: boolean): HTMLElement {
+    const actions = document.createElement('div');
+    actions.className = 'spaces-pane-actions';
+    const mk = (icon: string, title: string, run: () => void): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'spaces-widget-control-button'; b.title = title;
+      b.appendChild(iconEl(icon));
+      b.addEventListener('click', (e) => { e.stopPropagation(); run(); });
+      actions.appendChild(b);
+      return b;
+    };
+    mk('center_focus_strong', 'Focus this surface', () => { void focusSurface(s.instance); });
+    if (s.kind !== 'space-native-widget') mk('open_in_new', 'Open full app', () => openFullApp(s));
+    if (!light) {
+      mk('splitscreen', 'Open beside', () => { void openSurfaceBeside(s); });
+      mk('launch', 'Open in a new Space', () => {
+        if (s.kind === 'space-native-widget') {
+          void openInNewSpace('space', s.kind, s.instance, surfaceTitle(s));
+        } else {
+          void openInNewSpace(s.owner, s.kind, s.widgetId, surfaceTitle(s));
+        }
+      });
+    }
+    return actions;
+  }
+
+  function buildCanvasCard(s: Surface): HTMLElement {
+    const minimized = Boolean(layout?.minimizedMap[s.instance]);
+    const focused = current?.focused === s.instance;
     const card = document.createElement('article');
-    card.className = `spaces-widget-card${minimized ? ' is-minimized' : ''}`;
-    card.dataset.widgetId = w.id;
+    card.className = `spaces-widget-card${minimized ? ' is-minimized' : ''}${focused ? ' is-active' : ''}`;
+    card.dataset.widgetId = s.instance;
+    card.dataset.surfaceKind = s.kind;
 
     const controls = document.createElement('div');
     controls.className = 'spaces-widget-card-controls';
     const reloadBtn = document.createElement('button');
-    reloadBtn.type = 'button';
-    reloadBtn.className = 'spaces-widget-control-button';
-    reloadBtn.title = 'Reload widget';
+    reloadBtn.type = 'button'; reloadBtn.className = 'spaces-widget-control-button'; reloadBtn.title = 'Reload widget';
     reloadBtn.appendChild(iconEl('refresh'));
     const titleEl = document.createElement('span');
     titleEl.className = 'spaces-widget-card-title';
-    const metaName = typeof w.meta.name === 'string' ? w.meta.name : (typeof w.meta.title === 'string' ? w.meta.title : '');
-    titleEl.textContent = metaName || w.id;
+    titleEl.textContent = surfaceTitle(s);
     const spacer = document.createElement('span');
     spacer.className = 'spaces-widget-controls-spacer';
     const minBtn = document.createElement('button');
-    minBtn.type = 'button';
-    minBtn.className = 'spaces-widget-control-button';
+    minBtn.type = 'button'; minBtn.className = 'spaces-widget-control-button';
     minBtn.title = minimized ? 'Restore widget' : 'Minimize widget';
     minBtn.appendChild(iconEl(minimized ? 'add' : 'remove'));
     const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'spaces-widget-control-button';
-    closeBtn.title = 'Remove widget';
+    closeBtn.type = 'button'; closeBtn.className = 'spaces-widget-control-button'; closeBtn.title = 'Remove widget';
     closeBtn.appendChild(iconEl('close'));
-    controls.append(reloadBtn, titleEl, spacer, minBtn, closeBtn);
+    controls.append(reloadBtn, titleEl, paneActions(s, true), spacer, minBtn, closeBtn);
 
     const body = document.createElement('div');
     body.className = 'spaces-widget-card-body';
@@ -303,44 +655,31 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     handle.title = 'Resize widget';
 
     card.append(controls, body, handle);
-    mountBody(w, target, titleEl);
+    void mountSurfaceBody(s, target, titleEl);
 
-    reloadBtn.addEventListener('click', (e) => { e.stopPropagation(); mountBody(w, target, titleEl); });
+    reloadBtn.addEventListener('click', (e) => { e.stopPropagation(); void mountSurfaceBody(s, target, titleEl); });
     minBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const out = resolvedWith({ anchorWidgetId: w.id, anchorMinimized: !minimized });
+      const out = resolvedWith({ anchorWidgetId: s.instance, anchorMinimized: !minimized });
       void persistLayout(out, { ...sizeTokens });
     });
-    closeBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      void (async () => {
-        try {
-          await host.api.del(`/api/spaces/${space.id}/widgets/${w.id}`);
-          disposeWidget(w.id);
-          const fresh = (await host.api.get(`/api/spaces/${space.id}`) as { space: SpaceFull }).space;
-          current = fresh;
-          layout = resolveCurrent(fresh);
-          render();
-          host.toast(`Removed "${titleEl.textContent}".`, 'success');
-        } catch (err) {
-          host.toast(`Remove failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
-        }
-      })();
+    closeBtn.addEventListener('click', (e) => { e.stopPropagation(); void removeSurface(s); });
+    card.addEventListener('dblclick', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      void focusSurface(s.instance);
     });
 
-    // Live drag by the control bar (buttons fenced off above by their
-    // own handlers + the target check here).
     controls.addEventListener('pointerdown', (down) => {
       if (down.button !== 0) return;
       if ((down.target as HTMLElement).closest('button')) return;
       down.preventDefault();
-      beginMove(w.id, card, down);
+      beginMove(s.instance, card, down);
     });
     handle.addEventListener('pointerdown', (down) => {
       if (down.button !== 0) return;
       down.preventDefault();
       down.stopPropagation();
-      beginResize(w.id, card, down);
+      beginResize(s.instance, card, down);
     });
     return card;
   }
@@ -355,7 +694,6 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     card.classList.add('is-layout-active');
     canvas.classList.add('is-layout-active');
     const onMove = (e: PointerEvent): void => {
-      // Edge nudge: hold the card near an edge and the world travels.
       const rect = (canvas as HTMLElement).getBoundingClientRect();
       let nudged = false;
       if (e.clientX - rect.left < 28) { camera.x += 8; nudged = true; }
@@ -421,26 +759,59 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     window.addEventListener('pointercancel', onUp);
   }
 
-  /* ---------------- render ---------------- */
+  /* ---------------- Focus / Tiling / stacked panes ---------------- */
 
-  function render(flipFrom?: Map<string, DOMRect>): void {
+  function buildPane(s: Surface, mode: 'focus' | 'tiling' | 'stacked'): HTMLElement {
+    const focused = current?.focused === s.instance;
+    const pane = document.createElement('article');
+    pane.className = `spaces-pane${focused ? ' is-active' : ''}`;
+    pane.dataset.widgetId = s.instance;
+    pane.dataset.surfaceKind = s.kind;
+    const span = s.placement?.tiling?.span;
+    if (mode === 'tiling' && span) pane.dataset.tilingSpan = String(span);
+
+    const head = document.createElement('header');
+    head.className = 'spaces-pane-head';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'spaces-pane-title';
+    titleEl.textContent = surfaceTitle(s);
+    const kind = document.createElement('span');
+    kind.className = 'spaces-pane-kind';
+    kind.textContent = s.kind === 'space-native-widget' ? 'widget' : s.kind === 'module-widget' ? 'module widget' : 'app';
+    head.append(titleEl, kind, paneActions(s, false));
+
+    const body = document.createElement('div');
+    body.className = 'spaces-pane-body';
+    const target = document.createElement('div');
+    target.className = 'spaces-pane-render-target';
+    body.appendChild(target);
+    pane.append(head, body);
+    void mountSurfaceBody(s, target, titleEl);
+    pane.addEventListener('pointerdown', () => {
+      if (!focused) void focusSurface(s.instance);
+    });
+    return pane;
+  }
+
+  function renderCanvas(flipFrom?: Map<string, DOMRect>): void {
     if (!canvas || !current) return;
-    for (const wid of [...disposers.keys()]) disposeWidget(wid);
+    canvas.hidden = false;
     canvas.replaceChildren();
     cardEls = new Map();
     const emptyHost = root?.querySelector('[data-role="empty"]');
     if (emptyHost) emptyHost.remove();
-    if (!current.widgets.length) { renderEmpty(); return; }
-    for (const w of current.widgets) {
-      const card = buildCard(w);
+    const surfaces = surfacesOf(current);
+    if (!surfaces.length) { renderEmpty(); return; }
+    for (const s of surfaces) {
+      const card = buildCanvasCard(s);
       canvas.appendChild(card);
-      cardEls.set(w.id, card);
+      cardEls.set(s.instance, card);
     }
     applyFrames();
     canvas.classList.remove('spaces-grid-enter');
     void canvas.offsetWidth;
     canvas.classList.add('spaces-grid-enter');
-    if (flipFrom) {
+    if (flipFrom && !prefersReducedMotion()) {
       for (const [wid, el] of cardEls) {
         const prev = flipFrom.get(wid);
         if (!prev) continue;
@@ -457,6 +828,330 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       }
     }
   }
+
+  function renderFocusOrTiling(mode: SpaceMode | 'stacked'): void {
+    if (!current) return;
+    const layer = mode === 'tiling' ? tilingLayer : focusLayer;
+    if (!layer) return;
+    layer.replaceChildren();
+    const surfaces = orderedSurfaces(current, mode);
+    const mobile = mode === 'stacked';
+    layer.classList.toggle('is-stacked', mode === 'stacked');
+    layer.classList.toggle('is-focus', mode === 'focus');
+    if (!surfaces.length) {
+      const empty = document.createElement('div');
+      empty.className = 'spaces-grid-state';
+      empty.textContent = 'No surfaces in this Space yet.';
+      layer.appendChild(empty);
+      return;
+    }
+    if (mode === 'focus' && !mobile) {
+      const rail = document.createElement('div');
+      rail.className = 'spaces-focus-rail';
+      for (const s of surfaces) {
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = `spaces-focus-tab${current.focused === s.instance ? ' is-active' : ''}`;
+        tab.textContent = surfaceTitle(s);
+        tab.addEventListener('click', () => { void focusSurface(s.instance); });
+        rail.appendChild(tab);
+      }
+      layer.appendChild(rail);
+      const focused = surfaces.find((s) => s.instance === current?.focused) ?? surfaces[0];
+      layer.appendChild(buildPane(focused, 'focus'));
+      return;
+    }
+    if (mode === 'tiling') {
+      const grid = document.createElement('div');
+      grid.className = 'spaces-tiling-grid';
+      for (const s of surfaces) grid.appendChild(buildPane(s, 'tiling'));
+      layer.appendChild(grid);
+      return;
+    }
+    // Deliberate mobile/stacked Focus fallback: every surface in one column,
+    // focused surface first, with active-pane treatment retained.
+    const note = document.createElement('p');
+    note.className = 'spaces-mobile-fallback-note';
+    note.textContent = 'Focus (stacked) — chosen for this screen width.';
+    layer.appendChild(note);
+    for (const s of surfaces) layer.appendChild(buildPane(s, 'stacked'));
+  }
+
+  function renderMode(flipFrom?: Map<string, DOMRect>): void {
+    if (!root || !current) return;
+    const mode = effectiveMode();
+    const prevMode = root.dataset.renderMode;
+    for (const instance of [...disposers.keys()]) disposeSurface(instance);
+    cardEls = new Map();
+    root.dataset.renderMode = mode;
+    root.classList.toggle('is-mobile-stacked', mode === 'stacked');
+    if (canvas) canvas.hidden = mode !== 'canvas';
+    if (focusLayer) focusLayer.hidden = !(mode === 'focus' || mode === 'stacked');
+    if (tilingLayer) tilingLayer.hidden = mode !== 'tiling';
+    if (mode === 'canvas') {
+      layout = resolveCurrent(current);
+      if (prevMode !== 'canvas') initialCamera(metrics());
+      renderCanvas(flipFrom);
+    } else {
+      if (focusLayer && (mode === 'focus' || mode === 'stacked')) {
+        focusLayer.replaceChildren(); focusLayer.hidden = false;
+        if (tilingLayer) tilingLayer.hidden = true;
+        renderFocusOrTiling(mode);
+      } else if (tilingLayer && mode === 'tiling') {
+        tilingLayer.replaceChildren(); tilingLayer.hidden = false;
+        if (focusLayer) focusLayer.hidden = true;
+        renderFocusOrTiling(mode);
+      }
+    }
+    renderToolbar();
+    updateShellContext(current.focused ?? null);
+  }
+
+  /* ---------------- toolbar / workspace switching / overview ---------------- */
+
+  function renderToolbar(): void {
+    if (!current) return;
+    if (workspaceSwitch) {
+      workspaceSwitch.replaceChildren();
+      const label = document.createElement('label');
+      label.className = 'spaces-toolbar-label';
+      label.textContent = 'Workspace';
+      const select = document.createElement('select');
+      select.className = 'spaces-workspace-select';
+      select.setAttribute('aria-label', 'Switch Space workspace');
+      const desktop = document.createElement('option');
+      desktop.value = '__desktop__';
+      desktop.textContent = 'Desktop (protected home)';
+      select.appendChild(desktop);
+      for (const sp of spacesList) {
+        const opt = document.createElement('option');
+        opt.value = sp.id;
+        opt.textContent = sp.title;
+        if (sp.id === current?.id) opt.selected = true;
+        select.appendChild(opt);
+      }
+      select.addEventListener('change', () => {
+        if (select.value === '__desktop__') { location.hash = '#/'; return; }
+        location.hash = `#/m/_core/spaces?space=${select.value}`;
+      });
+      label.appendChild(select);
+      workspaceSwitch.appendChild(label);
+    }
+    if (modeSwitch) {
+      modeSwitch.replaceChildren();
+      const modes: SpaceMode[] = ['canvas', 'focus', 'tiling'];
+      const active = current.mode ?? 'canvas';
+      for (const m of modes) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `spaces-toolbar-btn spaces-mode-btn${active === m ? ' is-active' : ''}`;
+        b.dataset.mode = m;
+        b.title = m === 'canvas' ? 'Camera Canvas' : m === 'focus' ? 'Focus mode' : 'Tiling mode';
+        b.append(iconEl(m === 'canvas' ? 'grid_view' : m === 'focus' ? 'center_focus_strong' : 'grid_on'), document.createTextNode(m[0].toUpperCase() + m.slice(1)));
+        b.addEventListener('click', () => { void setMode(m); });
+        modeSwitch.appendChild(b);
+      }
+      if (isNarrow()) {
+        const note = document.createElement('span');
+        note.className = 'spaces-toolbar-note';
+        note.textContent = 'Mobile: Focus/stacked';
+        modeSwitch.appendChild(note);
+      }
+    }
+  }
+
+  async function refreshSpacesList(): Promise<void> {
+    try {
+      spacesList = (await host.api.get('/api/spaces') as { spaces: SpaceSummary[] }).spaces;
+    } catch { /* the workspace switch simply stays empty */ }
+    renderToolbar();
+  }
+
+  function setOverview(open: boolean): void {
+    overviewOpen = open;
+    updateHash();
+    renderOverview();
+  }
+
+  function renderOverview(): void {
+    if (!overviewLayer) return;
+    overviewLayer.hidden = !overviewOpen;
+    if (!overviewOpen) { overviewLayer.replaceChildren(); return; }
+    overviewLayer.replaceChildren();
+    const panel = document.createElement('div');
+    panel.className = 'spaces-overview-panel';
+    const head = document.createElement('header');
+    head.className = 'spaces-overview-head';
+    const h = document.createElement('h2');
+    h.textContent = 'Spaces overview';
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'spaces-toolbar-btn'; close.title = 'Close overview';
+    close.appendChild(iconEl('close'));
+    close.addEventListener('click', () => setOverview(false));
+    head.append(h, close);
+    const grid = document.createElement('div');
+    grid.className = 'spaces-overview-grid';
+
+    const desktopCard = document.createElement('article');
+    desktopCard.className = 'spaces-overview-card is-protected';
+    const dTitle = document.createElement('strong');
+    dTitle.textContent = 'Desktop';
+    const dSub = document.createElement('span');
+    dSub.textContent = 'Protected home — not a deletable Space';
+    const dOpen = document.createElement('button');
+    dOpen.type = 'button'; dOpen.className = 'spaces-toolbar-btn';
+    dOpen.append(iconEl('home'), document.createTextNode('Open Desktop'));
+    dOpen.addEventListener('click', () => { location.hash = '#/'; });
+    desktopCard.append(dTitle, dSub, dOpen);
+    grid.appendChild(desktopCard);
+
+    for (const sp of spacesList) {
+      const card = document.createElement('article');
+      card.className = 'spaces-overview-card';
+      const t = document.createElement('strong');
+      t.textContent = sp.title;
+      const sub = document.createElement('span');
+      sub.textContent = `${sp.widgetCount} widget${sp.widgetCount === 1 ? '' : 's'}`;
+      const open = document.createElement('button');
+      open.type = 'button'; open.className = 'spaces-toolbar-btn';
+      open.append(iconEl('open_in_new'), document.createTextNode('Open'));
+      open.addEventListener('click', () => { overviewOpen = false; location.hash = `#/m/_core/spaces?space=${sp.id}`; });
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'spaces-toolbar-btn spaces-overview-delete';
+      del.title = `Delete ${sp.title}`;
+      del.append(iconEl('delete'));
+      let armed = false;
+      del.addEventListener('click', () => {
+        if (!armed) { armed = true; del.classList.add('is-armed'); window.setTimeout(() => { armed = false; del.classList.remove('is-armed'); }, 3000); return; }
+        void (async () => {
+          try {
+            await host.api.del(`/api/spaces/${sp.id}`);
+            if (current?.id === sp.id) { try { localStorage.removeItem('ca2-space'); } catch { /* ignore */ } }
+            host.toast(`Deleted "${sp.title}".`, 'success');
+            await refreshSpacesList();
+            renderOverview();
+          } catch (err) { host.toast(`Delete failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error'); }
+        })();
+      });
+      card.append(t, sub, open, del);
+      grid.appendChild(card);
+    }
+    panel.append(head, grid);
+    overviewLayer.appendChild(panel);
+  }
+
+  /* ---------------- Add surface picker / opening behavior ---------------- */
+
+  function closePicker(): void { picker?.remove(); picker = null; }
+
+  async function addSurfaceAndOpen(owner: string, kind: 'app' | 'module-widget', widgetId: string | undefined, behavior: 'focus' | 'beside' | 'new-space', title?: string): Promise<void> {
+    if (!current && behavior !== 'new-space') return;
+    if (behavior === 'new-space') { await openInNewSpace(owner, kind, widgetId, title); return; }
+    const space = current as SpaceFull;
+    const base = slug(widgetId || owner.split('/').pop() || 'surface');
+    let instance = base;
+    for (let n = 2; surfacesOf(space).some((s) => s.instance === instance); n += 1) instance = `${base}-${n}`;
+    const surface: Record<string, unknown> = { instance, owner, kind };
+    if (kind === 'module-widget' && widgetId) surface.widgetId = widgetId;
+    if (behavior === 'beside') {
+      const slots = surfacesOf(space).map((s) => s.placement?.tiling?.slot ?? 0);
+      surface.placement = { tiling: { slot: slots.length ? Math.max(...slots) + 1 : 0 } };
+    }
+    try {
+      await host.api.post(`/api/spaces/${space.id}/surfaces`, { surface });
+      const mode: SpaceMode = behavior === 'beside' ? 'tiling' : 'focus';
+      const res = await host.api.post(`/api/spaces/${space.id}/mode`, { mode, focused: instance }) as { space: SpaceFull };
+      current = res.space;
+      layout = resolveCurrent(current);
+      updateHash();
+      updateShellContext(current.focused ?? null);
+      renderMode();
+      closePicker();
+    } catch (err) {
+      host.toast(`Surface not added — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
+    }
+  }
+
+  async function openSurfacePicker(): Promise<void> {
+    if (!current) return;
+    if (picker) { closePicker(); return; }
+    if (!modulesCache) {
+      try { modulesCache = await host.api.modules() as unknown as ModuleLite[]; } catch { modulesCache = []; }
+    }
+    picker = document.createElement('div');
+    picker.className = 'spaces-surface-picker';
+    const head = document.createElement('header');
+    head.className = 'spaces-surface-picker-head';
+    const h = document.createElement('strong');
+    h.textContent = 'Add a surface';
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'spaces-widget-control-button'; close.title = 'Close';
+    close.appendChild(iconEl('close'));
+    close.addEventListener('click', () => closePicker());
+    head.append(h, close);
+    picker.appendChild(head);
+
+    const row = (title: string, subtitle: string, iconName: string, owner: string, kind: 'app' | 'module-widget', widgetId?: string): HTMLElement => {
+      const item = document.createElement('div');
+      item.className = 'spaces-surface-picker-row';
+      const ic = document.createElement('span');
+      ic.className = 'spaces-surface-picker-icon';
+      ic.appendChild(iconEl(iconName || 'widgets'));
+      const copy = document.createElement('div');
+      copy.className = 'spaces-surface-picker-copy';
+      const t = document.createElement('strong'); t.textContent = title;
+      const s = document.createElement('span'); s.textContent = subtitle;
+      copy.append(t, s);
+      const acts = document.createElement('div');
+      acts.className = 'spaces-surface-picker-actions';
+      const mk = (label: string, behavior: 'focus' | 'beside' | 'new-space'): HTMLButtonElement => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'spaces-toolbar-btn';
+        b.textContent = label;
+        b.addEventListener('click', (e) => { e.stopPropagation(); void addSurfaceAndOpen(owner, kind, widgetId, behavior, title); });
+        acts.appendChild(b);
+        return b;
+      };
+      mk('Focused', 'focus');
+      mk('Beside', 'beside');
+      mk('New Space', 'new-space');
+      item.append(ic, copy, acts);
+      return item;
+    };
+
+    const apps = (modulesCache ?? []).filter((m) => (m.status ? m.status === 'loaded' : true) && m.shell?.application && m.hasView !== false);
+    const appSection = document.createElement('div');
+    appSection.className = 'spaces-surface-picker-section';
+    const appTitle = document.createElement('h3'); appTitle.textContent = 'Apps';
+    appSection.appendChild(appTitle);
+    for (const m of apps) appSection.appendChild(row(m.title, `${m.id}${m.instances === 'singleton' ? ' · singleton' : ''}`, m.icon || 'apps', m.id, 'app'));
+    picker.appendChild(appSection);
+
+    const widgetSection = document.createElement('div');
+    widgetSection.className = 'spaces-surface-picker-section';
+    const wTitle = document.createElement('h3'); wTitle.textContent = 'Module widgets';
+    widgetSection.appendChild(wTitle);
+    for (const m of (modulesCache ?? []).filter((x) => (x.status ? x.status === 'loaded' : true))) {
+      for (const w of m.widgets ?? []) {
+        widgetSection.appendChild(row(w.title || w.id, `${m.id}:${w.id}${w.multiple === false ? ' · single-instance' : ''}`, w.icon || 'widgets', m.id, 'module-widget', w.id));
+      }
+    }
+    picker.appendChild(widgetSection);
+
+    const nativeSection = document.createElement('div');
+    nativeSection.className = 'spaces-surface-picker-section';
+    const nTitle = document.createElement('h3'); nTitle.textContent = 'Space-native widget';
+    const nativeBtn = document.createElement('button');
+    nativeBtn.type = 'button'; nativeBtn.className = 'spaces-toolbar-btn';
+    nativeBtn.append(iconEl('sticky_note_2'), document.createTextNode('New note widget…'));
+    nativeBtn.addEventListener('click', () => { closePicker(); promptAddWidget(); });
+    nativeSection.append(nTitle, nativeBtn);
+    picker.appendChild(nativeSection);
+
+    root?.appendChild(picker);
+  }
+
+  /* ---------------- empty state ---------------- */
 
   function renderEmpty(): void {
     if (!root || !current) return;
@@ -503,15 +1198,15 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         const placement = findFirstFitWidgetPlacement({ existingWidgetPositions: r.positions, existingWidgetSizes: r.renderedSizes, widgetSize: size });
         const tokens: Record<string, string> = {};
         const record: Record<string, { position: string; size: string }> = {};
-        for (const w of fresh.widgets) {
-          tokens[w.id] = sizeToToken(normalizeWidgetSize(fresh.layout[w.id]?.size ?? (w.id === wid ? size : undefined)));
-          record[w.id] = { position: positionToToken(w.id === wid ? placement : (r.positions[w.id] ?? { col: 0, row: 0 })), size: tokens[w.id] };
+        for (const s of surfacesOf(fresh)) {
+          tokens[s.instance] = sizeToToken(normalizeWidgetSize(s.placement?.canvas?.size ?? (s.instance === wid ? size : undefined)));
+          record[s.instance] = { position: positionToToken(s.instance === wid ? placement : (r.positions[s.instance] ?? { col: 0, row: 0 })), size: tokens[s.instance] };
         }
         const res = await host.api.post(`/api/spaces/${space.id}/layout`, { layout: record }) as { space: SpaceFull };
         current = res.space;
         layout = resolveCurrent(current);
         initialCamera(metrics());
-        render();
+        renderMode();
       } catch (err) {
         host.toast(`Example failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
       }
@@ -523,7 +1218,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         try {
           await host.api.post(`/api/spaces/${space.id}/widgets/note`, { kind: 'yaml', content: 'title: "Quick note"\nbody: "A place for a thought. Edit me through the agent, or remove me from my card."\n' });
           const fresh = (await host.api.get(`/api/spaces/${space.id}`) as { space: SpaceFull }).space;
-          current = fresh; layout = resolveCurrent(fresh); initialCamera(metrics()); render();
+          current = fresh; layout = resolveCurrent(fresh); initialCamera(metrics()); renderMode();
         } catch (err) { host.toast(`Example failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error'); }
       })();
     });
@@ -533,23 +1228,64 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     root.appendChild(host2);
   }
 
-  /* ---------------- space loading ---------------- */
+  function promptAddWidget(): void {
+    if (!current) return;
+    const title = window.prompt('Widget title:');
+    if (!title) return;
+    const bodyText = window.prompt('Widget text:') ?? '';
+    const space = current;
+    void (async () => {
+      try {
+        const wid = slug(title);
+        await host.api.post(`/api/spaces/${space.id}/widgets/${wid}`, { kind: 'yaml', content: `title: ${JSON.stringify(title)}\nbody: ${JSON.stringify(bodyText)}\n` });
+        const fresh = (await host.api.get(`/api/spaces/${space.id}`) as { space: SpaceFull }).space;
+        const r = resolveCurrent(fresh);
+        const placement = findFirstFitWidgetPlacement({ existingWidgetPositions: r.positions, existingWidgetSizes: r.renderedSizes, widgetSize: 'medium' });
+        const tokens: Record<string, string> = {};
+        const record: Record<string, { position: string; size: string }> = {};
+        for (const s of surfacesOf(fresh)) {
+          tokens[s.instance] = s.instance === wid ? '6x3' : sizeToToken(normalizeWidgetSize(s.placement?.canvas?.size));
+          record[s.instance] = { position: positionToToken(s.instance === wid ? placement : (r.positions[s.instance] ?? { col: 0, row: 0 })), size: tokens[s.instance] };
+        }
+        const res = await host.api.post(`/api/spaces/${space.id}/layout`, { layout: record }) as { space: SpaceFull };
+        current = res.space;
+        layout = resolveCurrent(current);
+        renderMode();
+      } catch (err) {
+        host.toast(`Widget not added — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
+      }
+    })();
+  }
+
+  /* ---------------- space loading / deep links ---------------- */
+
+  async function applyDeepLink(space: SpaceFull): Promise<SpaceFull> {
+    const wantedSurface = routeParam('surface');
+    const wantedMode = routeParam('mode');
+    let next = space;
+    const surfaceExists = wantedSurface ? surfacesOf(space).some((s) => s.instance === wantedSurface) : false;
+    const modeValid = wantedMode === 'canvas' || wantedMode === 'focus' || wantedMode === 'tiling';
+    const targetFocused = surfaceExists && wantedSurface ? wantedSurface : next.focused ?? null;
+    if (modeValid && (wantedMode !== next.mode || (surfaceExists && wantedSurface !== next.focused))) {
+      const res = await host.api.post(`/api/spaces/${space.id}/mode`, { mode: wantedMode, focused: targetFocused }) as { space: SpaceFull };
+      next = res.space;
+    } else if (surfaceExists && wantedSurface && wantedSurface !== next.focused) {
+      const res = await host.api.post(`/api/spaces/${space.id}/focus`, { instance: wantedSurface }) as { space: SpaceFull };
+      next = res.space;
+    }
+    return next;
+  }
 
   async function openSpace(id: string, keepCamera = false): Promise<void> {
     const res = await host.api.get(`/api/spaces/${id}`) as { space: SpaceFull };
-    current = res.space;
+    current = await applyDeepLink(res.space);
     layout = resolveCurrent(current);
-    try { localStorage.setItem('ca2-space', id); } catch { /* private mode */ }
-    const want = `#/m/_core/spaces?space=${id}`;
-    if (location.hash !== want) history.replaceState(null, '', want);
-    host.events.emit(SPACE_CHANGED_EVENT, { id });
+    try { localStorage.setItem('ca2-space', current.id); } catch { /* private mode */ }
+    await refreshSpacesList();
+    updateHash();
+    updateShellContext(routeParam('surface'));
     if (!keepCamera) initialCamera(metrics());
-    render();
-  }
-
-  function routeSpaceId(): string | null {
-    const m = /[?&]space=([a-z0-9][a-z0-9-_]*)/.exec(location.hash);
-    return m ? m[1] : null;
+    renderMode();
   }
 
   const onSpaceChanged = (raw: unknown): void => {
@@ -562,21 +1298,75 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         current = fresh;
         layout = resolveCurrent(fresh);
         if (detail.resetCamera) initialCamera(metrics());
-        render();
+        renderMode();
       })();
     }
   };
   const onHashChange = (): void => {
+    const wantsOverview = /[?&]overview=1/.test(location.hash);
+    if (wantsOverview) { overviewOpen = true; renderOverview(); }
+    else if (overviewOpen) { overviewOpen = false; renderOverview(); }
     const id = routeSpaceId();
-    if (id && id !== current?.id) void openSpace(id);
+    if (!id) { if (wantsOverview) renderOverview(); return; }
+    if (id !== current?.id) void openSpace(id);
+    else {
+      const wantedSurface = routeParam('surface');
+      const wantedMode = routeParam('mode');
+      const surfaceValid = wantedSurface ? surfacesOf(current).some((s) => s.instance === wantedSurface) : false;
+      const modeValid = wantedMode === 'canvas' || wantedMode === 'focus' || wantedMode === 'tiling';
+      if ((surfaceValid && current.focused !== wantedSurface) || (modeValid && current.mode !== wantedMode)) {
+        void applyDeepLink(current).then((next) => { current = next; updateShellContext(next.focused ?? null); renderMode(); });
+      }
+      if (wantsOverview) renderOverview();
+    }
   };
-  const onResize = (): void => { if (current) { clampCamera(metrics()); applyFrames(); } };
+  const onResize = (): void => {
+    if (!current) return;
+    if (effectiveMode() === 'canvas') { clampCamera(metrics()); applyFrames(); }
+    else renderMode();
+  };
+
+  /* ---------------- focus movement / workspace switching keys ---------------- */
+
+  function cycleFocus(delta: number): void {
+    if (!current) return;
+    const mode = effectiveMode();
+    const ordered = orderedSurfaces(current, mode === 'canvas' ? 'canvas' : mode);
+    if (!ordered.length) return;
+    const at = ordered.findIndex((s) => s.instance === current?.focused);
+    const next = ordered[(Math.max(0, at) + delta + ordered.length) % ordered.length];
+    if (next) void focusSurface(next.instance);
+  }
+
+  function installKeys(): void {
+    keyHandler = (e: KeyboardEvent): void => {
+      if (!current || !root || root.hidden) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      if (!(e.altKey || e.metaKey)) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); cycleFocus(1); return; }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); cycleFocus(-1); return; }
+      if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        const sp = spacesList[idx];
+        if (sp) { e.preventDefault(); location.hash = `#/m/_core/spaces?space=${sp.id}`; }
+      }
+    };
+    window.addEventListener('keydown', keyHandler);
+  }
+
+  /* ---------------- mount / unmount ---------------- */
 
   return {
     mount(el: HTMLElement): void {
       disposed = false;
       root = el;
       canvas = el.querySelector('[data-role="canvas"]');
+      focusLayer = el.querySelector('[data-role="focus-layer"]');
+      tilingLayer = el.querySelector('[data-role="tiling-layer"]');
+      overviewLayer = el.querySelector('[data-role="overview"]');
+      workspaceSwitch = el.querySelector('[data-role="workspace-switch"]');
+      modeSwitch = el.querySelector('[data-role="mode-switch"]');
       if (!canvas) return;
       canvas.addEventListener('pointerdown', (down) => {
         if (down.button !== 0 || down.target !== canvas) return;
@@ -599,7 +1389,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         window.addEventListener('pointercancel', onUp);
       });
       canvas.addEventListener('wheel', (e) => {
-        if (!current?.widgets.length) return;
+        if (!current || !surfacesOf(current).length || canvas?.hidden) return;
         e.preventDefault();
         camera = { x: camera.x - e.deltaX, y: camera.y - e.deltaY };
         clampCamera(metrics());
@@ -608,45 +1398,25 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       offSpaceChanged = host.events.on(SPACE_CHANGED_EVENT, onSpaceChanged);
       window.addEventListener('hashchange', onHashChange);
       window.addEventListener('resize', onResize);
+      installKeys();
 
       const addBtn = el.querySelector('[data-role="add-widget"]') as HTMLButtonElement | null;
-      addBtn?.addEventListener('click', () => {
-        if (!current) return;
-        const title = window.prompt('Widget title:');
-        if (!title) return;
-        const bodyText = window.prompt('Widget text:') ?? '';
-        const space = current;
-        void (async () => {
-          try {
-            const wid = slug(title);
-            await host.api.post(`/api/spaces/${space.id}/widgets/${wid}`, { kind: 'yaml', content: `title: ${JSON.stringify(title)}\nbody: ${JSON.stringify(bodyText)}\n` });
-            const fresh = (await host.api.get(`/api/spaces/${space.id}`) as { space: SpaceFull }).space;
-            const r = resolveCurrent(fresh);
-            const placement = findFirstFitWidgetPlacement({ existingWidgetPositions: r.positions, existingWidgetSizes: r.renderedSizes, widgetSize: 'medium' });
-            const tokens: Record<string, string> = {};
-            const record: Record<string, { position: string; size: string }> = {};
-            for (const w of fresh.widgets) {
-              tokens[w.id] = w.id === wid ? '6x3' : sizeToToken(normalizeWidgetSize(fresh.layout[w.id]?.size));
-              record[w.id] = { position: positionToToken(w.id === wid ? placement : (r.positions[w.id] ?? { col: 0, row: 0 })), size: tokens[w.id] };
-            }
-            const res = await host.api.post(`/api/spaces/${space.id}/layout`, { layout: record }) as { space: SpaceFull };
-            current = res.space;
-            layout = resolveCurrent(current);
-            render();
-          } catch (err) {
-            host.toast(`Widget not added — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
-          }
-        })();
+      addBtn?.addEventListener('click', () => { void openSurfacePicker(); });
+      const overviewToggle = el.querySelector('[data-role="overview-toggle"]') as HTMLButtonElement | null;
+      overviewToggle?.addEventListener('click', () => {
+        setOverview(!overviewOpen);
+        if (overviewOpen) void refreshSpacesList().then(() => renderOverview());
       });
 
-      // Loading state until the first record lands (v1's grid state).
       const loading = document.createElement('div');
       loading.className = 'spaces-grid-state';
       loading.textContent = 'Loading your space…';
       canvas.appendChild(loading);
       void (async () => {
         try {
-          const target = routeSpaceId() ?? (() => { try { return localStorage.getItem('ca2-space'); } catch { return null; } })();
+          if (/[?&]overview=1/.test(location.hash)) { overviewOpen = true; await refreshSpacesList(); renderOverview(); }
+          else await refreshSpacesList();
+          const target = routeSpaceId();
           if (target) { await openSpace(target); return; }
           const list = (await host.api.get('/api/spaces') as { spaces: { id: string }[] }).spaces;
           if (list.length) await openSpace(list[0].id);
@@ -658,11 +1428,15 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     },
     unmount(): void {
       disposed = true;
-      for (const wid of [...disposers.keys()]) disposeWidget(wid);
+      closePicker();
+      for (const instance of [...disposers.keys()]) disposeSurface(instance);
       offSpaceChanged?.(); offSpaceChanged = null;
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('resize', onResize);
-      root = null; canvas = null; current = null; cardEls = new Map();
+      if (keyHandler) { window.removeEventListener('keydown', keyHandler); keyHandler = null; }
+      try { if (host.shell.activeSpace()?.id === current?.id) host.shell.setActiveSpace(null); } catch { /* older host */ }
+      root = null; canvas = null; focusLayer = null; tilingLayer = null; overviewLayer = null;
+      workspaceSwitch = null; modeSwitch = null; current = null; cardEls = new Map();
     },
   };
 }

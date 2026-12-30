@@ -54,7 +54,16 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 | `/api/dashboard/layout/restore-starter` | POST | Write the starter layout (itself a versioned write) |
 | `/api/admin/modules/:author/:name` | DELETE | Remove a writable-layer module |
 | `/api/spaces` | GET / POST | List / create spaces |
-| `/api/spaces/import` | POST | A space export ZIP becomes a space |
+| `/api/spaces/:id` | GET / POST / DELETE | Read versioned surface/layout model / rename, instructions, icon-color meta / remove space |
+| `/api/spaces/:id/mode` | POST | Set layout mode (`canvas`/`focus`/`tiling`) and optional focused surface |
+| `/api/spaces/:id/focus` | POST | Set/clear the focused surface instance |
+| `/api/spaces/:id/surfaces` | POST | Add/update a surface instance (app / module-widget / space-native-widget; singleton rules enforced) |
+| `/api/spaces/:id/surfaces/:instance` | DELETE | Remove a surface instance (native widgets also delete their widget file) |
+| `/api/spaces/:id/surfaces/:instance/presentation` | POST | Set presentation title/minimized or config for one instance |
+| `/api/spaces/:id/layout` | POST | Replace Canvas placements only (Focus/Tiling placements untouched) |
+| `/api/spaces/:id/order` | POST | Widget order |
+| `/api/spaces/:id/widgets/:wid` | GET / POST | Compiled widget / upsert widget |
+| `/api/spaces/import` | POST | A space export ZIP becomes a space; understands schema v1/v2, refuses future versions |
 | `/api/memory` | GET | Canonical memory files and entries |
 | `/api/skills` | GET | The skills catalog (front matter only) |
 

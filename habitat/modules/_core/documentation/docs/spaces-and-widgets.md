@@ -5,28 +5,71 @@ a `space.yaml` and a `widgets/` folder. Spaces are data, not modules —
 the Spaces module renders them; any module can contribute to them
 only through the spaces API.
 
-## Layout
+## Surface model (schema v2, Constellation OS Item 4)
 
-The canvas is a grid (72px rows, 10px gaps). Each widget has a
-position (`"col,row"`, may be negative) and a size (`"colspan x
-rowspan"`), stored in the space's `layout` map. Placement follows
-v1's engine, ported faithfully: the anchor widget resolves first,
-the rest first-fit around it. Preset sizes: small 4x2, medium 6x3,
-large 8x4, tall 4x5, full 12x4.
+`space.yaml` carries `version: 2`. Each placed item is a **surface
+instance** with a stable `instance` id, an `owner` (`space` for a
+native `widgets/<id>` file, or a loaded module id `<author>/<name>`),
+and a `kind`:
+
+- `space-native-widget` — a widget file in this Space; `instance` is the
+  widget id.
+- `module-widget` — a fragment declared by a module's `widgets:`
+  (`owner` + `widgetId`). Singleton widgets (`multiple: false`) can
+  appear once per Space; multi widgets take distinct instance ids.
+- `app` — a full application module's routed view hosted inside the
+  Space with the same owner API/URLs/CSS, its own store instance and a
+  per-instance `host.surface` context. Apps declare `instances: multi`
+  (default) or `instances: singleton` in `module.yaml`; singletons
+  refuse a second placement in the same Space.
+
+A surface may carry optional `presentation` (`title`, `minimized`),
+`config` (validated JSON object, 16 KB cap), and per-mode `placement`:
+`canvas` (`position`, `size`, `minimized`), `focus` (`order`), `tiling`
+(`slot`, `span` 1–4). The Space also stores its `mode`
+(`canvas` | `focus` | `tiling`) and `focused` surface instance.
+
+Legacy schema-v1 records (`widget_order` + `layout` only) read as v2
+**Canvas** mode without moving cards or rewriting the file on read; the
+first write migrates the record to v2 while preserving every Canvas
+placement. Records newer than the supported schema are refused untouched
+(never downgraded). Import/export and duplication understand old and new
+records; a future-version archive is refused before any file is written.
+
+## Modes
+
+- **Canvas** — the existing camera canvas and v1 layout engine, unchanged
+  (4.6rem square cells, 1rem managed gap, first-fit + clamp).
+- **Focus** — one focused surface at a time with a surface tab rail;
+  focused-first order follows `focus.order`.
+- **Tiling** — managed-grid panes over the same instances with gaps,
+  `tiling.slot` ordering and optional span.
+- Narrow/mobile viewports deliberately fall back to Focus (stacked), one
+  column with the focused surface first.
+
+Focus and Tiling share the same surface instances and never modify saved
+Canvas placements. Hyprland-inspired details: an accent active-pane ring,
+managed gaps, Alt/Cmd+Arrow focus movement across surfaces, Alt/Cmd+1–9
+workspace switching, workspace selector, restrained 160–220 ms transitions
+and a `prefers-reduced-motion` fallback. Desktop is the protected home and
+is listed in the Spaces overview without a delete action. No floating
+windows or floating-window persistence exist.
 
 ## Widgets
 
 - **YAML widgets** are declarative: `title`, `body`, optional `link`.
 - **Code widgets** are TypeScript: a single file whose default export
   is built with `defineWidget` from `ca:host`. The definition mounts
-  into the cell with `{host, spaceId, widgetId}` and may return a
-  cleanup function, which the canvas runs on re-render. A failing
-  widget flags its own cell — it never breaks the canvas.
+  into the cell with `{host, spaceId, widgetId, instanceId}` and may
+  return a cleanup function, which the canvas runs on re-render. A
+  failing widget flags its own cell — it never breaks the canvas.
 
 ## Instructions
 
 A space may carry `instructions`. When a chat turn runs with that
-space open, the instructions join the turn's transient context —
-after the stable prefix, noted in the trail as a hook step. They
-never enter the stable prefix, so the prompt cache digest never
-moves for space content.
+space open, the instructions join the turn's transient context — after
+the stable prefix and the Spaces roster, noted in the trail as a hook
+step, exactly once per turn. The Agent prefers the explicit shell Space
+context (`host.shell.activeSpace()`); `localStorage ca2-space` remains
+only a compatibility fallback. Instructions never enter the stable
+prefix, so the prompt cache digest never moves for space content.

@@ -12,6 +12,7 @@ widgets:
     icon: "grid_view"
     spans: [4]
     multiple: true
+instances: multi
 shell:
   version: 1
   app: true
