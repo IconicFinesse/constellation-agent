@@ -113,6 +113,6 @@ test('OS-7: topbar frame links get active treatment and sync on route change', (
   assert.match(store, /window\.addEventListener\('hashchange', onHashChange\)/);
   assert.match(store, /const onHashChange = \(\): void => \{ closeAll\(\); syncFrameLinks\(\); \}/);
   assert.match(store, /window\.requestAnimationFrame\(syncFrameLinks\)/);
-  assert.match(css, /\.topbar \.frame-link\[aria-current="page"\] \{ background: var\(--os-active-bg\); box-shadow: inset 0 -2px 0 var\(--color-accent-primary\); font-weight: 650; \}/);
+  assert.match(css, /\.topbar \.frame-link\[aria-current="page"\] \{ background: var\(--os-active-bg\); outline: 1px solid var\(--color-accent-primary-soft\); outline-offset: -1px; font-weight: 650; \}/);
   assert.match(css, /\.topbar \.frame-link:hover \{ background: var\(--os-hover-bg\); \}/);
 });
