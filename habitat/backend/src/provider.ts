@@ -7,13 +7,19 @@
 // and a malformed SSE frame is skipped, never fatal to the call.
 //
 // Transport hardening (0.88.0): a call is no longer one bare fetch. A
-// silent stream is aborted after `providerStallMs` and retried; network
+// silent stream is aborted after the stall budget and retried; network
 // errors, HTTP 408/425/429/5xx and stalls retry with jittered exponential
 // backoff (honouring Retry-After, capped 60 s); other 4xx throw at once
-// with the provider's own words. Once any delta has reached the client a
-// retry would duplicate text, so the error is surfaced instead. The body
-// carries max_tokens (when configured > 0) and temperature (only when set),
-// and choices[0].finish_reason is captured into the call facts.
+// with the provider's own words. The body carries max_tokens (when
+// configured > 0) and temperature (only when set), and
+// choices[0].finish_reason is captured into the call facts.
+//
+// Stall budget + interrupted streams (0.105.0): the budget is adaptive by
+// default (deriveStallMs below — 180 s base, context tiers, reasoning-model
+// floor). A retryable failure AFTER output reached the client is no longer
+// a thrown error: the partial reply is returned marked `incomplete` (half
+// received tool calls dropped) and the engine continues it — never a blind
+// retry, which would duplicate streamed text.
 import * as fs from 'fs';
 import * as path from 'path';
 import { ModelCallFacts } from './types';
@@ -56,6 +62,13 @@ export interface CallResult {
    *  / `delta.thinking` — the dialect is sniffed per delta). Absent when
    *  the provider sends no reasoning. */
   reasoning?: string;
+  /** 0.105.0: set only when the stream was cut AFTER output had been
+   *  delivered (a stall, or a retryable transport failure mid-stream).
+   *  `content`/`reasoning` hold what arrived; `toolCalls` is empty — a
+   *  half-received call is never trusted or run, its names ride
+   *  `droppedTools`; `facts.finishReason` and the usage fields are null
+   *  (no finish or usage frame ever arrived). The engine continues it. */
+  incomplete?: { reason: 'stall' | 'transport'; droppedTools: string[] };
 }
 
 /** The wire shape (0.83.0): what actually goes to the provider. A
@@ -78,6 +91,74 @@ export interface WireMessage {
 }
 
 type FetchFn = typeof fetch;
+
+// ── Adaptive stall budget (0.105.0) ───────────────────────────────────────
+// The flat 60 s silent-stream guard of 0.88.0 killed healthy reasoning calls:
+// on 2026-12-29 a ~98k-token turn on hf:Amazon-FMR/Ergo streamed ~76 s, went
+// silent, and died at 60 s with no recovery (session s-my9i7vgm-42e6db).
+// Hermes on the same provider/model waits far longer — its stream stale
+// timeout is an 180 s base scaled by prompt size (240 s over 50k, 300 s over
+// 100k) with a 600 s floor for known reasoning models, because "upstream
+// proxies idle-kill the stream mid-think" (agent/reasoning_timeouts.py).
+// CA derives the same shape here. An explicit providerStallMs > 0 in L1
+// config.json is the operator's deadline and wins; 0 (the default) derives
+// per call.
+export const STALL_BASE_MS = 180_000;
+export const STALL_REASONING_FLOOR_MS = 600_000;
+export const STALL_CONTEXT_TIERS: ReadonlyArray<{ overTokens: number; ms: number }> = [
+  { overTokens: 100_000, ms: 300_000 },
+  { overTokens: 50_000, ms: 240_000 },
+];
+
+/** Reasoning-model slugs floored to STALL_REASONING_FLOOR_MS — Hermes's
+ *  reasoning_timeouts.py 600 s table, plus `ergo` (Synthetic's
+ *  hf:Amazon-FMR/Ergo streams reasoning traces; the 2026-12-29 incident's
+ *  model). Matched against the lowercased model id after the last '/',
+ *  start-anchored with an end-or-separator right anchor, longest slug first. */
+export const REASONING_STALL_SLUGS: ReadonlyArray<string> = [
+  'deepseek-r1', 'deepseek-reasoner', 'deepseek-flash', 'deepseek-v4-flash',
+  'deepseek-v4.1-flash', 'deepseek-v4-pro',
+  'o1', 'o3', 'o3-pro', 'o4-mini',
+  'nemotron-3-ultra', 'nemotron-3-super', 'minimax-m2', 'qwen3',
+  'claude-opus-4', 'claude-opus-5', 'claude-fable', 'claude-mythos',
+  'gemini-4', 'grok-4.20-reasoning', 'grok-4.5', 'grok-4.6',
+  'ergo',
+];
+
+const _reasoningSlugMatchers = [...REASONING_STALL_SLUGS]
+  .sort((a, b) => b.length - a.length)
+  .map((slug) => new RegExp('^' + slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:$|[-._:])'));
+
+/** The reasoning stall floor for `model`, or null when the slug is not a
+ *  known reasoning model. */
+export function reasoningStallFloorMs(model: string): number | null {
+  const name = model.trim().toLowerCase().split('/').pop() ?? '';
+  for (const pattern of _reasoningSlugMatchers) if (pattern.test(name)) return STALL_REASONING_FLOOR_MS;
+  return null;
+}
+
+/** Derived stall budget for one call: the context tier over the 180 s base,
+ *  floored at 600 s for reasoning models. */
+export function deriveStallMs(model: string, promptTokensEstimate: number): number {
+  let ms = STALL_BASE_MS;
+  for (const tier of STALL_CONTEXT_TIERS) {
+    if (promptTokensEstimate > tier.overTokens) { ms = Math.max(ms, tier.ms); break; }
+  }
+  const floor = reasoningStallFloorMs(model);
+  return floor === null ? ms : Math.max(ms, floor);
+}
+
+/** chars/4 estimate of a wire message list — only the fallback when a caller
+ *  passes no promptTokensEstimate (the engine passes its calibrated figure). */
+function estimateMessagesTokens(messages: WireMessage[]): number {
+  let chars = 0;
+  for (const m of messages) {
+    chars += typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content).length;
+    if (m.tool_calls) chars += JSON.stringify(m.tool_calls).length;
+    if (m.reasoning) chars += m.reasoning.length;
+  }
+  return Math.floor(chars / 4);
+}
 
 /** Thrown when a stream sends nothing for `stallMs` — retryable. */
 export class ProviderStallError extends Error {
@@ -112,10 +193,15 @@ export interface StreamChatOpts {
   /** 0.88.0 transport knobs — each defaults to its CONFIG_DEFAULTS value. */
   maxOutputTokens?: number;
   temperature?: number | null;
+  /** Explicit stall deadline (ms). 0 / absent (0.105.0) = derive per call
+   *  (deriveStallMs: 180 s base, context tiers, reasoning floor). */
   stallMs?: number;
   maxAttempts?: number;
   retryBaseMs?: number;
   retryMaxMs?: number;
+  /** 0.105.0: the caller's prompt-size estimate in tokens (the engine's
+   *  calibrated compaction estimate). Absent → chars/4 over `messages`. */
+  promptTokensEstimate?: number;
 }
 
 /** Retry-After as milliseconds: seconds (possibly fractional) or an HTTP
@@ -159,7 +245,9 @@ export async function streamChat(
   if (!key) throw new Error('provider not configured');
   if (opts.signal?.aborted) throw new AbortError('call aborted'); // already-aborted signals never fire the event again — check upfront (gauntlet G3 catch)
   const host = new URL(opts.url).host;
-  const stallMs = opts.stallMs ?? CONFIG_DEFAULTS.providerStallMs;
+  const stallMs = opts.stallMs !== undefined && opts.stallMs > 0
+    ? opts.stallMs
+    : deriveStallMs(opts.model, opts.promptTokensEstimate ?? estimateMessagesTokens(opts.messages));
   const maxAttempts = Math.max(1, opts.maxAttempts ?? CONFIG_DEFAULTS.providerMaxAttempts);
   const retryBaseMs = opts.retryBaseMs ?? CONFIG_DEFAULTS.providerRetryBaseMs;
   const retryMaxMs = opts.retryMaxMs ?? CONFIG_DEFAULTS.providerRetryMaxMs;
@@ -176,7 +264,6 @@ export async function streamChat(
     ...(temperature !== null ? { temperature } : {}),
   });
 
-  let partial = false; // any delta already handed to the client — a retry would duplicate it
   let attempts = 0;
 
   for (;;) {
@@ -184,13 +271,10 @@ export async function streamChat(
     try {
       return await attemptOnce();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const retryable = isRetryable(err);
-      if (!retryable || attempts >= maxAttempts) {
-        if (retryable && partial) throw new Error(`${message} (after partial output was streamed)`);
-        throw err;
-      }
-      if (partial) throw new Error(`${message} (after partial output was streamed)`);
+      // 0.105.0: a retryable failure AFTER deltas were streamed never reaches
+      // here — attemptOnce returns the partial reply marked `incomplete`
+      // instead (a blind retry would duplicate text; the engine continues it).
+      if (!isRetryable(err) || attempts >= maxAttempts) throw err;
       const backoff = Math.min(retryMaxMs, retryBaseMs * 2 ** (attempts - 1)) * (0.5 + Math.random());
       const waitMs = err instanceof ProviderHttpError && err.retryAfterMs !== null ? err.retryAfterMs : backoff;
       await sleepAbortable(waitMs, opts.signal);
@@ -237,6 +321,9 @@ export async function streamChat(
       let usage: Usage | null = null;
       let finishReason: string | null = null;
       const toolAcc = new Map<number, { id: string; name: string; args: string }>();
+      // Any delta already handed to the client this attempt — a retry would
+      // duplicate it, so a retryable failure from here on returns the partial.
+      let streamed = false;
       // 0.100.1: hold the abort handler so the settle releases it — one
       // listener per call on the shared turn signal leaked until the turn
       // ended (MaxListenersExceededWarning after 10 iterations).
@@ -283,7 +370,7 @@ export async function streamChat(
               const delta = choice?.delta?.content;
               if (typeof delta === 'string' && delta.length > 0) {
                 if (firstTokenAt === null) firstTokenAt = Date.now();
-                partial = true;
+                streamed = true;
                 content += delta;
                 if (opts.onDelta) opts.onDelta(delta);
               }
@@ -300,7 +387,7 @@ export async function streamChat(
                     : '';
               if (rDelta) {
                 if (firstTokenAt === null) firstTokenAt = Date.now();
-                partial = true; // shown live — a retry would duplicate the trace
+                streamed = true; // shown live — a retry would duplicate the trace
                 reasoningText += rDelta;
                 if (opts.onReasoning) opts.onReasoning(rDelta);
               }
@@ -316,6 +403,34 @@ export async function streamChat(
             }
           }
         }
+      } catch (err) {
+        // 0.105.0: a retryable failure after output reached the client is not
+        // a thrown error. The partial reply is returned marked `incomplete`
+        // — half-received tool calls are dropped, usage/finish are honest
+        // nulls — and the engine keeps it, nudges and continues. A caller
+        // abort (not retryable) and any non-retryable fault still surface.
+        if (streamed && isRetryable(err)) {
+          const endedAt = Date.now();
+          const droppedTools = [...toolAcc.values()].map((t) => t.name).filter((n) => n.length > 0);
+          return {
+            content,
+            ...(reasoningText ? { reasoning: reasoningText } : {}),
+            toolCalls: [],
+            incomplete: { reason: err instanceof ProviderStallError ? 'stall' : 'transport', droppedTools },
+            facts: {
+              ttftMs: firstTokenAt !== null ? firstTokenAt - started : null,
+              generationMs: firstTokenAt !== null ? endedAt - firstTokenAt : null,
+              promptTokens: null,
+              cachedTokens: null,
+              completionTokens: null,
+              providerHost: host,
+              httpStatus,
+              finishReason: null,
+              attempts,
+            },
+          };
+        }
+        throw err;
       } finally {
         if (abortReject) opts.signal?.removeEventListener('abort', abortReject);
         // THE v1 fix, verbatim in spirit: release the reader on every exit path.

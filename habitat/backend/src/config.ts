@@ -31,8 +31,12 @@ export interface CaConfig {
    *  tool calls the engine runs at once inside one model batch. Default
    *  4 (Hermes runs 8, but its tool set is lighter); clamped 1–16. */
   toolParallelMax: number;
-  /** Provider transport hardening (0.88.0): a stream that sends nothing
-   *  for this long is aborted and retried — the silent-hang guard. */
+  /** Provider transport hardening (0.88.0): the silent-hang guard. 0
+   *  (default, 0.105.0) derives an adaptive budget per call in provider.ts
+   *  (STALL_BASE_MS 180 s, 240 s over 50k prompt tokens, 300 s over 100k,
+   *  STALL_REASONING_FLOOR_MS 600 s for reasoning models — Hermes's
+   *  stale-stream patience); a positive value is the operator's explicit
+   *  fixed deadline and wins. */
   providerStallMs: number;
   /** Total attempts per model call (first try included); clamped 1–10. */
   providerMaxAttempts: number;
@@ -82,7 +86,7 @@ export const CONFIG_DEFAULTS: CaConfig = {
   contextWindow: 512000,
   runnerUrl: 'http://runner:3300',
   toolParallelMax: 4,
-  providerStallMs: 60_000,
+  providerStallMs: 0,
   providerMaxAttempts: 3,
   providerRetryBaseMs: 1_000,
   providerRetryMaxMs: 15_000,

@@ -67,6 +67,12 @@ export interface ChatMessage {
    *  content), shown collapsed in the window, and echoed back to the
    *  provider per the replayReasoning policy. */
   reasoning?: string;
+  /** Interrupted-stream continuation (0.105.0): an assistant fragment that
+   *  streamed before the provider cut the stream. The engine's continuation
+   *  completes it and stitches the pieces into ONE assistant message; the
+   *  marker never crosses the wire (materializeMessages builds WireMessage
+   *  field-by-field) and is cleared if the turn ends before stitching. */
+  continuationFragment?: boolean;
   /** Slash commands (0.101.0): a user history row that stands for a
    *  command rather than typed text (e.g. `nudge` for `/nudge`). The
    *  record keeps the row; the wire maps it to a system instruction —

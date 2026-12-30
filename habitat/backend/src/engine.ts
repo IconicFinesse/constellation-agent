@@ -104,6 +104,29 @@ export const STALL_GUARD_WINDOW = 12;
 export const LENGTH_CONTINUATION_NUDGE = 'Your previous reply ran out of output tokens inside reasoning and produced no answer. Answer the user directly now and keep further reasoning brief.';
 export const MAX_LENGTH_CONTINUATIONS = 1;
 
+/** Interrupted-stream continuation (0.105.0): a provider stream cut after
+ *  partial output (a stall, or a retryable transport failure mid-stream) is
+ *  not a dead end — the engine keeps what streamed, drops any half-received
+ *  tool call, nudges the model to continue and re-calls, bounded. Hermes's
+ *  partial-stream continuation (agent/turn_truncation.py _continue_text),
+ *  CA-shaped: the nudge rides as a system message (the pendingNudges
+ *  channel), visible text is kept as a `continuationFragment` row on the
+ *  history and stitched into ONE assistant message when the reply
+ *  completes. Reasoning-only partials store no row (an empty interim
+ *  assistant message draws 400s from strict providers) — the nudge alone. */
+export const STALL_CONTINUATION_NUDGE = 'Your previous reply was cut off by the provider mid-stream after partial output. Continue from exactly where you stopped — do not repeat work, text, or reasoning already produced. If you were in the middle of a tool call, issue that call again in full.';
+export const STALL_DROPPED_TOOL_NOTE = ' A tool call from the interrupted reply was dropped without running; call it again in full if you still need it.';
+export const MAX_STALL_CONTINUATIONS = 2;
+
+/** Pop the trailing continuation fragments of this turn off the history (in
+ *  arrival order). The caller merges their text into the reply that
+ *  completes the continuation, so one answered turn is one assistant row. */
+function takeTrailingFragments(history: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  while (history.length > 0 && history[history.length - 1].continuationFragment) out.unshift(history.pop() as ChatMessage);
+  return out;
+}
+
 /** Stable key for tool arguments: object keys sorted recursively, so
  *  `{a:1,b:2}` and `{b:2,a:1}` are the same call. */
 export function canonicalArgs(args: Record<string, unknown>): string {
@@ -625,6 +648,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   const guard = newGuardState();
   const pendingNudges: string[] = [];
   let lengthContinuations = 0;
+  let stallContinuations = 0;
   // Detach semantics (Phase 2 Step 4, revised 0.92.0): a turn parked at
   // the consent gate belongs to the gate, not to the client's connection —
   // the gate releases only on a decision. But a Stop is a Stop: the
@@ -710,6 +734,9 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         maxOutputTokens: cfg.maxOutputTokens, temperature: cfg.temperature,
         stallMs: cfg.providerStallMs, maxAttempts: cfg.providerMaxAttempts,
         retryBaseMs: cfg.providerRetryBaseMs, retryMaxMs: cfg.providerRetryMaxMs,
+        // 0.105.0: the calibrated prompt estimate feeds the adaptive stall
+        // budget (providerStallMs 0 = derive; an explicit value ignores it).
+        promptTokensEstimate: est,
       });
       // Provider transport hardening (0.88.0): a reply cut off by the token
       // cap is recorded, never silently completed — the trail note is the
@@ -717,6 +744,10 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       const turnStep: TrailStep = { kind: 'assistant-turn', ts: Date.now(), call: result.facts };
       const callNotes: string[] = [];
       if (result.facts.finishReason === 'length') callNotes.push('finish_reason=length');
+      if (result.incomplete) {
+        const dropped = result.incomplete.droppedTools;
+        callNotes.push(`stream interrupted (${result.incomplete.reason}) after partial output${dropped.length ? `; dropped ${dropped.length} tool-call fragment(s): ${dropped.join(', ')}` : ''}`);
+      }
       // Cache warmth (0.95.0): free observability — a real prompt (over
       // 10k tokens) that cached nothing says so in the trail.
       if (result.facts.promptTokens !== null && result.facts.promptTokens > 10_000 && (result.facts.cachedTokens ?? 0) === 0) callNotes.push('cache: cold');
@@ -729,6 +760,30 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       if (result.facts.promptTokens !== null) session.lastPromptTokens = result.facts.promptTokens;
       if (result.facts.promptTokens !== null || result.facts.completionTokens !== null) {
         turnTokens = (turnTokens ?? 0) + (result.facts.promptTokens ?? 0) + (result.facts.completionTokens ?? 0);
+      }
+
+      // Interrupted streams (0.105.0): the provider stream was cut after
+      // partial output reached the window. Keep what streamed, drop any
+      // half-received tool call, nudge the model to continue, re-call —
+      // bounded. Past the cap the turn ends with an honest error (the
+      // catch clears any fragment marker and keeps what the user saw).
+      if (result.incomplete) {
+        if (stallContinuations < MAX_STALL_CONTINUATIONS) {
+          stallContinuations += 1;
+          if (result.content.trim().length > 0) {
+            session.history.push({
+              role: 'assistant', content: result.content,
+              ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+              continuationFragment: true,
+            });
+            await saveSessionAsync(deps.dataDir, session);
+          }
+          pendingNudges.push(result.incomplete.droppedTools.length ? STALL_CONTINUATION_NUDGE + STALL_DROPPED_TOOL_NOTE : STALL_CONTINUATION_NUDGE);
+          if (pendingNudges.length > 4) pendingNudges.shift();
+          steps.push({ kind: 'guard', ts: Date.now(), status: 'ok', note: `stream interrupted after partial output — continuation nudge (${stallContinuations}/${MAX_STALL_CONTINUATIONS})` });
+          continue;
+        }
+        throw new Error(`the provider stream was interrupted after partial output (${result.incomplete.reason}) and ${MAX_STALL_CONTINUATIONS} continuation attempts did not complete the reply`);
       }
 
       if (result.toolCalls.length === 0) {
@@ -748,16 +803,22 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
           }
           throw new Error(`the model spent its whole reply budget (${result.facts.completionTokens ?? 'unknown'} tokens) inside reasoning and produced no answer (finish_reason=length)`);
         }
-        reply = result.content;
-        session.history.push({ role: 'assistant', content: reply, ...(result.reasoning ? { reasoning: result.reasoning } : {}) });
+        // Stitch any interrupted-stream fragments into the one answer row.
+        const frags = takeTrailingFragments(session.history);
+        reply = frags.map((f) => f.content).join('') + result.content;
+        const reasoning = frags.map((f) => f.reasoning ?? '').join('') + (result.reasoning ?? '');
+        session.history.push({ role: 'assistant', content: reply, ...(reasoning ? { reasoning } : {}) });
         await saveSessionAsync(deps.dataDir, session);
         break;
       }
 
+      const toolFrags = takeTrailingFragments(session.history);
+      const toolContent = toolFrags.map((f) => f.content).join('') + result.content;
+      const toolReasoning = toolFrags.map((f) => f.reasoning ?? '').join('') + (result.reasoning ?? '');
       session.history.push({
         role: 'assistant',
-        content: result.content,
-        ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+        content: toolContent,
+        ...(toolReasoning ? { reasoning: toolReasoning } : {}),
         tool_calls: result.toolCalls.map((tc) => ({ id: tc.id, type: 'function' as const, function: { name: tc.name, arguments: tc.arguments } })),
       });
       await saveSessionAsync(deps.dataDir, session);
@@ -870,6 +931,14 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     outcome = aborted ? 'stopped' : 'error';
     if (!aborted) errorText = (err instanceof Error ? err.message : 'unknown error').slice(0, 500);
     steps.push({ kind: 'turn-error', ts: Date.now(), status: err instanceof Error ? err.message : 'unknown error' });
+    // Interrupted-stream fragments (0.105.0): a turn that ends before its
+    // continuation completed keeps what actually streamed as visible
+    // assistant content — the marker is cleared so it never outlives the
+    // turn (the window renders the partial; a continue picks it up).
+    if (session.history.some((m) => m.continuationFragment)) {
+      for (const m of session.history) if (m.continuationFragment) delete m.continuationFragment;
+      try { await saveSessionAsync(deps.dataDir, session); } catch { /* best effort */ }
+    }
     // the user message stays in history (saved above); no assistant message is invented
   }
 
