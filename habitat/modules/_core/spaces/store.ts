@@ -127,9 +127,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const range = cameraRange(m);
     if (!bounds || !range) { camera = { x: 0, y: 0 }; return; }
     const centerCol = clamp((bounds.minCol + bounds.maxCol) / 2, range.minCenterCol, range.maxCenterCol);
-    const bar = document.querySelector('.menu-bar');
-    const barBottom = bar ? bar.getBoundingClientRect().bottom : 0;
     const canvasTop = canvas ? canvas.getBoundingClientRect().top : 0;
+    const barBottom = host.shell.chrome().top;
     const insetPx = Math.max(0, barBottom - canvasTop) + 0.5 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
     const insetRows = insetPx / Math.max(m.rowStep, 1);
     const centerRow = clamp((bounds.minRow + range.visibleHalfRows) - insetRows, range.minCenterRow, range.maxCenterRow);

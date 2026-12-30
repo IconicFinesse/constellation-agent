@@ -13,6 +13,10 @@ deliberately quiet: no hooks, nothing gated, no prompt presence.
 - View: reports the module index through the brokered API.
 - App: explicit `shell` metadata makes the routed view a launchable
   application (`app: true`, `launcher: true`).
+- Commands/menu (0.109.0): `shell.commands` declares `open` and
+  `settings` route commands; `shell.menus` attaches a `Reference` menu
+  that appears in the Menu Bar only while Reference is the active app.
+  Both commands surface in Dock search.
 - Settings pane: `shell.settings` declares the `reference` pane; Settings
   owns the frame, while the host mounts `settings-pane.html` +
   `settings-pane.ts` with this module's own API. It saves a note through

@@ -58,6 +58,30 @@
   --color-backdrop-star-halo-accent: rgba(148, 188, 255, 0.16);
   --color-ice: #9ad8ff;
   --color-hold: #ffc56f;
+  /* Constellation OS shared tokens (0.109.0): Menu Bar, Dock, Settings
+     surfaces, focus/active states, motion and responsive spacing. */
+  --os-surface-1: rgba(12, 22, 37, 0.94);
+  --os-surface-2: rgba(18, 31, 52, 0.96);
+  --os-surface-glass: rgba(10, 19, 33, 0.82);
+  --os-border: var(--color-border-soft);
+  --os-border-strong: var(--color-border-strong);
+  --os-focus-ring: 0 0 0 2px rgba(125, 220, 255, 0.55);
+  --os-active-bg: rgba(54, 91, 139, 0.28);
+  --os-hover-bg: rgba(54, 91, 139, 0.38);
+  --os-radius-sm: 8px;
+  --os-radius-md: 12px;
+  --os-radius-lg: 16px;
+  --os-space-1: 4px;
+  --os-space-2: 8px;
+  --os-space-3: 12px;
+  --os-space-4: 16px;
+  --os-space-5: 24px;
+  --os-motion-fast: 120ms ease;
+  --os-motion-base: 180ms ease;
+  --os-menu-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+  --os-bar-height: 38px;
+  --os-dock-height: 58px;
+  --os-dock-clearance: calc(env(safe-area-inset-bottom) + 86px);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; color: var(--color-text-primary); font: 15px/1.5 "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
@@ -220,14 +244,21 @@ a { color: var(--color-accent-primary); }
 
 .onscreen-menu { position: fixed; inset: 0 0 auto 0; z-index: 300; pointer-events: none; }
 .onscreen-menu > x-extension { display: block; }
+.onscreen-dock { position: fixed; inset: auto 0 0 0; z-index: 250; pointer-events: none; }
+.onscreen-dock > x-extension { display: block; }
+/* Narrow layouts wrap the Dock search above the app row, making the bar
+   taller than the desktop token; keep stage clearance in step. */
+@media (max-width: 760px) {
+  :root { --os-dock-height: 100px; --os-dock-clearance: calc(env(safe-area-inset-bottom) + 128px); }
+}
 
 .citizen-root { position: fixed; inset: 0; z-index: 400; pointer-events: none; }
 .router-stage { position: relative; z-index: 1; overflow-x: clip; }
-.router-stage-inner { width: min(100%, 84rem); margin: 0 auto; padding: var(--router-shell-start-clearance) 18px 48px; }
+.router-stage-inner { width: min(100%, 84rem); margin: 0 auto; padding: var(--router-shell-start-clearance) 18px var(--os-dock-clearance); }
 .stage-bleed { width: 100vw; margin-left: calc(50% - 50vw); }
 
 /* Toasts (v1 visual/chrome/toast): the window's transient voice. */
-.space-toast-stack { position: fixed; right: 1rem; bottom: 1rem; z-index: 1400; width: min(24rem, calc(100vw - 2rem)); display: flex; flex-direction: column; gap: 8px; }
+.space-toast-stack { position: fixed; right: 1rem; bottom: calc(var(--os-dock-clearance) + 0.25rem); z-index: 1400; width: min(24rem, calc(100vw - 2rem)); display: flex; flex-direction: column; gap: 8px; }
 .space-toast { border-radius: 1rem; background: var(--color-surface-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--color-border-soft); padding: 12px 14px; font-size: 14px; color: var(--color-text-primary); animation: toast-in 140ms ease; }
 .space-toast.success { border-color: rgba(124, 228, 176, 0.45); }
 .host-confirm-overlay { position: fixed; inset: 0; z-index: 1500; background: rgba(4, 8, 16, 0.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 1rem; }

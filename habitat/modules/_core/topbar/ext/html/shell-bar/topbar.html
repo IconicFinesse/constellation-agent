@@ -1,14 +1,17 @@
 <div class="menu-bar topbar" data-panel-store="store.ts">
-  <a class="topbar-wordmark" href="#/" title="Home"><x-icon>home</x-icon><span class="topbar-wordmark-label">Constellation</span></a>
+  <div class="topbar-root-menu">
+    <button type="button" class="topbar-wordmark" id="topbar-constellation-toggle" data-dropdown-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="topbar-constellation-menu" title="Constellation menu"><x-icon>home</x-icon><span class="topbar-wordmark-label">Constellation</span><x-icon class="topbar-menu-caret">expand_more</x-icon></button>
+    <div class="topbar-dropdown topbar-menu-dropdown" id="topbar-constellation-menu" role="menu" aria-label="Constellation" hidden></div>
+  </div>
+  <div class="topbar-active-menus" aria-label="Application menus"></div>
   <div class="topbar-apps">
-    <button type="button" class="topbar-apps-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="topbar-apps-menu"><x-icon>apps</x-icon><span class="topbar-apps-label">Applications</span><x-icon class="topbar-apps-caret">expand_more</x-icon></button>
-    <div class="topbar-apps-menu" id="topbar-apps-menu" role="menu" aria-label="Applications" hidden></div>
+    <button type="button" class="topbar-apps-toggle" data-dropdown-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="topbar-apps-menu"><x-icon>apps</x-icon><span class="topbar-apps-label">Applications</span><x-icon class="topbar-apps-caret">expand_more</x-icon></button>
+    <div class="topbar-dropdown topbar-apps-menu" id="topbar-apps-menu" role="menu" aria-label="Applications" hidden></div>
   </div>
   <nav class="topbar-menus"><x-extension seam="frame-menu"></x-extension></nav>
   <span class="bar-start"><x-extension seam="bar_start"></x-extension></span>
   <span class="topbar-slot topbar-left"><x-extension seam="topbar-left"></x-extension></span>
   <span class="topbar-slot topbar-center"><x-extension seam="topbar-center"></x-extension></span>
   <span class="topbar-slot topbar-right"><x-extension seam="topbar-right"></x-extension></span>
-  <button type="button" class="topbar-holds" title="Pending approvals" hidden><x-icon>how_to_reg</x-icon><span class="topbar-holds-count">0</span></button>
-  <button type="button" class="topbar-logout" title="Sign out"><x-icon>logout</x-icon><span>Logout</span></button>
+  <div class="topbar-status" role="status" aria-live="polite"></div>
 </div>

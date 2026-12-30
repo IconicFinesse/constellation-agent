@@ -23,6 +23,29 @@ export interface SettingsPaneMount {
   unmount(): void;
 }
 
+export interface SettingsPaneContribution {
+  id: string; title: string; description: string; icon: string; order: number; view: string; store: string | null;
+  category: string; keywords: string[];
+}
+export interface ShellCommandAction { kind: 'route' | 'system' | 'event'; route?: string; system?: string; event?: string }
+export interface ShellCommandInfo {
+  id: string; localId: string; ownerId: string; ownerTitle: string; title: string; description: string;
+  icon: string; category: string; order: number; shortcut: string; keywords: string[]; visible: boolean; enabled: boolean;
+  action: ShellCommandAction;
+}
+export interface ShellMenuInfo {
+  id: string; localId: string; ownerId: string; ownerTitle: string; title: string; order: number; commands: ShellCommandInfo[];
+}
+export interface ShellStatusValue { text?: string; tone?: 'info' | 'success' | 'warning' | 'error'; visible?: boolean }
+export interface ShellStatusInfo {
+  id: string; localId: string; ownerId: string; ownerTitle: string; title: string; description: string; icon: string;
+  order: number; visible: boolean; command: ShellCommandInfo | null; value: ShellStatusValue | null;
+}
+export interface ShellSettingsInfo extends SettingsPaneContribution {
+  fullId: string; ownerId: string; ownerTitle: string; ownerIcon: string; route: string;
+}
+export interface ShellChrome { top: number; bottom: number }
+
 export interface ShellService {
   /** Launcher-visible, loaded applications in stable alphabetical order. */
   listApps(): Promise<ShellAppInfo[]>;
@@ -34,6 +57,19 @@ export interface ShellService {
   onActiveApp(handler: (app: ShellAppInfo | null) => void): () => void;
   /** Mount one declared Settings pane using its contributor's own store/API. */
   mountSettingsPane(target: HTMLElement, ownerId: string, paneId: string): Promise<SettingsPaneMount>;
+  listCommands(): Promise<ShellCommandInfo[]>;
+  runCommand(id: string): Promise<boolean>;
+  listMenus(): Promise<ShellMenuInfo[]>;
+  listActiveMenus(): Promise<ShellMenuInfo[]>;
+  listStatus(): Promise<ShellStatusInfo[]>;
+  publishStatus(statusId: string, value: ShellStatusValue): void;
+  onStatus(handler: () => void): () => void;
+  listSettings(): Promise<ShellSettingsInfo[]>;
+  openSettings(ownerId: string, paneId: string): Promise<boolean>;
+  chrome(): ShellChrome;
+  spaceOpen(): boolean;
+  setSpaceOpen(open: boolean): void;
+  onSpaceOpen(handler: (open: boolean) => void): () => void;
 }
 
 export interface StorageListing { ok: true; path: string; entries: { name: string; dir: boolean; size: number }[] }
@@ -169,8 +205,19 @@ export class WindowHost {
   private mountedId: string | null = null;
   private activeAppInfo: ShellAppInfo | null = null;
   private activeAppListeners = new Set<(app: ShellAppInfo | null) => void>();
+  private statusValues = new Map<string, ShellStatusValue>();
+  private statusListeners = new Set<() => void>();
+  private spaceOpenState = false;
+  private spaceOpenListeners = new Set<(open: boolean) => void>();
+  private chromeTopEl: HTMLElement | null = null;
+  private chromeBottomEl: HTMLElement | null = null;
 
   constructor(private stage: HTMLElement) {}
+
+  setChromeElements(top: HTMLElement | null, bottom: HTMLElement | null): void {
+    this.chromeTopEl = top;
+    this.chromeBottomEl = bottom;
+  }
 
   get currentModule(): string | null { return this.mountedId; }
 
@@ -246,6 +293,165 @@ export class WindowHost {
   onActiveApp(handler: (app: ShellAppInfo | null) => void): () => void {
     this.activeAppListeners.add(handler);
     return () => { this.activeAppListeners.delete(handler); };
+  }
+
+  private commandsFor(modules: ModuleInfo[], allow: (m: ModuleInfo) => boolean = () => true): ShellCommandInfo[] {
+    const out: ShellCommandInfo[] = [];
+    for (const m of modules) {
+      if (m.status !== 'loaded' || !m.shell || !allow(m)) continue;
+      for (const cmd of m.shell.commands ?? []) {
+        out.push({
+          ...cmd, id: `${m.id}:${cmd.id}`, localId: cmd.id, ownerId: m.id, ownerTitle: m.title,
+        });
+      }
+    }
+    return out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+  }
+
+  async listCommands(): Promise<ShellCommandInfo[]> {
+    const { modules } = await getModules();
+    return this.commandsFor(modules);
+  }
+
+  async runCommand(id: string): Promise<boolean> {
+    const cmd = (await this.listCommands()).find((c) => c.id === id);
+    if (!cmd || !cmd.enabled) return false;
+    const action = cmd.action;
+    if (action.kind === 'route' && action.route) { location.hash = action.route; return true; }
+    if (action.kind === 'system') {
+      if (action.system === 'about') { window.dispatchEvent(new CustomEvent('ca:shell-about')); return true; }
+      if (action.system === 'sign-out') { document.dispatchEvent(new CustomEvent('ca:sign-out')); return true; }
+      return false;
+    }
+    if (action.kind === 'event' && action.event) {
+      window.dispatchEvent(new CustomEvent(action.event, { detail: { commandId: id, ownerId: cmd.ownerId } }));
+      return true;
+    }
+    return false;
+  }
+
+  private menusFor(modules: ModuleInfo[], allow: (m: ModuleInfo) => boolean = () => true): ShellMenuInfo[] {
+    const out: ShellMenuInfo[] = [];
+    for (const m of modules) {
+      if (m.status !== 'loaded' || !m.shell || !allow(m)) continue;
+      const commands = this.commandsFor([m]);
+      const byLocal = new Map(commands.map((c) => [c.localId, c]));
+      for (const menu of m.shell.menus ?? []) {
+        const resolved = menu.commands.map((ref) => byLocal.get(ref)).filter((c): c is ShellCommandInfo => !!c);
+        out.push({
+          id: `${m.id}:${menu.id}`, localId: menu.id, ownerId: m.id, ownerTitle: m.title,
+          title: menu.title, order: menu.order, commands: resolved,
+        });
+      }
+    }
+    return out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+  }
+
+  async listMenus(): Promise<ShellMenuInfo[]> {
+    const { modules } = await getModules();
+    return this.menusFor(modules);
+  }
+
+  async listActiveMenus(): Promise<ShellMenuInfo[]> {
+    const ownerId = this.activeAppInfo?.id;
+    if (!ownerId) return [];
+    const { modules } = await getModules();
+    return this.menusFor(modules, (m) => m.id === ownerId);
+  }
+
+  async listStatus(): Promise<ShellStatusInfo[]> {
+    const { modules } = await getModules();
+    const out: ShellStatusInfo[] = [];
+    for (const m of modules) {
+      if (m.status !== 'loaded' || !m.shell) continue;
+      const commands = this.commandsFor([m]);
+      const byLocal = new Map(commands.map((c) => [c.localId, c]));
+      for (const st of m.shell.status ?? []) {
+        const id = `${m.id}:${st.id}`;
+        const value = this.statusValues.get(id) ?? null;
+        out.push({
+          ...st, id, localId: st.id, ownerId: m.id, ownerTitle: m.title,
+          visible: value?.visible ?? st.visible,
+          command: st.command ? byLocal.get(st.command) ?? null : null,
+          value,
+        });
+      }
+    }
+    return out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+  }
+
+  publishStatus(ownerId: string, statusId: string, value: ShellStatusValue): void {
+    const clean: ShellStatusValue = {};
+    if (typeof value.text === 'string') clean.text = value.text.slice(0, 80);
+    if (value.tone === 'info' || value.tone === 'success' || value.tone === 'warning' || value.tone === 'error') clean.tone = value.tone;
+    if (typeof value.visible === 'boolean') clean.visible = value.visible;
+    const id = `${ownerId}:${statusId}`;
+    void getModules().then(({ modules }) => {
+      const owner = modules.find((m) => m.id === ownerId && m.status === 'loaded' && m.shell);
+      if (!owner || !(owner.shell!.status ?? []).some((s) => s.id === statusId)) return;
+      const prev = this.statusValues.get(id) ?? {};
+      this.statusValues.set(id, { ...prev, ...clean });
+      for (const handler of [...this.statusListeners]) {
+        try { handler(); } catch { /* isolated */ }
+      }
+    }).catch(() => { /* signed out/offline */ });
+  }
+
+  onStatus(handler: () => void): () => void {
+    this.statusListeners.add(handler);
+    return () => { this.statusListeners.delete(handler); };
+  }
+
+  async listSettings(): Promise<ShellSettingsInfo[]> {
+    const { modules } = await getModules();
+    const out: ShellSettingsInfo[] = [];
+    for (const m of modules) {
+      if (m.status !== 'loaded' || !m.shell) continue;
+      for (const pane of m.shell.settings ?? []) {
+        const fullId = `${m.id}:${pane.id}`;
+        out.push({
+          ...pane, fullId, ownerId: m.id, ownerTitle: m.title, ownerIcon: m.icon,
+          route: `#/m/_core/settings?page=${encodeURIComponent(fullId)}`,
+        });
+      }
+    }
+    return out.sort((a, b) =>
+      a.category.localeCompare(b.category, undefined, { sensitivity: 'base' })
+      || a.order - b.order
+      || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
+      || a.fullId.localeCompare(b.fullId));
+  }
+
+  async openSettings(ownerId: string, paneId: string): Promise<boolean> {
+    const pane = (await this.listSettings()).find((p) => p.ownerId === ownerId && p.id === paneId);
+    if (!pane) return false;
+    location.hash = pane.route;
+    return true;
+  }
+
+  chrome(): ShellChrome {
+    const topRect = this.chromeTopEl?.getBoundingClientRect();
+    const bottomRect = this.chromeBottomEl?.getBoundingClientRect();
+    const top = topRect ? Math.max(0, Math.round(topRect.bottom)) : 0;
+    const bottom = bottomRect && bottomRect.height > 0 && bottomRect.top < window.innerHeight
+      ? Math.max(0, Math.round(window.innerHeight - bottomRect.top))
+      : 0;
+    return { top, bottom };
+  }
+
+  spaceOpen(): boolean { return this.spaceOpenState; }
+
+  setSpaceOpen(open: boolean): void {
+    if (this.spaceOpenState === open) return;
+    this.spaceOpenState = open;
+    for (const handler of [...this.spaceOpenListeners]) {
+      try { handler(open); } catch { /* isolated */ }
+    }
+  }
+
+  onSpaceOpen(handler: (open: boolean) => void): () => void {
+    this.spaceOpenListeners.add(handler);
+    return () => { this.spaceOpenListeners.delete(handler); };
   }
 
   /** Mount a Settings pane declared by another module. Rejects undeclared
@@ -641,6 +847,19 @@ export class WindowHost {
         activeApp: () => this.activeApp(),
         onActiveApp: (handler) => this.onActiveApp(handler),
         mountSettingsPane: (target, ownerId, paneId) => this.mountSettingsPane(target, ownerId, paneId),
+        listCommands: () => this.listCommands(),
+        runCommand: (id: string) => this.runCommand(id),
+        listMenus: () => this.listMenus(),
+        listActiveMenus: () => this.listActiveMenus(),
+        listStatus: () => this.listStatus(),
+        publishStatus: (statusId, value) => this.publishStatus(info.id, statusId, value),
+        onStatus: (handler) => this.onStatus(handler),
+        listSettings: () => this.listSettings(),
+        openSettings: (ownerId, paneId) => this.openSettings(ownerId, paneId),
+        chrome: () => this.chrome(),
+        spaceOpen: () => this.spaceOpen(),
+        setSpaceOpen: (open) => this.setSpaceOpen(open),
+        onSpaceOpen: (handler) => this.onSpaceOpen(handler),
       },
     };
   }

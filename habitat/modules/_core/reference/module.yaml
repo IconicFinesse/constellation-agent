@@ -19,11 +19,39 @@ tiles:
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Reference
+      description: Open the worked example app
+      icon: open_in_new
+      category: Reference
+      order: 10
+      keywords: ["example", "reference"]
+      action:
+        kind: route
+        route: "#/m/_core/reference"
+    - id: settings
+      title: Reference Settings
+      description: Open the Reference Settings pane
+      icon: settings
+      category: Reference
+      order: 20
+      keywords: ["pane", "example"]
+      action:
+        kind: route
+        route: "#/m/_core/settings?page=_core%2Freference%3Areference"
+  menus:
+    - id: reference
+      title: Reference
+      order: 10
+      commands: ["open", "settings"]
   settings:
     - id: reference
       title: Reference pane
       description: "A worked Settings pane backed by this module's own storage."
       icon: "library_books"
+      category: Modules
       order: 50
+      keywords: ["example", "storage"]
       view: settings-pane.html
       store: settings-pane.ts

@@ -1,0 +1,8 @@
+title: Dock
+description: Persistent launcher and command surface — automatic application listing, app/Settings/command search, active-app switching, and versioned Dock pins/order.
+icon: "dock"
+seams:
+  - dock-bar
+shell:
+  version: 1
+  app: false

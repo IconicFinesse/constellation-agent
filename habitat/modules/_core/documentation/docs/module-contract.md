@@ -32,25 +32,62 @@ tool without running module code), which are strict.
         title: Preferences
         description: What this pane configures
         icon: "tune"
+        category: Modules      # Settings nav category (default Modules)
         order: 50
+        keywords: ["prefs"]    # extra Settings search terms
         view: settings-pane.html
         store: settings-pane.ts
+    commands:          # typed commands for menus, Dock search, shortcuts
+      - id: open
+        title: Open Reference
+        description: Open the example app
+        icon: open_in_new
+        category: General
+        order: 10
+        keywords: ["example"]
+        visible: true
+        enabled: true
+        action:
+          kind: route    # route | system | event
+          route: "#/m/_core/reference"
+    menus:             # active-app menu contributions (owner module only)
+      - id: main
+        title: Reference
+        order: 10
+        commands: ["open"]
+    status:            # typed status cluster entries; live via publishStatus
+      - id: health
+        title: Health
+        description: Reference health
+        icon: monitor_heart
+        order: 10
+        visible: false
+        command: open
   ```
   `app` defaults to whether a routed `view` exists, and `launcher`
   defaults to `app`. A module with a `view` becomes a launcher-visible
   application automatically; an explicit `app: false` keeps a view
   internal. `launcher: false` keeps the app addressable by its stable
   route without listing it in Applications. `settings` contributes
-  one or more panes to the Settings surface: Settings owns the card
-  and header, while the host mounts the pane's root-level view/store
-  with the CONTRIBUTING module's brokered API. A failure marks the
-  module or pane clearly; unknown fields, bad versions, bad pane ids,
-  paths that are not safe root filenames, and missing files are
-  validation errors. `module_scaffold` starts new modules explicitly
-  as applications (`app: true`, `launcher: true`). Remove old
-  hard-coded `frame-menu` app anchors: the operating system generates
-  the Applications menu from this registry and rescans feed it
-  automatically.
+  one or more panes to the Settings surface: Settings owns the
+  navigation, category, search, header, and failure display, while the
+  host mounts the pane's root-level view/store with the CONTRIBUTING
+  module's brokered API. `commands` are typed commands with safe
+  `route` (`#/…`), allowlisted `system` (`about` or `sign-out`), or
+  namespaced `event` actions; Dock search and Menu Bar menus run them
+  by stable owner-qualified id and honour `visible`/`enabled`. `menus`
+  attach command lists to the owning module's application only; the
+  Menu Bar (`_core/topbar`) owns the Constellation menu and generated
+  Applications menu. `status` declares typed status entries; owners
+  publish live text/tone/visibility with `host.shell.publishStatus`
+  and clicking follows the declared command. A failure marks the
+  module or pane clearly; unknown fields, bad versions, bad ids/paths,
+  non-safe routes, unknown commands, and missing files are validation
+  errors. `module_scaffold` starts new modules explicitly as
+  applications (`app: true`, `launcher: true`). Remove old hard-coded
+  `frame-menu` app anchors: the operating system generates the
+  Applications menu from this registry and rescans feed it
+  automatically, including the Dock (`_core/dock`, 0.109.0).
 
 ## The two halves
 
@@ -117,10 +154,17 @@ What the host hands every store, beyond the brokered API:
   data or state.
 - `host.shell` — OS shell services: `listApps()` (launcher-visible
   loaded apps), `openApp(id)` (stable module route), `activeApp()` and
-  `onActiveApp(handler)` (current app identity), and
-  `mountSettingsPane(target, ownerId, paneId)` (mount a declared pane
-  with its contributor's host API). Settings uses the same service;
-  avoid duplicating routes or pane mounting.
+  `onActiveApp(handler)` (current app identity), `listCommands()` /
+  `runCommand(id)` (typed command registry, disabled commands refuse),
+  `listMenus()` / `listActiveMenus()` (owner-qualified menus and the
+  active app's menus), `listStatus()` / `publishStatus(id, value)` /
+  `onStatus(handler)` (typed status cluster), `listSettings()` /
+  `openSettings(ownerId, paneId)`, `mountSettingsPane(target, ownerId,
+  paneId)` (mount a declared pane with its contributor's host API),
+  `chrome()` (Menu Bar/Dock insets for collision-aware placement), and
+  `spaceOpen()` / `setSpaceOpen(open)` / `onSpaceOpen(handler)` (bar
+  ownership without DOM lookups). Menu Bar, Dock, and Settings use the
+  same services; avoid duplicating routes, menus, or pane mounting.
 - `module_scaffold` (a core tool, agent side) — stamps the authoring
   kit's module template into `modules/brauk/<name>/`, manifest
   pre-validated with the loader's own validator, versioned, and

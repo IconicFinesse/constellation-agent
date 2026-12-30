@@ -113,6 +113,13 @@ async function renderShell(): Promise<void> {
   header.innerHTML = '<x-extension seam="shell-bar"></x-extension>';
   app.appendChild(header);
 
+  // Dock mount point (0.109.0): persistent launcher/search surface owned
+  // by the _core/dock module, read by shell.chrome() for collision-aware
+  // placement. It sits outside the stage so navigation never unmounts it.
+  const dockHost = el('footer', 'onscreen-dock');
+  dockHost.innerHTML = '<x-extension seam="dock-bar"></x-extension>';
+  app.appendChild(dockHost);
+
   // Sign-out is the shell's one retained bar duty: the token and the
   // sign-in screen live here, so the topbar module asks via event.
   document.addEventListener('ca:sign-out', () => {
@@ -128,7 +135,9 @@ async function renderShell(): Promise<void> {
   app.appendChild(stage);
 
   const moduleHost = new WindowHost(moduleStage as HTMLDivElement);
+  moduleHost.setChromeElements(header as HTMLElement, dockHost as HTMLElement);
   void moduleHost.composeInto(header as HTMLElement);
+  void moduleHost.composeInto(dockHost as HTMLElement);
 
   // The citizen (the agent) is simply PRESENT, as in v1 — it mounts
   // with the shell and rests on every page; there is no launcher step.

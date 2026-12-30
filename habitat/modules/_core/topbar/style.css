@@ -8,9 +8,36 @@
 .topbar { pointer-events: auto; position: relative; width: 100%; height: calc(env(safe-area-inset-top) + 38px); padding: env(safe-area-inset-top) 10px 0; display: flex; align-items: center; gap: 10px; background: linear-gradient(180deg, rgba(9, 19, 32, 0.34), rgba(12, 23, 39, 0.26) 58%, rgba(14, 26, 43, 0.22)); backdrop-filter: blur(10px) saturate(1.02); -webkit-backdrop-filter: blur(10px) saturate(1.02); }
 .topbar::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(126, 203, 255, 0.82), rgba(181, 236, 255, 0.94), rgba(126, 203, 255, 0.82), transparent); }
 
-.topbar-wordmark { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; color: var(--color-text-primary); text-decoration: none; font-size: 14px; font-weight: 650; letter-spacing: .02em; white-space: nowrap; }
-.topbar-wordmark:hover { background: #142238; }
+.topbar-wordmark { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; background: transparent; border: none; border-radius: 8px; color: var(--color-text-primary); text-decoration: none; font-family: inherit; font-size: 14px; font-weight: 650; letter-spacing: .02em; white-space: nowrap; cursor: pointer; }
+.topbar-wordmark:hover { background: var(--os-hover-bg); }
+.topbar-wordmark:focus-visible, .topbar-apps-toggle:focus-visible, .topbar-menu-toggle:focus-visible, .topbar-command-item:focus-visible, .topbar-status-item:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .topbar-wordmark x-icon { font-size: 19px; color: var(--color-accent-primary); }
+.topbar-menu-caret { font-size: 16px; color: var(--color-text-secondary); }
+.topbar-root-menu, .topbar-app-menu { position: relative; }
+.topbar-active-menus { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.topbar-menu-toggle { display: inline-flex; align-items: center; gap: 4px; background: transparent; border: none; padding: 4px 8px; border-radius: var(--os-radius-sm); color: var(--color-text-primary); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; white-space: nowrap; transition: background var(--os-motion-fast); }
+.topbar-menu-toggle:hover, .topbar-menu-toggle[aria-expanded="true"] { background: var(--os-hover-bg); }
+.topbar-dropdown[hidden] { display: none; }
+.topbar-menu-dropdown { position: absolute; top: calc(100% + 7px); left: 0; z-index: 85; min-width: min(17rem, calc(100vw - 20px)); max-height: min(32rem, calc(100vh - 70px)); overflow-y: auto; padding: 6px; border: 1px solid var(--os-border); border-radius: var(--os-radius-md); background: var(--os-surface-1); box-shadow: var(--os-menu-shadow); backdrop-filter: blur(14px); }
+.topbar-command-item { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; border: none; border-radius: var(--os-radius-sm); padding: 8px 9px; color: var(--color-text-primary); font: inherit; text-align: left; cursor: pointer; }
+.topbar-command-item:hover:not(:disabled), .topbar-command-item:focus-visible { background: var(--os-hover-bg); outline: none; }
+.topbar-command-item:disabled { opacity: .45; cursor: not-allowed; }
+.topbar-command-shortcut { margin-left: auto; color: var(--color-text-tertiary); font-size: 11px; }
+.topbar-status { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; }
+.topbar-status-item { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 1px solid var(--os-border); border-radius: 999px; padding: 2px 8px; color: var(--color-text-primary); font: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap; }
+button.topbar-status-item { cursor: pointer; }
+.topbar-status-item x-icon { font-size: 15px; }
+.topbar-status-item.is-warning { background: var(--color-status-warning); color: var(--color-accent-ink); border-color: transparent; font-weight: 700; }
+.topbar-status-item.is-error { border-color: rgba(255, 141, 152, 0.55); color: var(--color-status-danger); }
+.topbar-status-item.is-success { border-color: rgba(124, 228, 176, 0.45); color: var(--color-status-success); }
+.topbar-status-item.is-info { color: var(--color-accent-primary); }
+.topbar-about-overlay { position: fixed; inset: 0; z-index: 1600; background: rgba(4, 8, 16, 0.55); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 1rem; pointer-events: auto; }
+.topbar-about-card { width: min(24rem, 100%); border-radius: var(--os-radius-lg); background: var(--os-surface-2); border: 1px solid var(--os-border-strong); box-shadow: var(--os-menu-shadow); padding: var(--os-space-5); color: var(--color-text-primary); }
+.topbar-about-card h3 { margin: 0 0 4px; font-size: 18px; }
+.topbar-about-version { margin: 0; color: var(--color-accent-primary); font-size: 13px; }
+.topbar-about-meta, .topbar-about-note { margin: 8px 0 0; color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; }
+.topbar-about-close { margin-top: 16px; height: 34px; border-radius: 10px; border: 1px solid var(--os-border); background: var(--os-surface-1); color: var(--color-text-primary); padding: 0 14px; cursor: pointer; font: inherit; }
+.topbar-about-close:hover { border-color: var(--color-ice); color: var(--color-ice); }
 
 /* Applications menu (0.108.0) — generated from the module shell registry.
    macOS-like dropdown anchored to the bar, not a floating panel. */
@@ -19,7 +46,7 @@
 .topbar-apps-toggle:hover, .topbar-apps-toggle[aria-expanded="true"] { background: rgba(24, 37, 64, 0.72); }
 .topbar-apps-toggle x-icon { font-size: 17px; color: var(--color-accent-primary); }
 .topbar-apps-toggle .topbar-apps-caret { font-size: 16px; color: var(--color-text-secondary); }
-.topbar-apps-menu { position: absolute; top: calc(100% + 7px); left: 0; z-index: 80; width: min(20rem, calc(100vw - 20px)); max-height: min(32rem, calc(100vh - 70px)); overflow-y: auto; padding: 6px; border: 1px solid var(--color-border-soft); border-radius: 12px; background: rgba(12, 22, 37, 0.97); box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42); backdrop-filter: blur(14px); }
+.topbar-apps-menu { position: absolute; top: calc(100% + 7px); left: 0; z-index: 80; width: min(20rem, calc(100vw - 20px)); max-height: min(32rem, calc(100vh - 70px)); overflow-y: auto; padding: 6px; border: 1px solid var(--os-border); border-radius: var(--os-radius-md); background: var(--os-surface-1); box-shadow: var(--os-menu-shadow); backdrop-filter: blur(14px); }
 .topbar-apps-menu[hidden] { display: none; }
 .topbar-app-link { display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: 8px; color: var(--color-text-primary); text-decoration: none; }
 .topbar-app-link:hover, .topbar-app-link:focus-visible { background: rgba(54, 91, 139, 0.38); outline: none; }
@@ -68,6 +95,8 @@
 }
 @media (max-width: 560px) {
   .topbar-wordmark-label, .topbar-apps-label { display: none; }
-  .topbar-apps-toggle .topbar-apps-caret { display: none; }
-  .topbar-logout span { display: none; }
+  .topbar-apps-toggle .topbar-apps-caret, .topbar-menu-caret { display: none; }
+  .topbar-wordmark .topbar-menu-caret { display: inline; }
+  .topbar-active-menus { overflow-x: auto; scrollbar-width: none; }
+  .topbar-status-text { display: none; }
 }

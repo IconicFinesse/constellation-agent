@@ -43,10 +43,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
   // While a space is open, v1's pill carries the space controls
   // INSTEAD of the dashboard's bar_start furniture (New Space, the
-  // Welcome toggle) — the bar carries .space-open and the window
-  // sheet hides the other fragments (Parity Batch 11).
+  // Welcome toggle). 0.109.0: the bar-open state is owned by typed
+  // host.shell space state — no DOM lookup of the Menu Bar.
   function setBarOpen(open: boolean): void {
-    root?.closest('.menu-bar')?.classList.toggle('space-open', open);
+    host.shell.setSpaceOpen(open);
   }
 
   async function load(): Promise<void> {

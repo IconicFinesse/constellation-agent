@@ -1,36 +1,20 @@
 <section class="settings-root">
-  <div class="settings-grid">
-    <aside class="settings-identity" data-role="identity"></aside>
-    <div class="settings-main">
-      <section class="card settings-card">
-        <h3>Profile</h3>
-        <div data-role="profile"></div>
-      </section>
-      <section class="card settings-card">
-        <h3>Agent soul</h3>
-        <div data-role="identity-soul"></div>
-      </section>
-      <section class="card settings-card">
-        <h3>About Brauk</h3>
-        <div data-role="identity-user"></div>
-      </section>
-      <section class="card settings-card">
-        <h3>Password</h3>
-        <div data-role="password"></div>
-      </section>
-      <section class="card settings-card">
-        <h3>Provider</h3>
-        <div data-role="provider"></div>
-      </section>
-      <section class="card settings-card">
-        <h3>Engine</h3>
-        <div data-role="engine"></div>
-      </section>
-      <section class="card settings-card">
-        <h3>Module settings</h3>
-        <p class="settings-note">Panes contributed by installed modules. Each pane saves through its own module, not through Settings.</p>
-        <div data-role="module-settings"></div>
-      </section>
+  <header class="settings-header">
+    <span class="settings-eyebrow">Constellation OS</span>
+    <h2>System Settings</h2>
+    <p class="settings-header-note">Account, agent, model, engine, and module preferences in one searchable place.</p>
+  </header>
+  <div class="settings-layout">
+    <aside class="settings-sidebar" aria-label="Settings navigation">
+      <div class="settings-search">
+        <x-icon class="settings-search-icon">search</x-icon>
+        <input type="search" class="settings-search-input" placeholder="Search settings" aria-label="Search Settings pages" autocomplete="off" spellcheck="false">
+      </div>
+      <nav class="settings-nav" data-role="settings-nav" aria-label="Settings pages"></nav>
+    </aside>
+    <div class="settings-content">
+      <div class="settings-content-head" data-role="settings-head"></div>
+      <div class="settings-pane-host" data-role="settings-pane"></div>
     </div>
   </div>
 </section>

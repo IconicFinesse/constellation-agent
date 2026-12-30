@@ -35,6 +35,75 @@ export interface SettingsPaneContribution {
   order: number;
   view: string;
   store: string | null;
+  category: string;
+  keywords: string[];
+}
+
+export interface ShellCommandAction {
+  kind: 'route' | 'system' | 'event';
+  route?: string;
+  system?: string;
+  event?: string;
+}
+
+export interface ShellCommandInfo {
+  id: string;
+  localId: string;
+  ownerId: string;
+  ownerTitle: string;
+  title: string;
+  description: string;
+  icon: string;
+  category: string;
+  order: number;
+  shortcut: string;
+  keywords: string[];
+  visible: boolean;
+  enabled: boolean;
+  action: ShellCommandAction;
+}
+
+export interface ShellMenuInfo {
+  id: string;
+  localId: string;
+  ownerId: string;
+  ownerTitle: string;
+  title: string;
+  order: number;
+  commands: ShellCommandInfo[];
+}
+
+export interface ShellStatusValue {
+  text?: string;
+  tone?: 'info' | 'success' | 'warning' | 'error';
+  visible?: boolean;
+}
+
+export interface ShellStatusInfo {
+  id: string;
+  localId: string;
+  ownerId: string;
+  ownerTitle: string;
+  title: string;
+  description: string;
+  icon: string;
+  order: number;
+  visible: boolean;
+  command: ShellCommandInfo | null;
+  value: ShellStatusValue | null;
+}
+
+export interface ShellSettingsInfo extends SettingsPaneContribution {
+  fullId: string;
+  ownerId: string;
+  ownerTitle: string;
+  ownerIcon: string;
+  route: string;
+}
+
+export interface ShellChrome {
+  top: number;
+  bottom: number;
 }
 
 export interface ModuleShell {
@@ -42,6 +111,12 @@ export interface ModuleShell {
   application: boolean;
   launcher: boolean;
   settings: SettingsPaneContribution[];
+  commands: {
+    id: string; title: string; description: string; icon: string; category: string; order: number;
+    shortcut: string; keywords: string[]; visible: boolean; enabled: boolean; action: ShellCommandAction;
+  }[];
+  menus: { id: string; title: string; order: number; commands: string[] }[];
+  status: { id: string; title: string; description: string; icon: string; order: number; visible: boolean; command: string | null }[];
 }
 
 export interface ShellAppInfo {
@@ -71,6 +146,32 @@ export interface ShellService {
   onActiveApp(handler: (app: ShellAppInfo | null) => void): () => void;
   /** Mount one declared Settings pane using its contributor's own store/API. */
   mountSettingsPane(target: HTMLElement, ownerId: string, paneId: string): Promise<SettingsPaneMount>;
+  /** Loaded commands from every module's validated shell declaration. */
+  listCommands(): Promise<ShellCommandInfo[]>;
+  /** Run a command by its stable owner-qualified id. Disabled commands refuse. */
+  runCommand(id: string): Promise<boolean>;
+  /** Loaded menu contributions (owner-qualified). */
+  listMenus(): Promise<ShellMenuInfo[]>;
+  /** Menus attached to the currently active application's owning module. */
+  listActiveMenus(): Promise<ShellMenuInfo[]>;
+  /** Typed status entries with any live values published by their owners. */
+  listStatus(): Promise<ShellStatusInfo[]>;
+  /** Publish live value/visibility for one status entry declared by this module. */
+  publishStatus(statusId: string, value: ShellStatusValue): void;
+  /** Subscribe to status value changes; returns the unsubscribe function. */
+  onStatus(handler: () => void): () => void;
+  /** All declared Settings pages/panes from loaded modules. */
+  listSettings(): Promise<ShellSettingsInfo[]>;
+  /** Open System Settings at a stable page route. */
+  openSettings(ownerId: string, paneId: string): Promise<boolean>;
+  /** Shell chrome insets for collision-aware placement. */
+  chrome(): ShellChrome;
+  /** Whether a Space is open (bar ownership state). */
+  spaceOpen(): boolean;
+  /** Set the Space-open bar state (explicit shell API, no DOM lookup). */
+  setSpaceOpen(open: boolean): void;
+  /** Subscribe to Space-open state changes. */
+  onSpaceOpen(handler: (open: boolean) => void): () => void;
 }
 
 export interface BrokeredApi {

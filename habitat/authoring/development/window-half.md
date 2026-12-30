@@ -95,12 +95,17 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     unsubscribe function (call it in `unmount`). Name cross-module
     events `<author>.<module>.<event>`. Signals carry small details —
     never data or state; re-read the record instead.
-  - `host.shell` — the OS shell service: `listApps()` for launcher-visible
-    apps, `openApp(id)` for a stable route, `activeApp()` /
-    `onActiveApp(handler)` for current application identity, and
-    `mountSettingsPane(target, ownerId, paneId)` for declared Settings
-    panes. The host uses it for Settings; modules normally only need
-    `host.shell` when they present app navigation or Settings chrome.
+  - `host.shell` — the OS shell service: `listApps()` / `openApp(id)` /
+    `activeApp()` / `onActiveApp(handler)` for applications,
+    `listCommands()` / `runCommand(id)` for typed commands (disabled
+    commands refuse), `listMenus()` / `listActiveMenus()` for the Menu Bar,
+    `listStatus()` / `publishStatus(id, value)` / `onStatus(handler)` for
+    the typed status cluster, `listSettings()` / `openSettings(ownerId,
+    paneId)` / `mountSettingsPane(target, ownerId, paneId)` for Settings,
+    `chrome()` for Menu Bar/Dock insets, and `spaceOpen()` /
+    `setSpaceOpen(open)` / `onSpaceOpen(handler)` for bar ownership.
+    The host uses it for Settings; modules normally only need
+    `host.shell` when they present navigation, menus, status, or chrome.
 - Relative imports of your own `.ts` files work (the host compiles your
   store's whole graph) — write them **with the `.js` extension**
   (`from './queue.js'`): the browser resolves exactly what you wrote.
@@ -125,20 +130,36 @@ shell:
       title: Preferences
       icon: "tune"
       description: What this pane configures
+      category: Modules
       order: 50
+      keywords: ["preferences"]
       view: settings-pane.html
       store: settings-pane.ts
 ```
 
-Settings owns the page, card, header, ordering, and failure display. A pane
-mount is a second view/store pair that receives the **contributing module’s**
-host API (storage, brokered API, events) — not Settings’ API. Write pane
-selectors with your own prefix, keep cleanup in `unmount()`, and use
-`host.storage` for its own saved state. A broken pane is isolated: its
-section shows an error while Settings and other panes keep working. Panes
-are declared, not discovered by scanning arbitrary files; unknown fields,
-bad ids, unsafe paths, and missing view/store files fail module validation.
-See `_core/reference` for the complete working app + pane example.
+Settings owns the navigation, category grouping, search, page header, and
+failure display. A pane mount is a second view/store pair that receives the
+**contributing module’s** host API (storage, brokered API, events) — not
+Settings’ API. Write pane selectors with your own prefix, keep cleanup in
+`unmount()`, and use `host.storage` for its own saved state. A broken pane
+is isolated: its section shows an error while Settings and other panes keep
+working. Panes are declared, not discovered by scanning arbitrary files;
+unknown fields, bad ids, unsafe paths, and missing view/store files fail
+module validation. See `_core/reference` for the complete working app +
+pane example.
+
+Commands, menus, and status use the same manifest: `commands` declare typed
+actions (`route` must be a `#/…` hash route, `system` is allowlisted to
+`about`/`sign-out`, `event` must be namespaced); `menus` reference local
+command ids for the owning app's Menu Bar menu; `status` declares entries
+whose live value comes from `host.shell.publishStatus(id, {text, tone,
+visible})` and whose click follows the declared command. The Dock
+(`_core/dock`, 0.109.0) is a menu-bar-style module fragment (`dock-bar`
+seam) with automatic applications, `host.storage` preferences at version 1
+(pins/order; unknown versions are shown as defaults without overwriting),
+active-app switching, and search across apps, Settings pages, and visible
+commands. Everything rides the typed `host.shell` contract — no module
+reaches into the Menu Bar's DOM.
 
 ## Seams — composing with other modules
 
@@ -175,7 +196,9 @@ for small route furniture like a create button or a restore toggle
 (keep it tiny; it rides every screen); `topbar-left`,
 `topbar-center`, and `topbar-right` — the bar's general slots, left
 cluster, center, and the right status cluster, for any small
-contribution of your own; the dashboard's
+contribution of your own; and the shell's `dock-bar` seam, filled by
+the core Dock module (`_core/dock`, 0.109.0) — a persistent launcher /
+search surface, not a floating-window system. The dashboard's
 `dashboard-start` (the head of the landing), `dashboard-spaces`,
 `dashboard-panels`, and `dashboard-main` (panels stacked below the
 landing's three sections).
