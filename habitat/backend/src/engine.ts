@@ -17,7 +17,7 @@ import { PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, ca
 import { getPreparedCompactor } from './compactor';
 import { loadSession, saveSessionAsync, savePromptSnapshotAsync, newSessionId, Session } from './sessions';
 import { AbortError, isAbortError } from './errors';
-import { ToolManifest, toolByName, toolsPayload, toolManifestDigest, ToolContext } from './tools';
+import { ToolManifest, toolByName, toolsPayload, toolManifestDigest, ToolContext, type ShellIntent } from './tools';
 import type { SystemLayer } from './system-layer';
 import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
 import { GateBroker } from './gate';
@@ -58,6 +58,9 @@ export interface TurnDeps {
    *  the private layer's rail plus the situated doc for the turn's
    *  space/bench — assembled server-side (backend/src/dox.ts). */
   doxChain?: (situated: { spaceId?: string; benchId?: string }) => { text: string; note: string } | null;
+  /** OS shell intent channel (Item 5): delivers validated open/run-command
+   *  requests to the connected window in memory (never private state). */
+  shellIntent?: (intent: ShellIntent) => void;
 }
 
 export interface TurnRequest {
@@ -955,7 +958,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         if (pendingNudges.length > 4) pendingNudges.shift();
         steps.push({ kind: 'guard', ts: Date.now(), tool: p.tc.name, status: 'ok', note: verdict.note });
       }
-      const toolCtx: ToolContext = { dataDir: deps.dataDir, system: deps.system, sessionId, runnerUrl: cfg.runnerUrl, vision: visionCapable, signal: req.signal };
+      const toolCtx: ToolContext = { dataDir: deps.dataDir, system: deps.system, sessionId, runnerUrl: cfg.runnerUrl, vision: visionCapable, signal: req.signal, ...(deps.shellIntent ? { shellIntent: deps.shellIntent } : {}) };
       const dispatchEvents: DispatchEvents = {
         onDispatchStart: (tool, callId, summary, argsText) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId, ...(summary ? { argsSummary: summary } : {}), ...(argsText !== undefined ? { args: argsText } : {}) }),
         onHold: (tool, callId, reason) => { req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },

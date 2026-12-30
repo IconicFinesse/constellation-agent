@@ -57,6 +57,26 @@ shell:
       action:
         kind: route
         route: "#/m/_core/spaces?overview=1"
+    - id: open-agent
+      title: Agent
+      description: Open the full Agent app in the shell working area
+      icon: "✦"
+      category: Constellation
+      order: 50
+      keywords: ["agent", "chat", "constellation", "assistant"]
+      action:
+        kind: route
+        route: "#/m/_core/agent"
+    - id: open-agent-beside
+      title: Agent beside current app
+      description: Dock the Agent beside the app you are using
+      icon: splitscreen
+      category: Constellation
+      order: 51
+      keywords: ["agent", "beside", "partner", "chat", "split"]
+      action:
+        kind: event
+        event: agent.open-beside
     - id: open-approvals
       title: Pending approvals
       description: Open the consent queue
@@ -81,7 +101,7 @@ shell:
     - id: constellation
       title: Constellation
       order: 10
-      commands: ["about", "open-desktop", "open-settings", "open-spaces", "open-spaces-overview", "sign-out"]
+      commands: ["about", "open-desktop", "open-settings", "open-spaces", "open-spaces-overview", "open-agent", "open-agent-beside", "sign-out"]
   status:
     - id: holds
       title: Approvals

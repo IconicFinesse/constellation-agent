@@ -74,7 +74,12 @@ tool without running module code), which are strict.
         order: 10
         visible: false
         command: open
-  ```
+    context:           # concise app context for the Agent (OS Item 5)
+      - id: reference
+        title: Reference app
+        description: Concise summary of this app and its permitted actions
+        commands: ["open", "settings"]
+```
   `app` defaults to whether a routed `view` exists, and `launcher`
   defaults to `app`. A module with a `view` becomes a launcher-visible
   application automatically; an explicit `app: false` keeps a view
@@ -91,10 +96,20 @@ tool without running module code), which are strict.
   Menu Bar (`_core/topbar`) owns the Constellation menu and generated
   Applications menu. `status` declares typed status entries; owners
   publish live text/tone/visibility with `host.shell.publishStatus`
-  and clicking follows the declared command. A failure marks the
-  module or pane clearly; unknown fields, bad versions, bad ids/paths,
-  non-safe routes, unknown commands, and missing files are validation
-  errors. `module_scaffold` starts new modules explicitly as
+  and clicking follows the declared command. `context` declares concise
+  context-provider summaries the Agent may show while the provider is
+  live: each entry has `id`, `title`, optional `description`, and
+  `commands` (local ids of that same module's declared commands, which
+  are the only actions the summary may offer). At runtime the provider
+  publishes `host.shell.publishContext(contextId, { summary, actions? })`;
+  the host stamps provenance (owner module, provider title, context id),
+  rejects undeclared providers or actions, and removes the summary when
+  the provider clears it, unmounts, or becomes unavailable. Providers
+  never expose private data: only their summary and permitted command
+  ids cross the contract. A failure marks the module or pane clearly;
+  unknown fields, bad versions, bad ids/paths, non-safe routes, unknown
+  commands, unknown context fields/providers/commands, and missing files
+  are validation errors. `module_scaffold` starts new modules explicitly as
   applications (`app: true`, `launcher: true`). Remove old hard-coded
   `frame-menu` app anchors: the operating system generates the
   Applications menu from this registry and rescans feed it
@@ -164,12 +179,19 @@ What the host hands every store, beyond the brokered API:
   `<author>.<module>.<event>`; signals carry small details, never
   data or state.
 - `host.shell` — OS shell services: `listApps()` (launcher-visible
-  loaded apps), `openApp(id)` (stable module route), `activeApp()` and
-  `onActiveApp(handler)` (current app identity), `listCommands()` /
-  `runCommand(id)` (typed command registry, disabled commands refuse),
+  loaded apps), `openApp(id, { mode })` (stable module route; `mode:
+  'focused'` default, or `'beside'` to open the shell-owned beside pane),
+  `besideApp()` / `closeBeside()` (beside pane identity/close),
+  `activeApp()` and `onActiveApp(handler)` (current app identity),
+  `listCommands()` / `runCommand(id)` (typed command registry, disabled
+  commands refuse; the same vocabulary menus, Dock search and Agent
+  shell tools use),
   `listMenus()` / `listActiveMenus()` (owner-qualified menus and the
   active app's menus), `listStatus()` / `publishStatus(id, value)` /
-  `onStatus(handler)` (typed status cluster), `listSettings()` /
+  `onStatus(handler)` (typed status cluster), `listContexts()` /
+  `publishContext(contextId, value)` / `clearContext(contextId)` /
+  `onContexts(handler)` (declared concise context providers with
+  provenance and permitted actions), `listSettings()` /
   `openSettings(ownerId, paneId)`, `mountSettingsPane(target, ownerId,
   paneId)` (mount a declared pane with its contributor's host API),
   `chrome()` (Menu Bar/Dock insets for collision-aware placement), and

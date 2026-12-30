@@ -33,9 +33,22 @@ cluster, hosting `bar_start`, `frame-menu`, `topbar-left`,
 `topbar-center`, and `topbar-right` for everyone else. The Dock
 (`_core/dock`, 0.109.0) fills the shell's `dock-bar` seam: persistent
 applications with versioned pins/order and search over apps, Settings
-pages, and commands. The agent itself is a module with a second, special
-mount: the **citizen** surface, the floating presence that lives above
-every page.
+pages, and commands. The Agent itself is a module with two mounts (Constellation OS Item 5):
+the full Agent app is a first-class application registered through
+`shell` (`app: true`, `launcher: true`, commands `open-agent` and
+`open-agent-beside`), while the **citizen** surface remains the
+draggable, compact floating presence above every page. Both mounts share
+the conversation id (`ca2-agent-session`) and cross-mount session events;
+the citizen keeps its own position/compact preferences
+(`ca2-agent-presence`) independently of the app, and the Agent never
+claims active-Space state — it reads `host.shell.activeSpace()` with the
+`ca2-space` fallback, and Space instructions still arrive once on the
+engine path. `openApp(id, { mode: 'beside' })` opens the shell-owned
+beside pane beside the current app without coupling the Agent to the
+neighbor's implementation; the Agent's context strip renders only
+summaries with provenance published by declared context providers
+(`host.shell.listContexts()`), offering only their permitted commands
+through `runCommand`.
 
 > Modules never touch the DOM outside their own root, never hold
 > credentials, and never call the backend except through the
@@ -49,8 +62,9 @@ API, navigation, toasts — and, since 0.78.0, the shared services:
 `host.markdown` (the one renderer; modules carry no copies),
 `host.ui` (toast + a promise-based confirm modal), `host.storage`
 (the module's own server-persisted key-value state), `host.events` (coordination signals between modules), and `host.shell`
-(applications, typed commands/menus/status, Settings pages and pane
-mounting, chrome insets, and Spaces bar state). The Module Contract doc
+(applications, focused/beside opening, typed commands/menus/status,
+declared context providers, Settings pages and pane mounting, chrome
+insets, and Spaces bar state). The Module Contract doc
 carries the details and the limits.
 
 ## The visual kit

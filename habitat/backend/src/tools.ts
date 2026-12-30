@@ -10,7 +10,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { readLayout, writeLayout, currentTileRegistry, currentApplicationRegistry, type TilePlacement, type DesktopShortcut } from './dashboard';
 import { SpacesStore, SPACE_ID_RE, validateSpaceSurface, type SpaceSurface } from './spaces';
-import { getActiveHost } from './modules';
+import { getActiveHost, type ModuleInfo } from './modules';
 import { scaffoldModule } from './scaffold';
 import { readFileText, readFileTextLines, listFiles, readBinaryLayered, L0_READONLY_ERROR, isPrivateReserved } from './files';
 import type { SystemLayer } from './system-layer';
@@ -31,7 +31,14 @@ export interface ToolContext {
   /** Abort semantics (0.92.0): the turn's abort signal. dispatchTool
    *  races execute/timeout/abort — a Stop ends a slow tool at once. */
   signal?: AbortSignal;
+  /** OS shell intent channel (Item 5): open/run-command requests are
+   *  delivered to a connected window in memory; never a private-state write. */
+  shellIntent?: (intent: ShellIntent) => void;
 }
+
+export type ShellIntent =
+  | { kind: 'open-app'; app: string; mode: 'focused' | 'beside' }
+  | { kind: 'run-command'; commandId: string };
 
 export interface ToolResult {
   text: string;
@@ -82,6 +89,54 @@ function writablePath(p: unknown): { layer: 'L1' | 'L2'; rel: string } | null {
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+function shellAppsFrom(modules: ModuleInfo[]) {
+  return modules
+    .filter((m) => m.status === 'loaded' && m.shell?.application)
+    .map((m) => ({
+      id: m.id, title: m.title, description: m.description, icon: m.icon,
+      route: `#/m/${encodeURIComponent(m.author)}/${encodeURIComponent(m.name)}`,
+      launcher: m.shell.launcher,
+    }))
+    .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+}
+
+function shellCommandsFrom(modules: ModuleInfo[]) {
+  const out: {
+    id: string; localId: string; ownerId: string; ownerTitle: string; title: string; description: string;
+    icon: string; category: string; order: number; shortcut: string; keywords: string[]; visible: boolean; enabled: boolean;
+    action: { kind: 'route' | 'system' | 'event'; route?: string; system?: string; event?: string };
+  }[] = [];
+  for (const m of modules) {
+    if (m.status !== 'loaded' || !m.shell) continue;
+    for (const cmd of m.shell.commands ?? []) {
+      out.push({ ...cmd, id: `${m.id}:${cmd.id}`, localId: cmd.id, ownerId: m.id, ownerTitle: m.title });
+    }
+  }
+  return out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+}
+
+function shellContextProvidersFrom(modules: ModuleInfo[]) {
+  const out: {
+    id: string; contextId: string; ownerId: string; ownerTitle: string; title: string; description: string;
+    actions: { id: string; title: string }[];
+    provenance: { ownerId: string; ownerTitle: string; contextId: string; providerTitle: string };
+  }[] = [];
+  for (const m of modules) {
+    if (m.status !== 'loaded' || !m.shell) continue;
+    const byLocal = new Map((m.shell.commands ?? []).map((c) => [c.id, c]));
+    for (const ctx of m.shell.context ?? []) {
+      out.push({
+        id: `${m.id}:${ctx.id}`, contextId: ctx.id, ownerId: m.id, ownerTitle: m.title,
+        title: ctx.title, description: ctx.description,
+        actions: ctx.commands.map((ref) => byLocal.get(ref)).filter((c): c is NonNullable<typeof c> => !!c)
+          .map((c) => ({ id: `${m.id}:${c.id}`, title: c.title })),
+        provenance: { ownerId: m.id, ownerTitle: m.title, contextId: ctx.id, providerTitle: ctx.title },
+      });
+    }
+  }
+  return out.sort((a, b) => a.id.localeCompare(b.id));
+}
 
 /** Cap a text payload, and SAY so when it happens. A silent cut looks like
  *  success with missing data (CA's capability report, 2026-12-16); a marked
@@ -874,6 +929,87 @@ export const TOOLS: ToolManifest[] = [
       const next = store.setFocused(spaceId, instance || null);
       if (!next) throw new Error(`space not found: "${spaceId}"`);
       return next.focused ? `space ${spaceId} focused on ${next.focused}.` : `space ${spaceId} has no focused surface.`;
+    },
+  },
+  {
+    name: 'shell_list',
+    description: 'List the live OS shell catalog: loaded applications with routes, owner-qualified commands (the same vocabulary Menu Bar and Launcher use), and declared context providers with provenance and permitted actions. Read-only: doesn\'t write private state or mutate layout.',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['all', 'apps', 'commands', 'contexts'] },
+        query: { type: 'string', description: 'Optional case-insensitive filter' },
+      },
+      required: [],
+    },
+    risk: 'safe',
+    parallel: true,
+    timeoutMs: 10_000,
+    execute: async (args) => {
+      const modules = getActiveHost()?.listModules() ?? [];
+      const kind = str(args.kind) || 'all';
+      const q = str(args.query).trim().toLowerCase();
+      const hit = (parts: (string | string[])[]) => !q || parts.flat().join(' ').toLowerCase().includes(q);
+      const apps = shellAppsFrom(modules).filter((a) => hit([a.id, a.title, a.description]));
+      const commands = shellCommandsFrom(modules).filter((c) => hit([c.id, c.title, c.description, c.category, c.keywords]));
+      const contexts = shellContextProvidersFrom(modules).filter((c) => hit([c.id, c.title, c.description]));
+      const payload: Record<string, unknown> = {};
+      if (kind === 'all' || kind === 'apps') payload.apps = apps;
+      if (kind === 'all' || kind === 'commands') payload.commands = commands;
+      if (kind === 'all' || kind === 'contexts') payload.contextProviders = contexts;
+      return capText(JSON.stringify(payload, null, 2), 12_000);
+    },
+  },
+  {
+    name: 'shell_open_app',
+    description: 'Open a loaded application in the OS shell: focused (default; routes to its app page) or beside the current app in the shell-owned docked pane. Validates the app against the same loaded-application registry as pointer-driven opening; beside is ephemeral and writes no layout or private state. SAFE.',
+    parameters: {
+      type: 'object',
+      properties: {
+        app: { type: 'string', description: 'Loaded application module id, e.g. _core/file-explorer' },
+        mode: { type: 'string', enum: ['focused', 'beside'] },
+      },
+      required: ['app'],
+    },
+    risk: 'safe',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const appId = str(args.app);
+      const mode = str(args.mode) || 'focused';
+      if (mode !== 'focused' && mode !== 'beside') throw new Error('mode must be focused|beside');
+      const info = (getActiveHost()?.listModules() ?? []).find((m) => m.id === appId && m.status === 'loaded' && m.shell?.application);
+      if (!info) throw new Error(`not a loaded application: ${appId}`);
+      const route = `#/m/${encodeURIComponent(info.author)}/${encodeURIComponent(info.name)}`;
+      if (ctx.shellIntent) {
+        ctx.shellIntent({ kind: 'open-app', app: info.id, mode });
+        return `shell_open_app: opened ${info.title} (${info.id}) ${mode === 'beside' ? 'beside the current app' : `focused at ${route}`}.`;
+      }
+      return `shell_open_app: validated ${info.title} (${info.id}) ${mode === 'beside' ? 'for beside opening' : `at ${route}`}; no connected window session received the request.`;
+    },
+  },
+  {
+    name: 'shell_run_command',
+    description: 'Run one declared shell command by its owner-qualified id (e.g. _core/topbar:open-agent-beside) using the same registry, ownership and validation rules as Menu Bar and Launcher. Disabled or undeclared commands refuse. SAFE: no backend data writes or privilege escalation.',
+    parameters: {
+      type: 'object',
+      properties: { command: { type: 'string', description: 'Owner-qualified command id (<author>/<module>:<local-id>)' } },
+      required: ['command'],
+    },
+    risk: 'safe',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const commandId = str(args.command);
+      const cmd = shellCommandsFrom(getActiveHost()?.listModules() ?? []).find((c) => c.id === commandId);
+      if (!cmd) throw new Error(`undeclared shell command: ${commandId}`);
+      if (!cmd.enabled) throw new Error(`shell command is disabled: ${commandId}`);
+      if (ctx.shellIntent) {
+        ctx.shellIntent({ kind: 'run-command', commandId: cmd.id });
+        return `shell_run_command: ran ${cmd.id} (${cmd.title}).`;
+      }
+      const action = cmd.action.kind === 'route' ? `route ${cmd.action.route}`
+        : cmd.action.kind === 'system' ? `system ${cmd.action.system}`
+        : `event ${cmd.action.event}`;
+      return `shell_run_command: validated ${cmd.id} (${cmd.title}) → ${action}; no connected window session received the request.`;
     },
   },
   {

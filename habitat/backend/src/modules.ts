@@ -113,6 +113,17 @@ export interface ShellStatusContribution {
   command: string | null;
 }
 
+/** One declared context provider (Constellation OS Item 5). Providers
+ *  publish concise summaries through host.shell.publishContext() at runtime;
+ *  the declaration names the permitted same-module commands (actions) that
+ *  may accompany the summary. Provenance is always the contributing module. */
+export interface ShellContextContribution {
+  id: string;
+  title: string;
+  description: string;
+  commands: string[];
+}
+
 /** The initial versioned shell presentation contract. `application` and
  *  `launcher` are backend-derived for legacy manifests (a routed view is an
  *  app) and explicit when a `shell:` map is present. */
@@ -124,6 +135,7 @@ export interface ShellPresentation {
   commands: ShellCommandContribution[];
   menus: ShellMenuContribution[];
   status: ShellStatusContribution[];
+  context: ShellContextContribution[];
 }
 
 export interface ModuleManifest {
@@ -151,12 +163,13 @@ export interface ModuleManifest {
 
 const REACHES = new Set(['storage', 'workspace', 'network', 'sandbox']);
 const NAME_RE = /^[a-z][a-z0-9_]*$/;
-const SHELL_KEYS = new Set(['version', 'app', 'launcher', 'settings', 'commands', 'menus', 'status']);
+const SHELL_KEYS = new Set(['version', 'app', 'launcher', 'settings', 'commands', 'menus', 'status', 'context']);
 const SETTINGS_KEYS = new Set(['id', 'title', 'description', 'icon', 'order', 'view', 'store', 'category', 'keywords']);
 const COMMAND_KEYS = new Set(['id', 'title', 'description', 'icon', 'category', 'order', 'shortcut', 'keywords', 'visible', 'enabled', 'action']);
 const ACTION_KEYS = new Set(['kind', 'route', 'system', 'event']);
 const MENU_KEYS = new Set(['id', 'title', 'order', 'commands']);
 const STATUS_KEYS = new Set(['id', 'title', 'description', 'icon', 'order', 'visible', 'command']);
+const CONTEXT_KEYS = new Set(['id', 'title', 'description', 'commands']);
 const SYSTEM_ACTIONS = new Set(['about', 'sign-out']);
 
 function shellOrder(value: unknown, fallback: number, label: string): number {
@@ -192,7 +205,7 @@ function safePaneFile(value: unknown, ext: '.html' | '.ts', field: string): stri
 function validateShellDeclaration(raw: Record<string, unknown>): { shell: ShellPresentation; explicit: boolean } {
   const hasView = typeof raw.view === 'string' && raw.view.trim().length > 0;
   if (raw.shell === undefined || raw.shell === null) {
-    return { shell: { version: 1, application: hasView, launcher: hasView, settings: [], commands: [], menus: [], status: [] }, explicit: false };
+    return { shell: { version: 1, application: hasView, launcher: hasView, settings: [], commands: [], menus: [], status: [], context: [] }, explicit: false };
   }
   if (typeof raw.shell !== 'object' || Array.isArray(raw.shell)) throw new Error('shell must be a map');
   const decl = raw.shell as Record<string, unknown>;
@@ -350,7 +363,36 @@ function validateShellDeclaration(raw: Record<string, unknown>): { shell: ShellP
       status.push({ id, title: entry.title.trim(), description, icon, order, visible, command });
     }
   }
-  return { shell: { version: 1, application, launcher, settings, commands, menus, status }, explicit: true };
+  const context: ShellContextContribution[] = [];
+  const contextIds = new Set<string>();
+  if (decl.context !== undefined && decl.context !== null) {
+    if (!Array.isArray(decl.context)) throw new Error('shell.context must be a list');
+    for (let i = 0; i < decl.context.length; i++) {
+      const item = decl.context[i];
+      const prefix = `shell.context[${i}]`;
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error(`${prefix} must be a map`);
+      const entry = item as Record<string, unknown>;
+      for (const key of Object.keys(entry)) if (!CONTEXT_KEYS.has(key)) throw new Error(`${prefix}: unsupported field "${key}" in version 1`);
+      const id = typeof entry.id === 'string' ? entry.id : '';
+      if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error(`${prefix}: id invalid: "${id}" (lowercase identifier)`);
+      if (contextIds.has(id)) throw new Error(`${prefix}: id duplicated: "${id}"`);
+      contextIds.add(id);
+      if (typeof entry.title !== 'string' || !entry.title.trim()) throw new Error(`${prefix}: title required`);
+      const description = entry.description === undefined ? '' : entry.description;
+      if (typeof description !== 'string') throw new Error(`${prefix}: description must be a string`);
+      const refs: string[] = [];
+      if (entry.commands !== undefined && entry.commands !== null) {
+        if (!Array.isArray(entry.commands)) throw new Error(`${prefix}: commands must be a list`);
+        for (const ref of entry.commands) {
+          if (typeof ref !== 'string' || !commandIds.has(ref)) throw new Error(`${prefix}: unknown command "${String(ref)}"`);
+          if (refs.includes(ref)) throw new Error(`${prefix}: duplicate command "${ref}"`);
+          refs.push(ref);
+        }
+      }
+      context.push({ id, title: entry.title.trim(), description, commands: refs });
+    }
+  }
+  return { shell: { version: 1, application, launcher, settings, commands, menus, status, context }, explicit: true };
 }
 
 /** Validate a parsed module.yaml. Returns the manifest, or throws with the
@@ -694,7 +736,7 @@ export class ModuleHost {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
       status: 'loaded', loadError: null, warnings: [], tools: [], widgets: [], hooks: [],
       surfaces: [], seams: [], instances: 'multi', hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null,
-      shell: { version: 1, application: false, launcher: false, settings: [], commands: [], menus: [], status: [] }, contributions: [],
+      shell: { version: 1, application: false, launcher: false, settings: [], commands: [], menus: [], status: [], context: [] }, contributions: [],
     };
     const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
     const toolManifests: ToolManifest[] = [];

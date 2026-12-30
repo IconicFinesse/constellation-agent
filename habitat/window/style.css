@@ -354,6 +354,13 @@ a { color: var(--color-accent-primary); }
    (Brauk's settled call, 2026-12-16). */
 .overlay-launcher { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: 68px; height: 68px; padding: 0; background: transparent; border: none; cursor: pointer; }
 .overlay-launcher img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.shell-beside { position: fixed; top: 48px; right: 12px; bottom: calc(var(--os-dock-clearance, 84px) + 12px); z-index: 180; width: min(460px, 42vw); display: flex; flex-direction: column; background: var(--color-surface-glass); border: 1px solid var(--color-border-strong); border-radius: 14px; backdrop-filter: blur(10px); overflow: hidden; pointer-events: auto; }
+.shell-beside-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--color-border-soft); color: var(--color-text-secondary); font-size: 12px; letter-spacing: .05em; user-select: none; }
+.shell-beside-close { background: none; border: none; color: var(--color-text-secondary); cursor: pointer; font: inherit; padding: 2px 6px; }
+.shell-beside-body { flex: 1; min-height: 0; overflow: auto; }
+@media (max-width: 760px) {
+  .shell-beside { left: 8px; right: 8px; width: auto; top: 48px; }
+}
 .module-overlay { position: fixed; right: 18px; bottom: 96px; z-index: 59; width: min(430px, 94vw); height: min(620px, 82vh); display: flex; flex-direction: column; background: var(--color-surface-glass); border: 1px solid var(--color-border-strong); border-radius: 14px; backdrop-filter: blur(10px); overflow: hidden; }
 .module-overlay-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--color-border-soft); color: var(--color-text-secondary); font-size: 12px; letter-spacing: .05em; cursor: grab; user-select: none; touch-action: none; }
 .module-overlay-head:active { cursor: grabbing; }

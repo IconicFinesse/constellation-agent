@@ -106,6 +106,11 @@ shell:
       order: 10
       visible: false      # publish live with host.shell.publishStatus
       command: open-starlog
+  context:                # optional concise context provider for the Agent
+    - id: starlog
+      title: Star Log context
+      description: Short summary shown while this app is live
+      commands: ["open-starlog"]  # only this module's declared commands
 tools:
   - name: starlog_add
     description: Append an entry to the star log
@@ -127,6 +132,13 @@ Rules that matter:
   allowlisted `system` (`about`/`sign-out`), or namespaced `event`
   actions; `menus` and `status` reference local command ids. List values in
   this YAML subset are one-line JSON arrays (`["a", "b"]`).
+- A `context` entry declares a concise context provider the Agent may
+  display while your module is live (`id`, `title`, optional
+  `description`, `commands` referencing only your own declared commands).
+  Publish with `host.shell.publishContext(id, { summary, actions? })` and
+  clear with `clearContext(id)` (also done automatically on unmount).
+  The host attaches provenance and rejects undeclared providers/actions;
+  never put private data in a summary.
 - The Menu Bar (`_core/topbar`) owns the Constellation menu, active-app
   menus, generated Applications menu, and typed status cluster; the Dock
   (`_core/dock`, 0.109.0) is the persistent launcher/search surface over

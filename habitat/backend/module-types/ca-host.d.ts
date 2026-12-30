@@ -157,6 +157,7 @@ export interface ModuleShell {
   }[];
   menus: { id: string; title: string; order: number; commands: string[] }[];
   status: { id: string; title: string; description: string; icon: string; order: number; visible: boolean; command: string | null }[];
+  context: { id: string; title: string; description: string; commands: string[] }[];
 }
 
 export interface ShellAppInfo {
@@ -175,11 +176,48 @@ export interface SettingsPaneMount {
   unmount(): void;
 }
 
+export interface ShellAppOpenOptions {
+  /** 'focused' (default) routes to the app; 'beside' docks the app next to
+   *  the current application without coupling either app's implementation. */
+  mode?: 'focused' | 'beside';
+}
+
+export interface ShellContextValue {
+  /** Concise, non-private summary contributed by the provider. */
+  summary: string;
+  /** Permitted same-module command ids (declared in shell.context[].commands). */
+  actions?: string[];
+}
+
+export interface ShellContextProvenance {
+  ownerId: string;
+  ownerTitle: string;
+  contextId: string;
+  providerTitle: string;
+}
+
+export interface ShellContextInfo {
+  id: string;
+  contextId: string;
+  ownerId: string;
+  ownerTitle: string;
+  title: string;
+  description: string;
+  summary: string;
+  actions: ShellCommandInfo[];
+  provenance: ShellContextProvenance;
+}
+
 export interface ShellService {
   /** Launcher-visible, loaded applications in stable alphabetical order. */
   listApps(): Promise<ShellAppInfo[]>;
-  /** Open a declared application through its stable module route. */
-  openApp(id: string): Promise<boolean>;
+  /** Open a declared application focused (default) or docked beside the
+   *  current app via the shell-owned beside pane. */
+  openApp(id: string, options?: ShellAppOpenOptions): Promise<boolean>;
+  /** Close the shell-owned beside pane, if open. */
+  closeBeside(): void;
+  /** The app currently shown in the beside pane, if any. */
+  besideApp(): ShellAppInfo | null;
   /** Application identity for the currently mounted route, if it is an app. */
   activeApp(): ShellAppInfo | null;
   /** Subscribe to route application identity; returns an unsubscribe function. */
@@ -200,6 +238,15 @@ export interface ShellService {
   publishStatus(statusId: string, value: ShellStatusValue): void;
   /** Subscribe to status value changes; returns the unsubscribe function. */
   onStatus(handler: () => void): () => void;
+  /** Live context summaries with explicit provenance. Only summaries
+   *  currently published by an available provider are returned. */
+  listContexts(): Promise<ShellContextInfo[]>;
+  /** Publish/refresh this module's declared context summary and permitted actions. */
+  publishContext(contextId: string, value: ShellContextValue): Promise<boolean>;
+  /** Clear this module's published context summary (provider unavailable). */
+  clearContext(contextId: string): void;
+  /** Subscribe to context summary changes; returns the unsubscribe function. */
+  onContexts(handler: () => void): () => void;
   /** All declared Settings pages/panes from loaded modules. */
   listSettings(): Promise<ShellSettingsInfo[]>;
   /** Open System Settings at a stable page route. */

@@ -18,6 +18,7 @@ interface CitizenSurface {
   onSettled: (() => void) | null;
   onBusy: ((busy: boolean) => void) | null;
   catalog: PaletteCommand[];
+  sessionId: string | null;
   send(text: string, files?: File[]): Promise<void>;
   handleSlash(raw: string): Promise<boolean>;
 }
@@ -577,7 +578,12 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   pillSend.addEventListener('click', pillGo);
   pillInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') pillGo(); });
   root.querySelector('#citizen-more')?.addEventListener('click', () => setMode('full'));
-  root.querySelector('#citizen-expand')?.addEventListener('click', () => host.navigate('#/m/_core/agent'));
+  root.querySelector('#citizen-beside')?.addEventListener('click', () => { void host.shell.openApp(host.moduleId, { mode: 'beside' }); });
+  const openFullAgent = (): void => {
+    const sid = surface.sessionId;
+    host.navigate(`#/m/_core/agent${sid ? `?s=${encodeURIComponent(sid)}` : ''}`);
+  };
+  root.querySelector('#citizen-expand')?.addEventListener('click', openFullAgent);
 
   // Escape closes the full panel back to the compact bar.
   const onKey = (ev: KeyboardEvent): void => {

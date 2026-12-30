@@ -37,6 +37,7 @@ export interface ModuleShell {
   }[];
   menus: { id: string; title: string; order: number; commands: string[] }[];
   status: { id: string; title: string; description: string; icon: string; order: number; visible: boolean; command: string | null }[];
+  context: { id: string; title: string; description: string; commands: string[] }[];
 }
 export interface WidgetConfigField {
   key: string; label: string; type: 'text' | 'textarea' | 'toggle' | 'select' | 'number';

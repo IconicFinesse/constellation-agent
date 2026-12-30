@@ -136,6 +136,7 @@ async function renderShell(): Promise<void> {
 
   const moduleHost = new WindowHost(moduleStage as HTMLDivElement);
   moduleHost.setChromeElements(header as HTMLElement, dockHost as HTMLElement);
+  moduleHost.startShellIntents();
   void moduleHost.composeInto(header as HTMLElement);
   void moduleHost.composeInto(dockHost as HTMLElement);
 

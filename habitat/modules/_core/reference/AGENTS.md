@@ -27,6 +27,13 @@ deliberately quiet: no hooks, nothing gated, no prompt presence.
   owns the frame, while the host mounts `settings-pane.html` +
   `settings-pane.ts` with this module's own API. It saves a note through
   `host.storage` and reads the `pings` file through `moduleStorage()`.
+- Context provider (0.112.0): the manifest declares `shell.context`
+  (`reference`, title, description, permitted commands `open` and
+  `settings`); `store.ts` publishes a concise summary with
+  `host.shell.publishContext('reference', { summary, actions })` while
+  mounted and clears it on unmount, so the Agent context strip shows
+  provenance and only those actions and disappears when this provider is
+  unavailable. No private or neighbor data crosses the contract.
 - Seams opened: `reference-notes` — contributions from any module render
   under "Notes from other modules".
 - Contributions made: none.

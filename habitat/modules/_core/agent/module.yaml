@@ -10,3 +10,4 @@ surfaces:
 shell:
   version: 1
   app: true
+  launcher: true
