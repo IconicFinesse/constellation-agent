@@ -67,8 +67,11 @@ capability record.
   contains **What changed / Verified / Not done–needs Brauk**, with actual
   suite counts and real verification evidence. Keep the body fresh when state
   changes.
-- **Merging is Brauk's call.** Agents open PRs and report readiness; after a
-  merge, verify PR state, new main head, and for deploys the live version.
+- **Merging follows verification.** Brauk delegated PR merges to Iris (2026-12-30):
+  once a PR's checks and acceptance evidence are verified, Iris may merge it
+  and report PR state, new `main` head, and for deploys the live version.
+  Major-slice approval, release calls, and destructive/irreversible decisions
+  remain Brauk's.
 - **Release tags (`v*`) are cut only from commits already merged to `main`.**
   Never from branch heads.
 - **Archive preservation-tag exception:** non-release `archive/*` tags are the
