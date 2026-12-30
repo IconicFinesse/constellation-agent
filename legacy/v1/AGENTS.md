@@ -3,25 +3,25 @@
 - DOX is highly performant AGENTS.md hierarchy installed here
 - Agent must follow DOX instructions across any edits
 
-## Repository layout and GitHub workflow
+## Archived v1 subtree and inheritance
 
-- `habitat/` is CA 2.0, the living program (beta, daily driver). The repo
-  root is CA v1, frozen at v1.6.1 — do not develop it. `packaging/` and
-  `.github/` are shared release machinery.
-- `main` is the single source of record. Every branch PRs into `main`
-  directly; there is no integration branch. The old `ca2` branch is retired.
-- Branch names: `<agent>/<number>-<slug>` (e.g. `iris/22-editable-system-layer`,
-  `nell/release-version-beta`).
-- PR title states what lands and its version. PR body states what changed,
-  how it was verified (actual suite counts), and what is not done or needs
-  the owner. No empty descriptions.
-- Build record entry in `habitat/AGENTS.md` and the Dockerfile version bump
-  land in the same PR as the build they describe.
-- Tags are cut only from commits already merged to `main`, never from branch
-  heads. Beta tags use the `vX.Y-beta.N` shape.
-- Merging is the owner's call. Agents open PRs; the owner merges.
-- After merging, verify: PR state, main head, and (for deploys) the live
-  health endpoint version matches the record.
+This directory is the complete CA v1 tree, frozen at v1.6.1 except for
+preservation fixes and reviewed PRs into `main`. The repository root is CA 2.0
+(`habitat/`, container backend/window/runner, L0/L1/L2 habitat). Do not port
+new product features into this subtree or delete it as cleanup; v1 is not
+abandoned and its parity status lives in `legacy/v1/PARITY.md`.
+
+- Root `/AGENTS.md` owns repository-wide structure, GitHub workflow, secrets,
+  DOX, and the `archive/*` preservation-tag exception.
+- `main` is the single source of record. Every branch PRs into `main` directly.
+- Keep v1 commands rooted at `legacy/v1`; `legacy/v1` is the VS Code workspace
+  for `.vscode/launch.json`. Its npm scripts, supervisor, and packaged app must
+  still work from the nested tree while resolving the enclosing Git checkout.
+- The root `Release Desktop (v1)` workflow owns v1 and `v0.66-fork.N` release
+  automation. It resolves both pre-move and nested v1 roots and skips CA 2.0
+  tags. Do not present v1 desktop packaging as a CA 2.0 edition.
+- Preservation tags are `archive/*` and never create releases, feed workflow
+  inputs, or move. Normal `v*` tags follow the root rail.
 
 ## Core Contract
 
@@ -94,7 +94,7 @@ Default section order:
 5. Run existing verification when relevant
 6. Report any docs intentionally left unchanged and why
 
-## User Preferences
+## v1 User Preferences (scoped to this archived tree)
 
 - Constellation Agent is a browser-first AI agent runtime; keep as much agent logic in the browser as possible.
 - Prefer frontend changes over backend changes. Backend work is exceptional and belongs only to security, integrity, multi-user isolation, or runtime-stability needs that cannot be safely enforced in the browser.
@@ -106,22 +106,22 @@ Default section order:
 
 ## Child DOX Index
 
-- `/habitat/AGENTS.md` - habitat/ is the CA 2.0 container habitat (ca2 branch line only; the owner's recorded exception to the browser-first preference above).
-- `/app/AGENTS.md` - app/ is the primary Constellation Agent runtime.
-- `/commands/AGENTS.md` - commands/ contains CLI command modules used by space.
-- `/packaging/AGENTS.md` - packaging/ contains native app hosts and the packaging surface around them.
-- `/server/AGENTS.md` - server/ is the thin local infrastructure runtime.
-- `/tests/AGENTS.md` - tests/ owns repo-level verification harnesses and evaluation fixtures
+- `/legacy/v1/app/AGENTS.md` - app/ is the primary archived v1 runtime.
+- `/legacy/v1/commands/AGENTS.md` - commands/ contains CLI command modules used by space.
+- `/legacy/v1/packaging/AGENTS.md` - packaging/ contains native app hosts and the packaging surface around them.
+- `/legacy/v1/server/AGENTS.md` - server/ is the thin local infrastructure runtime.
+- `/legacy/v1/tests/AGENTS.md` - tests/ owns v1 verification harnesses and evaluation fixtures.
 
-Top-level project docs (not subtree contracts):
+Top-level v1 project docs under this archived subtree (not subtree contracts):
 
-- `/PROJECT-THESIS.md` - binding scope decision and the editions model.
-- `/ROADMAP.md` - product tiers: shipped, selected, in progress, exploring.
-- `/PLAN.md` - live execution board: phase state, lane composition, gates, owner queue.
-- `/ISSUES.md` - upstream issue ledger mapped against fork work state.
-- `/DESIGN-PHILOSOPHY.md` - borrowed design principles with their code anchors.
-- `/ANALYSIS-space-agent-reference.md` - architecture and philosophical analysis of the upstream baseline.
-- `/FORK.md` - fork charter and provenance.
+- `/legacy/v1/PARITY.md` - source-backed v1-to-CA-2.0 capability comparison.
+- `/legacy/v1/PROJECT-THESIS.md` - v1 scope decision and the editions model.
+- `/legacy/v1/ROADMAP.md` - v1 product tiers: shipped, selected, in progress, exploring.
+- `/legacy/v1/PLAN.md` - v1 execution board: phase state, lane composition, gates, owner queue.
+- `/legacy/v1/ISSUES.md` - upstream issue ledger mapped against fork work state.
+- `/legacy/v1/DESIGN-PHILOSOPHY.md` - borrowed design principles with their code anchors.
+- `/legacy/v1/ANALYSIS-space-agent-reference.md` - architecture and philosophical analysis of the upstream baseline.
+- `/legacy/v1/FORK.md` - preserved v1 fork charter and provenance.
 
 These are public documents: they carry no personal hostnames, private-network
 addresses, tunnel identifiers, credentials, or maintainer identity. Local

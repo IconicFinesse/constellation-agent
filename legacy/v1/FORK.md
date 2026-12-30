@@ -1,5 +1,10 @@
 # Constellation Agent — Fork Charter
 
+> **Preserved v1 charter.** This document describes the archived CA v1 subtree
+> at `legacy/v1/`; paths such as `app/` are relative to `legacy/v1/`. Current
+> project provenance and the relationship between CA 2.0 and v1 are at the
+> repository root [`FORK.md`](../../FORK.md). History and baseline are unchanged.
+
 Fork of [agent0ai/space-agent](https://github.com/agent0ai/space-agent) under [IconicFinesse/constellation-agent](https://github.com/IconicFinesse/constellation-agent).
 
 ## Thesis

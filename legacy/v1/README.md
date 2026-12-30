@@ -1,5 +1,9 @@
 <p align="center">
-  <a href="https://github.com/IconicFinesse/constellation-agent"><img src="./.github/readme-banner-thin.svg" alt="Constellation Agent banner" /></a>
+  <strong>Archived CA v1 reference</strong> — complete source, frozen at v1.6.1. Current development is CA 2.0 at the <a href="../../README.md">repository root</a>; see <a href="PARITY.md">PARITY.md</a> for what is and is not ported.
+</p>
+
+<p align="center">
+  <a href="https://github.com/IconicFinesse/constellation-agent"><img src="../../.github/readme-banner-thin.svg" alt="Constellation Agent banner" /></a>
 </p>
 
 <p align="center">
@@ -15,25 +19,23 @@
   <a href="https://github.com/agent0ai/space-agent">Space Agent</a> codebase.</em>
 </p>
 
-## Repository layout — read this first
+## Repository layout — archived v1
 
-This repo holds **two generations** of Constellation Agent:
+This directory is the **complete CA v1 tree**, last released as v1.6.1 "Second
+Light, steadied". The browser-resident runtime, thin server, CLI, tests, native
+desktop packaging, VS Code launch configuration, and original planning
+documents are all preserved here. The repository root now presents CA 2.0
+(`habitat/`, backend/window/runner images, L0/L1/L2 habitat).
 
-- **`habitat/` — CA 2.0, the living program.** A ground-up TypeScript rebuild:
-  heavy backend in a Debian container, thin web window, modules all the way
-  down, L0 boot/recovery layer, L1 editable system layer, L2 private state.
-  This is the daily driver and where all current development happens. It is
-  in **beta** (`v2.0-beta.*` tags) until a real release is called. Per-build
-  record: `habitat/AGENTS.md`.
-- **Repository root — CA v1, frozen.** The browser-resident program forked
-  from Space Agent (`app/`, `server/`, `space.js`, …), last released as
-  v1.6.1 "Second Light, steadied". It still runs, but it is not developed;
-  the sections below describe v1. It will be archived once CA 2.0 leaves
-  beta.
-- **`packaging/` and `.github/` — release machinery** shared by both,
-  including the desktop release workflow.
+v1 remains runnable from this directory, but new product development does not
+happen here. It is preserved rather than declared abandoned:
+[`PARITY.md`](PARITY.md) records which capabilities CA 2.0 has ported, which
+are partial, and which remain absent while their future is decided.
 
-`main` is the single source of record. All branches PR into `main`.
+`main` is still the single source of record. Preservation fixes and any
+reviewed changes land through a PR into `main` under `legacy/v1/`. The original
+archive state is tagged `v1.6.1`; named v1 preservation tags are under
+`archive/*`.
 
 ## What this is
 
@@ -47,7 +49,7 @@ read-only filesystems, absent system binaries, plain-HTTP LAN hosts, mislabeled
 provider transports, and packaged desktop builds.
 
 <p align="center">
-  <img src="./.github/brand/readme-hero.webp" alt="Constellation Agent standing on a planet ledge beneath a star field" width="640" />
+  <img src="../../.github/brand/readme-hero.webp" alt="Constellation Agent standing on a planet ledge beneath a star field" width="640" />
 </p>
 
 ## Built on Space Agent
@@ -86,7 +88,7 @@ is retained in [`LICENSE`](./LICENSE).
 Only claims that are true today:
 
 <p align="center">
-  <img src="./.github/brand/readme-features.webp" alt="Constellation Agent arranging floating interface panels" width="720" />
+  <img src="../../.github/brand/readme-features.webp" alt="Constellation Agent arranging floating interface panels" width="720" />
 </p>
 
 ### Hardening for hosts that actually exist
@@ -127,7 +129,7 @@ records the scope decision and [`FORK.md`](./FORK.md) records the divergence pol
 provenance, and baseline tag.
 
 <p align="center">
-  <img src="./.github/brand/readme-docs.webp" alt="Constellation Agent reading in a library" width="420" />
+  <img src="../../.github/brand/readme-docs.webp" alt="Constellation Agent reading in a library" width="420" />
 </p>
 
 ### One module tree
@@ -198,18 +200,19 @@ git history, and exploring items are labelled as ambition rather than commitment
 
 ## Run it yourself
 
-Constellation Agent is MIT-licensed and runs from source. There are no prebuilt
-binaries published yet — release artifacts are a separate, unfinished step, and this
-section will say so until it is done.
+Constellation Agent is MIT-licensed and runs from source. The v1 desktop line
+has published release artifacts on this repository; CA 2.0 is container-based
+and is documented at the repository root. This section covers only the archived
+v1 source tree.
 
 <p align="center">
-  <img src="./.github/brand/readme-selfhost.webp" alt="Constellation Agent exploring a cave with a lantern" width="420" />
+  <img src="../../.github/brand/readme-selfhost.webp" alt="Constellation Agent exploring a cave with a lantern" width="420" />
 </p>
 
 ```bash
 git clone https://github.com/IconicFinesse/constellation-agent.git
-cd constellation-agent
-npm install
+cd constellation-agent/legacy/v1
+npm ci
 
 # create yourself an admin (a fresh server has no accounts and no browser signup)
 node space user create admin --password "change-me-now" --full-name "Admin" --groups _admin
@@ -218,8 +221,9 @@ node space user create admin --password "change-me-now" --full-name "Admin" --gr
 node space serve
 ```
 
-For development, `npm run dev` starts the server with auto-reload. The checked-in VS
-Code launch entry `Dev Server (npm run dev)` attaches breakpoints across restarts.
+For development, `npm run dev` starts the server with auto-reload. Open
+`legacy/v1` as the VS Code workspace to use its checked-in launch entry
+`Dev Server (npm run dev)`, which attaches breakpoints across restarts.
 
 For production:
 

@@ -48,8 +48,8 @@
   <g font-family="DejaVu Sans, Liberation Sans, sans-serif">
     <text x="470" y="285" font-size="74" font-weight="bold" fill="#eaf4ff">Constellation</text>
     <text x="470" y="368" font-size="74" font-weight="bold" fill="#59F0A8">Agent</text>
-    <text x="473" y="432" font-size="30" fill="#9fb6d0">An agent that builds its own interface.</text>
-    <text x="473" y="482" font-size="24" fill="#6d839c">Self-hosted · browser-resident · hardened</text>
+    <text x="473" y="432" font-size="30" fill="#9fb6d0">Self-hosted agent runtime, modular to the core.</text>
+    <text x="473" y="482" font-size="24" fill="#6d839c">Self-hosted · modules all the way down · hardened</text>
     <text x="473" y="530" font-size="22" fill="#4d6076">Built on Space Agent</text>
   </g>
 </svg>
