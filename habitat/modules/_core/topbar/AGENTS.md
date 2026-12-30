@@ -63,4 +63,6 @@ behavior/data).
   whose href matches the active app route or ends with the app id with
   `aria-current="page"`; CSS gives matching hover/active/focus treatment.
   This fixes the Models link's dead affordance while keeping it a direct
-  link without a dropdown caret.
+  link without a dropdown caret. Active treatment uses background +
+  outline (never box-shadow: the shell's global shadowless rule removes
+  box-shadow everywhere).
