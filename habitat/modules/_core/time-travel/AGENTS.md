@@ -21,3 +21,9 @@ Private/System/Both selector).
   starforge, dashboard, identity. Product trees: `modules/_core`, authoring,
   starter, root. Product history is exported as a bundle for PRs, never
   pushed from CA.
+- OS-fit (0.116.0): `shell.commands` declares `open`, `refresh` and
+  layer-focus events (`layer-private`, `layer-system`, `layer-all`);
+  the store listens for `time-travel.*` events (unsubscribed on unmount)
+  and applies layer focus through `setScope()`. The `time-travel`
+  context provider publishes layer, commit count and active file filter
+  with `open`/`refresh` actions. The side tools wrap at narrow widths.

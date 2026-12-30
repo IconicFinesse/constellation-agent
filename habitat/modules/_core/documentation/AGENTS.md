@@ -34,3 +34,8 @@ index, a reader.
   contract changes, its document changes in the same commit. (Step 8
   caught its own example: the test-call route is `/api/test/call`,
   not a provider-namespaced path — verified against the router.)
+- OS-fit (0.116.0): `shell.commands` declares `open` (route to the
+  library); `shell.menus` attaches a `Documentation` menu while the app
+  is active; `store.ts` publishes the `documentation` context provider
+  with the current document title/group and library size, cleared on
+  unmount. The reader's open document drives the summary.

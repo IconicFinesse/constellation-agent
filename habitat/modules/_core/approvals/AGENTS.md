@@ -13,3 +13,9 @@ panel — sharing `queue.ts` so they can never disagree.
   count + in-place decisions.
 - Decisions go through the core endpoint with `{ approved: boolean }`.
   The module holds no queue state of its own; every render re-reads.
+- OS-fit (0.116.0): `shell.commands` declares `open` and `refresh`
+  (event `approvals.refresh`); the view has a Refresh button and a
+  styled empty state (`style.css`, `.approvals-empty`); the store
+  publishes the `approvals` context summary with the pending count and
+  clears it on unmount. Auto-refresh stays at 2.5 s while mounted;
+  there are still no bulk decisions.

@@ -62,6 +62,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let selBar: El | null = null;
   let noticeEl: El | null = null;
   let dialogBack: El | null = null;
+  let live = false;
+  let unsubs: Array<() => void> = [];
 
   let cwd = 'L2';
   let entries: FileEntry[] = [];
@@ -75,6 +77,13 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     noticeEl.textContent = text;
     noticeEl.className = `files-notice ${tone}`;
     noticeEl.hidden = !text;
+  }
+
+  async function publishContext(): Promise<void> {
+    const count = entries.length;
+    const summary = `Files — ${displayPath(cwd)} (${count} item${count === 1 ? '' : 's'}).`;
+    const ok = await host.shell.publishContext('files', { summary, actions: ['open', 'refresh', 'up'] });
+    if (!live && ok) host.shell.clearContext('files');
   }
 
   async function open(dir: string, keepScroll = false): Promise<void> {
@@ -110,6 +119,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
     paintBars();
     paintChrome();
+    void publishContext();
   }
 
   // Create affordances exist only inside private L2.
@@ -142,6 +152,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const check = h('button', 'files-check', '') as HTMLButtonElement;
     check.appendChild(icon(selected.has(e.name) ? 'check_box' : 'check_box_outline_blank'));
     check.title = 'Select';
+    check.setAttribute('aria-label', `Select ${e.name}`);
     check.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (selected.has(e.name)) selected.delete(e.name); else selected.add(e.name);
@@ -156,6 +167,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const menuBtn = h('button', 'files-menu-btn', '') as HTMLButtonElement;
     menuBtn.appendChild(icon('more_vert'));
     menuBtn.title = 'Actions';
+    menuBtn.setAttribute('aria-label', `Actions for ${e.name}`);
     menuBtn.addEventListener('click', (ev) => { ev.stopPropagation(); openMenu(e, menuBtn); });
     // At the virtual root the rows ARE the layers: no selection, no
     // per-layer actions — just navigation into them.
@@ -405,6 +417,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   return {
     mount(el) {
       root = el;
+      live = true;
       listEl = el.querySelector('[data-role="list"]');
       previewEl = el.querySelector('[data-role="preview"]');
       clipBar = el.querySelector('[data-role="clipbar"]');
@@ -422,6 +435,21 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       wire('refresh', () => void open(cwd, true));
       wire('new-file', () => openCreate('file'));
       wire('new-folder', () => openCreate('folder'));
+      unsubs = [
+        host.events.on('file-explorer.refresh', () => { void open(cwd, true); }),
+        host.events.on('file-explorer.up', () => {
+          if (cwd) void open(parentOf(cwd));
+          else notice('Already at the virtual root.', 'info');
+        }),
+        host.events.on('file-explorer.new-file', () => {
+          if (inL2(cwd)) openCreate('file');
+          else notice('New files can only be created in the private L2 layer — use Home first.', 'error');
+        }),
+        host.events.on('file-explorer.new-folder', () => {
+          if (inL2(cwd)) openCreate('folder');
+          else notice('New folders can only be created in the private L2 layer — use Home first.', 'error');
+        }),
+      ];
       pathInput?.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') void open((pathInput!.value || '').replace(/^\/+|\/+$/g, ''));
       });
@@ -446,8 +474,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       void open('L2');
     },
     unmount() {
+      live = false;
+      for (const off of unsubs) off();
+      unsubs = [];
       root = null; listEl = null; previewEl = null; pathInput = null;
       clipBar = null; selBar = null; noticeEl = null; dialogBack = null;
+      host.shell.clearContext('files');
     },
   };
 }

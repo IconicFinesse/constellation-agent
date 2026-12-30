@@ -46,9 +46,31 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let filter = '';
   let selectedHash = '';
   let scope: TimeScope = 'private';
+  let live = false;
+  let unsubs: Array<() => void> = [];
   const selectedScope = (e: Entry): 'private' | 'system' => e.scope ?? (scope === 'system' ? 'system' : 'private');
 
   const $ = <T extends Element = HTMLElement>(sel: string): T | null => root?.querySelector(sel) as T | null;
+
+  async function publishContext(): Promise<void> {
+    const label = scope === 'private' ? 'Private layer (L2)' : scope === 'system' ? 'System layer (L1)' : 'Both layers';
+    const count = entries.length;
+    const filterText = filter ? ` · filter “${filter}”` : '';
+    const summary = `Time Travel — ${label}; ${count} commit${count === 1 ? '' : 's'}${filterText}.`;
+    const ok = await host.shell.publishContext('time-travel', { summary, actions: ['open', 'refresh'] });
+    if (!live && ok) host.shell.clearContext('time-travel');
+  }
+
+  function setScope(next: TimeScope): void {
+    scope = next;
+    const select = $<HTMLSelectElement>('[data-role="scope"]');
+    if (select) select.value = next;
+    selectedHash = '';
+    filter = '';
+    const filterInput = $<HTMLInputElement>('[data-role="filter"]');
+    if (filterInput) filterInput.value = '';
+    void load();
+  }
 
   function filtered(): Entry[] {
     if (!filter) return entries;
@@ -330,19 +352,38 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     page = 0;
     if (selectedHash && !entries.some((e) => e.hash === selectedHash)) selectedHash = '';
     paintList();
+    void publishContext();
   }
 
   return {
     mount(el) {
       root = el;
+      live = true;
       const filterInput = $<HTMLInputElement>('[data-role="filter"]');
-      filterInput?.addEventListener('input', () => { filter = filterInput.value.trim(); page = 0; paintList(); });
+      filterInput?.addEventListener('input', () => {
+        filter = filterInput.value.trim();
+        page = 0;
+        paintList();
+        void publishContext();
+      });
       const scopeSelect = $<HTMLSelectElement>('[data-role="scope"]');
-      scopeSelect?.addEventListener('change', () => { scope = scopeSelect.value as TimeScope; selectedHash = ''; filter = ''; void load(); });
+      scopeSelect?.addEventListener('change', () => setScope(scopeSelect.value as TimeScope));
       $('[data-role="refresh"]')?.addEventListener('click', () => void load());
+      unsubs = [
+        host.events.on('time-travel.refresh', () => { void load(); }),
+        host.events.on('time-travel.layer-private', () => setScope('private')),
+        host.events.on('time-travel.layer-system', () => setScope('system')),
+        host.events.on('time-travel.layer-all', () => setScope('all')),
+      ];
       paintBanner();
       void load();
     },
-    unmount() { root = null; },
+    unmount() {
+      live = false;
+      for (const off of unsubs) off();
+      unsubs = [];
+      root = null;
+      host.shell.clearContext('time-travel');
+    },
   };
 }

@@ -15,3 +15,24 @@ widgets:
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Documentation
+      description: Open the documentation library
+      icon: menu_book
+      category: Documentation
+      order: 10
+      keywords: ["docs", "help", "manual", "contract"]
+      action:
+        kind: route
+        route: "#/m/_core/documentation"
+  menus:
+    - id: documentation
+      title: Documentation
+      order: 10
+      commands: ["open"]
+  context:
+    - id: documentation
+      title: Documentation app
+      description: What you are reading and where it sits in the library.
+      commands: ["open"]

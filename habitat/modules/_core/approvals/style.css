@@ -1,0 +1,15 @@
+/* Approvals (OS-fit 0.116.0) — all selectors prefixed .approvals-.
+   The queue shares .hold-card with the Desktop panel; this sheet aligns
+   the app header, toolbar and empty state with that card column. */
+.approvals-root { max-width: 760px; margin: 0 auto; }
+.approvals-root > .note { margin: 0 0 12px; }
+.approvals-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+.approvals-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 9px; padding: 6px 12px; cursor: pointer; font: inherit; }
+.approvals-btn:hover { border-color: var(--color-border-strong); }
+.approvals-btn:focus-visible { outline: 2px solid var(--color-accent-primary); outline-offset: 2px; }
+.approvals-btn x-icon { font-size: 18px; }
+.approvals-hint { font-size: 12.5px; }
+.approvals-empty { max-width: 760px; margin: 0 auto; text-align: center; border: 1px dashed var(--color-border-soft); border-radius: 16px; background: var(--space-card-bg-strong); padding: 30px 18px; }
+.approvals-empty-title { margin: 0 0 6px; font-weight: 650; }
+.approvals-empty p { margin: 0 auto; max-width: 46ch; }
+.approvals-loading { text-align: center; padding: 18px 0; }

@@ -23,3 +23,8 @@ The skills page (Phase 4 Step 4; Fidelity Step 8: parsed rendering
   The shipped library seeds from the authoring kit's `skills-seed/`
   on kit refresh, additively — existing skills are never overwritten
   (Step 8: development, memory, pdf-report).
+- OS-fit (0.116.0): `shell.commands` declares `open` and `refresh`
+  (event `skills.refresh`); the store reloads the catalog on the event,
+  marks the selected item (`aria-pressed`, `.selected`) and publishes
+  the `skills` context summary with the selected skill or catalog size.
+  The list scrolls independently and the layout stacks at ≤820px.

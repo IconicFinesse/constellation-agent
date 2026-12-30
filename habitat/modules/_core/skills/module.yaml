@@ -15,3 +15,34 @@ widgets:
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Skills
+      description: Open the skill catalog
+      icon: school
+      category: Skills
+      order: 10
+      keywords: ["skills", "catalog", "know-how"]
+      action:
+        kind: route
+        route: "#/m/_core/skills"
+    - id: refresh
+      title: Refresh Skills
+      description: Reload the skill catalog
+      icon: refresh
+      category: Skills
+      order: 20
+      keywords: ["reload", "catalog"]
+      action:
+        kind: event
+        event: skills.refresh
+  menus:
+    - id: skills
+      title: Skills
+      order: 10
+      commands: ["open", "refresh"]
+  context:
+    - id: skills
+      title: Skills app
+      description: Catalog size and the selected skill, when one is open.
+      commands: ["open", "refresh"]
