@@ -5,6 +5,11 @@
 > `L1/modules/_core/dashboard/` through validated product changesets,
 > not forked or shadowed in private state. The sections below remain
 > its current contract; L0 is read-only recovery.
+>
+> **Shell presentation (0.108.0):** explicit `shell: {version: 1,
+> app: true, launcher: false}` keeps Dashboard as the protected home and
+> active application identity without listing it in the generated
+> Applications menu. Its landing behavior is unchanged.
 
 ## Purpose
 

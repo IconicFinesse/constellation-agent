@@ -3,14 +3,20 @@
 ## Purpose
 
 The living example of the module contract: one safe tool with namespaced
-storage, one view + store pair, one open seam. It exists to be read and
-copied (its source is also shipped as product source at
-`L1/authoring/reference-module/` alongside the kit). It is deliberately
-quiet: no hooks, nothing gated, no prompt presence.
+storage, one view + store pair, one open seam, an explicit application
+manifest, and one contributed Settings pane. It exists to be read and
+copied (read the shipped copy at `L1/modules/_core/reference/`). It is
+deliberately quiet: no hooks, nothing gated, no prompt presence.
 
 ## Surfaces
 
 - View: reports the module index through the brokered API.
+- App: explicit `shell` metadata makes the routed view a launchable
+  application (`app: true`, `launcher: true`).
+- Settings pane: `shell.settings` declares the `reference` pane; Settings
+  owns the frame, while the host mounts `settings-pane.html` +
+  `settings-pane.ts` with this module's own API. It saves a note through
+  `host.storage` and reads the `pings` file through `moduleStorage()`.
 - Seams opened: `reference-notes` — contributions from any module render
   under "Notes from other modules".
 - Contributions made: none.
@@ -24,6 +30,8 @@ quiet: no hooks, nothing gated, no prompt presence.
 ## Storage
 
 - `pings` — a decimal counter as a string.
+- `kv/settings-note` — the note saved from the contributed Settings pane,
+  written through `host.storage` under Reference's own KV namespace.
 - Since Phase 4 Step 6 the view also reads `pings` back through the
   broker's `moduleStorage()` door (read-only, confined to this
   module's own storage) — the living example of the data door.

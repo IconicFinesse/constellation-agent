@@ -7,9 +7,12 @@ followed simply, the contract is wrong, not the author.
 
 The short version:
 
-1. Scaffold from `authoring/reference-module/` — a complete working
-   module with a tool, a view, and a panel.
-2. Write the manifest first; declare tools strictly.
+1. Start with `module_scaffold` for a new private module (it stamps the
+   authoring kit's template, already set up as an app), or read the
+   complete working `_core/reference` module, which includes a tool, a
+   view, an application manifest, and a contributed Settings pane.
+2. Write the manifest first; declare the versioned `shell` presentation
+   contract and tools strictly.
 3. Server halves import `ca:broker` and their own files only.
 4. Window stores import `ca:host`; relative imports carry the `.js`
    extension.

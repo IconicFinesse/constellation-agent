@@ -17,6 +17,8 @@ type El = HTMLElement;
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let root: El | null = null;
+  let disposed = false;
+  const paneMounts: { unmount(): void }[] = [];
   const $ = <T extends Element = HTMLElement>(sel: string): T | null => root?.querySelector(sel) as T | null;
 
   function h(tag: string, cls: string, text?: string): El {
@@ -298,16 +300,85 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     ]);
   }
 
+  // Module contributions (0.108.0): Settings owns the frame and headers;
+  // each declared pane is mounted by the host with the CONTRIBUTOR's own
+  // compiled store and brokered API. A failing pane is isolated to its
+  // own section — one bad module never blanks Settings.
+  async function renderModuleSettings(): Promise<void> {
+    const el = $<HTMLElement>('[data-role="module-settings"]');
+    if (!el) return;
+    let modules: Awaited<ReturnType<typeof host.api.modules>>;
+    try {
+      modules = await host.api.modules();
+    } catch (err) {
+      if (!disposed) el.replaceChildren(h('p', 'settings-out is-error', `Could not list module settings: ${err instanceof Error ? err.message : 'request failed'}`));
+      return;
+    }
+    if (disposed) return;
+    const contributions = modules
+      .filter((m) => m.status === 'loaded' && m.shell?.settings?.length)
+      .flatMap((m) => (m.shell?.settings ?? []).map((pane) => ({ module: m, pane })));
+    contributions.sort((a, b) =>
+      a.pane.order - b.pane.order
+      || a.module.title.localeCompare(b.module.title, undefined, { sensitivity: 'base' })
+      || a.pane.title.localeCompare(b.pane.title, undefined, { sensitivity: 'base' }));
+    el.replaceChildren();
+    if (!contributions.length) {
+      el.appendChild(h('p', 'settings-note', 'No modules have added a Settings pane yet.'));
+      return;
+    }
+    for (const { module: mod, pane } of contributions) {
+      if (disposed || !root) return;
+      const section = h('section', 'settings-module-pane');
+      section.dataset.settingsOwner = mod.id;
+      section.dataset.settingsPane = pane.id;
+      const head = h('div', 'settings-module-head');
+      const icon = document.createElement('x-icon');
+      icon.className = 'settings-module-icon';
+      icon.textContent = pane.icon || mod.icon || 'extension';
+      const heading = document.createElement('div');
+      heading.className = 'settings-module-heading';
+      const title = h('h4', 'settings-module-title', pane.title);
+      const owner = h('span', 'settings-module-owner', mod.title);
+      title.appendChild(owner);
+      heading.appendChild(title);
+      if (pane.description) heading.appendChild(h('p', 'settings-module-desc', pane.description));
+      head.append(icon, heading);
+      const body = h('div', 'settings-module-body');
+      section.append(head, body);
+      el.appendChild(section);
+      let mount: Awaited<ReturnType<typeof host.shell.mountSettingsPane>>;
+      try {
+        mount = await host.shell.mountSettingsPane(body, mod.id, pane.id);
+      } catch (err) {
+        mount = { mounted: false, error: err instanceof Error ? err.message : 'mount failed', unmount() {} };
+      }
+      if (disposed) { mount.unmount(); return; }
+      paneMounts.push(mount);
+      if (!mount.mounted) {
+        body.replaceChildren(h('p', 'settings-out is-error', `This pane could not be mounted: ${mount.error ?? 'unknown error'}`));
+      }
+    }
+  }
+
   return {
     mount(el: HTMLElement): void {
       root = el;
+      disposed = false;
       void renderProfile();
       void renderIdentityDocument('soul');
       void renderIdentityDocument('user');
       renderPassword();
       void renderProvider();
       void renderEngine();
+      void renderModuleSettings();
     },
-    unmount(): void { root = null; },
+    unmount(): void {
+      disposed = true;
+      while (paneMounts.length) {
+        try { paneMounts.pop()?.unmount(); } catch { /* pane isolation */ }
+      }
+      root = null;
+    },
   };
 }

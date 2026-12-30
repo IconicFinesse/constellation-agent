@@ -8,7 +8,7 @@ seams:
   - reference-notes
 tools:
   - name: reference_ping
-    description: Prove the module wiring: answers with a stored ping counter
+    description: "Prove the module wiring: answers with a stored ping counter"
     reach: storage
     gate: safe
     parameters: {"type":"object","properties":{}}
@@ -16,3 +16,14 @@ tiles:
   - id: reference
     title: Reference
     spans: [1, 2]
+shell:
+  version: 1
+  app: true
+  settings:
+    - id: reference
+      title: Reference pane
+      description: "A worked Settings pane backed by this module's own storage."
+      icon: "library_books"
+      order: 50
+      view: settings-pane.html
+      store: settings-pane.ts

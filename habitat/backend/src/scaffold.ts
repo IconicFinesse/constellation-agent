@@ -56,7 +56,7 @@ export async function scaffoldModule(dataDir: string, args: { name?: unknown; ti
   if (hostRef) {
     await hostRef.scan();
     const info = hostRef.listModules().find((m) => m.author === SCAFFOLD_AUTHOR && m.name === name);
-    if (info?.status === 'loaded') status = 'loaded — its view, store, and tools are live';
+    if (info?.status === 'loaded') status = 'loaded — its view, store, tools, and application entry are live';
     else if (info) status = `written but NOT loaded: ${info.status}${info.loadError ? ` — ${info.loadError}` : ''}`;
     else status = 'written but not present in the module index after rescan';
   }

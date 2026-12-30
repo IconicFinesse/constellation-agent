@@ -4,3 +4,6 @@ icon: "travel_explore"
 view: view.html
 surfaces:
   - main
+shell:
+  version: 1
+  app: true

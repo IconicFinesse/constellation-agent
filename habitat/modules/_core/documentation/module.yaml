@@ -9,3 +9,6 @@ tiles:
   - id: documentation
     title: Documentation
     spans: [1, 2]
+shell:
+  version: 1
+  app: true

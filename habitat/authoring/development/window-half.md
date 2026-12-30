@@ -70,13 +70,13 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     door reads what your tools maintain; the window half's own
     key-value persistence is `host.storage` (below).
   - `host.api.modules()` — the module index.
-  - `host.navigate('#/m/<author>/<name>')` — route the window.
+  - `host.navigate('#/m/<author>/<name>')` — route the window. Module
+    routes are stable deep links; the generated Applications menu is the
+    standard entry point (declare `shell` in your manifest, not an old
+    `frame-menu` anchor).
   - `host.toast(message, kind?)` — a transient notification
     (`'info' | 'success' | 'error'`); the window's voice for outcomes
-    that have no surface of their own. Navigation is the shell's page
-    menu (your `frame-menu` seam contributions, written as
-    `<x-icon>ligature</x-icon> Label` entries in the top bar's menu
-    row) — there is no sidebar.
+    that have no surface of their own. There is no sidebar.
   - `host.markdown.render(text, variant?)` — THE markdown renderer:
     sentinel-discipline, returns an element you `appendChild` (never
     assign rendered HTML yourself). Default variant `'message'`; pass
@@ -95,10 +95,50 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     unsubscribe function (call it in `unmount`). Name cross-module
     events `<author>.<module>.<event>`. Signals carry small details —
     never data or state; re-read the record instead.
+  - `host.shell` — the OS shell service: `listApps()` for launcher-visible
+    apps, `openApp(id)` for a stable route, `activeApp()` /
+    `onActiveApp(handler)` for current application identity, and
+    `mountSettingsPane(target, ownerId, paneId)` for declared Settings
+    panes. The host uses it for Settings; modules normally only need
+    `host.shell` when they present app navigation or Settings chrome.
 - Relative imports of your own `.ts` files work (the host compiles your
   store's whole graph) — write them **with the `.js` extension**
   (`from './queue.js'`): the browser resolves exactly what you wrote.
   `ca:host` also resolves at runtime for helpers.
+
+## Applications and Settings panes
+
+A manifest `shell` block turns a module’s routed view into an application
+without changing its view/store pair. The backend validates it and returns
+`shell` metadata on `/api/modules`; the top bar's generated **Applications**
+menu lists only loaded `application && launcher` modules and re-reads the
+registry whenever opened, so rescanning a new app makes it appear without
+editing a menu fragment.
+
+```yaml
+shell:
+  version: 1
+  app: true
+  launcher: true
+  settings:
+    - id: preferences
+      title: Preferences
+      icon: "tune"
+      description: What this pane configures
+      order: 50
+      view: settings-pane.html
+      store: settings-pane.ts
+```
+
+Settings owns the page, card, header, ordering, and failure display. A pane
+mount is a second view/store pair that receives the **contributing module’s**
+host API (storage, brokered API, events) — not Settings’ API. Write pane
+selectors with your own prefix, keep cleanup in `unmount()`, and use
+`host.storage` for its own saved state. A broken pane is isolated: its
+section shows an error while Settings and other panes keep working. Panes
+are declared, not discovered by scanning arbitrary files; unknown fields,
+bad ids, unsafe paths, and missing view/store files fail module validation.
+See `_core/reference` for the complete working app + pane example.
 
 ## Seams — composing with other modules
 
@@ -128,8 +168,9 @@ work this way). A fragment without the attribute is static HTML.
 
 **Standing seams** (the ones the shipped modules open): the top bar
 is a module (`_core/topbar`) and hosts the bar's seams — `frame-menu`
-— your entry in the bar's menu row (an anchor with an `<x-icon>`
-ligature and a label); `bar_start` — the bar's left control cluster,
+— a legacy visual fragment slot (the generated **Applications** menu
+now lists declared apps from the manifest registry, so do not add a
+duplicate app anchor here); `bar_start` — the bar's left control cluster,
 for small route furniture like a create button or a restore toggle
 (keep it tiny; it rides every screen); `topbar-left`,
 `topbar-center`, and `topbar-right` — the bar's general slots, left

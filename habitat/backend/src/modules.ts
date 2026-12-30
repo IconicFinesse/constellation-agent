@@ -42,6 +42,30 @@ export interface DeclaredTile {
   spans: number[];
 }
 
+/** One Settings pane contributed by a module (OS shell v1). Settings owns
+ *  navigation/presentation and mounts the pane with the contributor's own
+ *  compiled store and brokered API; `view`/`store` are safe root-level
+ *  filenames inside the module. */
+export interface SettingsPaneContribution {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  order: number;
+  view: string;
+  store: string | null;
+}
+
+/** The initial versioned shell presentation contract. `application` and
+ *  `launcher` are backend-derived for legacy manifests (a routed view is an
+ *  app) and explicit when a `shell:` map is present. */
+export interface ShellPresentation {
+  version: 1;
+  application: boolean;
+  launcher: boolean;
+  settings: SettingsPaneContribution[];
+}
+
 export interface ModuleManifest {
   title: string;
   description: string;
@@ -55,10 +79,87 @@ export interface ModuleManifest {
   seams: string[];
   tools: DeclaredTool[];
   tiles: DeclaredTile[];
+  shell: ShellPresentation;
+  /** Internal: distinguishes a legacy inferred declaration from an explicit
+   *  `shell:` map so explicit app declarations can reject missing files. */
+  shellExplicit: boolean;
 }
 
 const REACHES = new Set(['storage', 'workspace', 'network', 'sandbox']);
 const NAME_RE = /^[a-z][a-z0-9_]*$/;
+const SHELL_KEYS = new Set(['version', 'app', 'launcher', 'settings']);
+const SETTINGS_KEYS = new Set(['id', 'title', 'description', 'icon', 'order', 'view', 'store']);
+
+function safePaneFile(value: unknown, ext: '.html' | '.ts', field: string): string {
+  if (typeof value !== 'string' || !value || value.includes('..') || value.includes('/') || value.includes('\\')
+    || path.basename(value) !== value || value.startsWith('.') || !new RegExp(`^[A-Za-z0-9._-]+\\${ext}$`).test(value)) {
+    throw new Error(`${field} must be a safe root-level ${ext} filename`);
+  }
+  return value;
+}
+
+function validateShellDeclaration(raw: Record<string, unknown>): { shell: ShellPresentation; explicit: boolean } {
+  const hasView = typeof raw.view === 'string' && raw.view.trim().length > 0;
+  if (raw.shell === undefined || raw.shell === null) {
+    return { shell: { version: 1, application: hasView, launcher: hasView, settings: [] }, explicit: false };
+  }
+  if (typeof raw.shell !== 'object' || Array.isArray(raw.shell)) throw new Error('shell must be a map');
+  const decl = raw.shell as Record<string, unknown>;
+  for (const key of Object.keys(decl)) {
+    if (!SHELL_KEYS.has(key)) throw new Error(`shell: unsupported field "${key}" in version 1`);
+  }
+  if (decl.version !== 1) throw new Error('shell.version must be 1');
+
+  let application = hasView;
+  if (decl.app !== undefined) {
+    if (typeof decl.app !== 'boolean') throw new Error('shell.app must be true or false');
+    application = decl.app;
+  }
+  if (application && !hasView) throw new Error('shell.app requires a view');
+  let launcher = application;
+  if (decl.launcher !== undefined) {
+    if (typeof decl.launcher !== 'boolean') throw new Error('shell.launcher must be true or false');
+    launcher = decl.launcher;
+  }
+  if (launcher && !application) throw new Error('shell.launcher requires shell.app');
+
+  const settings: SettingsPaneContribution[] = [];
+  if (decl.settings !== undefined && decl.settings !== null) {
+    if (!Array.isArray(decl.settings)) throw new Error('shell.settings must be a list');
+    const seen = new Set<string>();
+    for (let i = 0; i < decl.settings.length; i++) {
+      const item = decl.settings[i];
+      const prefix = `shell.settings[${i}]`;
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error(`${prefix} must be a map`);
+      const pane = item as Record<string, unknown>;
+      for (const key of Object.keys(pane)) {
+        if (!SETTINGS_KEYS.has(key)) throw new Error(`${prefix}: unsupported field "${key}" in version 1`);
+      }
+      const id = typeof pane.id === 'string' ? pane.id : '';
+      if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error(`${prefix}: id invalid: "${id}" (lowercase identifier)`);
+      if (seen.has(id)) throw new Error(`${prefix}: id duplicated: "${id}"`);
+      seen.add(id);
+      if (typeof pane.title !== 'string' || !pane.title.trim()) throw new Error(`${prefix}: title required`);
+      const description = pane.description === undefined ? '' : pane.description;
+      if (typeof description !== 'string') throw new Error(`${prefix}: description must be a string`);
+      const icon = pane.icon === undefined ? '' : pane.icon;
+      if (typeof icon !== 'string') throw new Error(`${prefix}: icon must be a string`);
+      let order = 100;
+      if (pane.order !== undefined) {
+        if (typeof pane.order !== 'number' || !Number.isInteger(pane.order) || pane.order < -10000 || pane.order > 10000) {
+          throw new Error(`${prefix}: order must be an integer between -10000 and 10000`);
+        }
+        order = pane.order;
+      }
+      const view = safePaneFile(pane.view, '.html', `${prefix}: view`);
+      const store = pane.store === undefined || pane.store === null
+        ? null
+        : safePaneFile(pane.store, '.ts', `${prefix}: store`);
+      settings.push({ id, title: pane.title.trim(), description, icon, order, view, store });
+    }
+  }
+  return { shell: { version: 1, application, launcher, settings }, explicit: true };
+}
 
 /** Validate a parsed module.yaml. Returns the manifest, or throws with the
  *  reason — strict exactly where the declaration touches the gate. */
@@ -111,6 +212,7 @@ export function validateManifest(raw: Record<string, unknown>, folderName: strin
       tiles.push({ id, title: t.title as string, icon: str(t.icon), spans });
     }
   }
+  const validatedShell = validateShellDeclaration(raw);
   return {
     title: str(raw.title, folderName), description: str(raw.description), icon: str(raw.icon), color: str(raw.color),
     view: typeof raw.view === 'string' ? raw.view : null,
@@ -118,6 +220,7 @@ export function validateManifest(raw: Record<string, unknown>, folderName: strin
     store: typeof raw.store === 'string' ? raw.store : null,
     server: typeof raw.server === 'string' ? raw.server : null,
     surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools, tiles,
+    shell: validatedShell.shell, shellExplicit: validatedShell.explicit,
   };
 }
 
@@ -177,6 +280,7 @@ export interface ModuleInfo {
   hasServer: boolean;
   hasStore: boolean;
   storeFile: string | null;
+  shell: ShellPresentation;
   contributions: { seam: string; path: string }[];
 }
 
@@ -310,7 +414,8 @@ export class ModuleHost {
     const info: ModuleInfo = {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
       status: 'loaded', loadError: null, warnings: [], tools: [], tiles: [], hooks: [],
-      surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null, contributions: [],
+      surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null,
+      shell: { version: 1, application: false, launcher: false, settings: [] }, contributions: [],
     };
     const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
     const toolManifests: ToolManifest[] = [];
@@ -334,6 +439,32 @@ export class ModuleHost {
     info.citizenView = manifest.citizenView && this.resolveFile(author, name, manifest.citizenView) ? path.basename(manifest.citizenView) : null;
     info.hasStore = manifest.store ? !!this.resolveFile(author, name, manifest.store) : false;
     info.storeFile = manifest.store ? path.basename(manifest.store).replace(/\.ts$/, '.js') : null;
+    const shell: ShellPresentation = { ...manifest.shell, settings: manifest.shell.settings.map((p) => ({ ...p })) };
+    if (!manifest.shellExplicit) {
+      // Legacy manifests: a routed view is a launcher-visible application.
+      shell.application = info.hasView;
+      shell.launcher = info.hasView;
+    } else if (shell.application && !info.hasView) {
+      info.status = 'error';
+      info.loadError = `shell.app view not found: ${manifest.view ?? '(missing)'}`;
+      info.shell = shell;
+      return { info, manifest, toolManifests, hooks };
+    }
+    for (const pane of shell.settings) {
+      if (!this.resolveFile(author, name, pane.view)) {
+        info.status = 'error';
+        info.loadError = `settings pane "${pane.id}" view not found: ${pane.view}`;
+        info.shell = shell;
+        return { info, manifest, toolManifests, hooks };
+      }
+      if (pane.store && !this.resolveFile(author, name, pane.store)) {
+        info.status = 'error';
+        info.loadError = `settings pane "${pane.id}" store not found: ${pane.store}`;
+        info.shell = shell;
+        return { info, manifest, toolManifests, hooks };
+      }
+    }
+    info.shell = shell;
     info.contributions = this.listContributions(author, name);
 
     if (!manifest.server) {

@@ -1,5 +1,9 @@
 title: Dashboard
-description: The homepage — a grid of tiles placed by the user's layout record (Dashboard Makeover), composed from module tile contributions. Not a space: its own surface, its own record, no delete verb.
+description: "The homepage — a grid of tiles placed by the user's layout record (Dashboard Makeover), composed from module tile contributions. Not a space: its own surface, its own record, no delete verb."
 icon: "space_dashboard"
 view: view.html
 store: store.ts
+shell:
+  version: 1
+  app: true
+  launcher: false

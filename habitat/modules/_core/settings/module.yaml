@@ -1,7 +1,10 @@
 title: Settings
 icon: "settings"
-description: Profile, provider, and engine settings — the settings home since Phase 3 Step 7 (admin keeps status, sessions, modules, trail).
+description: Profile, provider, engine, and contributed module settings panes — the settings home since Phase 3 Step 7 (admin keeps status, sessions, modules, trail).
 view: view.html
 store: store.ts
 surfaces:
   - main
+shell:
+  version: 1
+  app: true

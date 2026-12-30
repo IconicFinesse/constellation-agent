@@ -9,3 +9,6 @@ tiles:
   - id: time-travel
     title: Time Travel
     spans: [1, 2]
+shell:
+  version: 1
+  app: true
