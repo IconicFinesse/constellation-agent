@@ -9,6 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { runTurn } from '../src/engine';
 import { loadPromptSnapshot, listSessions } from '../src/sessions';
+import { IdentityStore } from '../src/identity';
 import { CONFIG_DEFAULTS } from '../src/config';
 import { CallResult } from '../src/provider';
 
@@ -31,8 +32,12 @@ test('prompt snapshot: sections, totals, and list hygiene', async () => {
   fs.mkdirSync(path.join(l2, 'memory'), { recursive: true });
   fs.writeFileSync(path.join(l2, 'memory', 'notes.transient.include.md'), '# Notes\n\n- Alpha fact one.\n');
   const memoryFiles = () => [{ name: 'notes', content: fs.readFileSync(path.join(l2, 'memory', 'notes.transient.include.md'), 'utf8') }];
+  const identity = new IdentityStore(l2);
+  identity.write('soul', '# Soul\n\n- SNAPSHOT-SOUL\n');
+  identity.write('user', '# About Brauk\n\n- SNAPSHOT-USER\n');
+  const identityFiles = () => identity.all('prompt');
   const result = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn: fakeChat('Understood.'), memoryFiles },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn: fakeChat('Understood.'), memoryFiles, identityFiles },
     { userText: 'What do you know?', emit: () => {} },
   );
   const snap = loadPromptSnapshot(l2, result.sessionId);
@@ -41,8 +46,13 @@ test('prompt snapshot: sections, totals, and list hygiene', async () => {
   assert.ok(snap.prefixDigest);
   const names = snap.sections.map((s) => s.name);
   assert.equal(names[0], 'Stable prefix (system)');
+  assert.ok(snap.sections[0].text.includes('[soul: identity/soul.md]') && snap.sections[0].text.includes('SNAPSHOT-SOUL'));
+  assert.ok(names.some((n) => n.startsWith('user:')), `user section present: ${names.join(' | ')}`);
   assert.ok(names.some((n) => n.startsWith('memory:')), `memory section present: ${names.join(' | ')}`);
   assert.ok(names.some((n) => n.startsWith('Conversation history')), 'history section present');
+  const user = snap.sections.find((s) => s.name.startsWith('user:'));
+  assert.ok(user && user.text.includes('SNAPSHOT-USER'), 'user section carries the actual text');
+  assert.ok(names.indexOf(user.name) < names.findIndex((n) => n.startsWith('memory:')), 'user is inspected before memory');
   const memory = snap.sections.find((s) => s.name.startsWith('memory:'));
   assert.ok(memory && memory.text.includes('Alpha fact one.'), 'section carries the actual text');
   assert.equal(snap.totalTokens, snap.sections.reduce((n, s) => n + s.tokens, 0), 'total is the section sum');
@@ -50,7 +60,7 @@ test('prompt snapshot: sections, totals, and list hygiene', async () => {
   assert.deepEqual(listSessions(l2), [result.sessionId], 'snapshot file does not leak into the session list');
   // A second turn overwrites with the newer assembly.
   const second = await runTurn(
-    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn: fakeChat('More.'), memoryFiles },
+    { cfg: { ...CONFIG_DEFAULTS }, dataDir: l2, chatFn: fakeChat('More.'), memoryFiles, identityFiles },
     { sessionId: result.sessionId, userText: 'And now?', emit: () => {} },
   );
   const snap2 = loadPromptSnapshot(l2, result.sessionId);

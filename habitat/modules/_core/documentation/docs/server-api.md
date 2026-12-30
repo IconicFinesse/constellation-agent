@@ -10,7 +10,9 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 | --- | --- | --- |
 | `/health` | GET | Liveness + image version + phase marker |
 | `/api/auth/change-password` | POST | Verify current, set new, rotate all sessions out |
-| `/api/profile` | GET / POST | The admin profile record (merging writes) |
+| `/api/profile` | GET / POST | The admin account/display profile (merging writes) |
+| `/api/identity` | GET | Both private identity documents (`{ files, maxChars }`) |
+| `/api/identity/soul` · `/api/identity/user` | POST | Save one identity document `{ content }`; exact text, capped at 16,000 characters |
 | `/api/trail` | GET | Recent trail records (`?limit=`) |
 | `/api/holds` | GET | Tool calls waiting at the consent gate |
 | `/api/holds/:callId/decide` | POST | Approve or deny a held call |

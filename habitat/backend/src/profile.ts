@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // The admin's profile (Phase 3 Step 7): display name + about, stored as
-// one small JSON record in L1. Deliberately minimal — Phase 4's memory
-// and identity work builds on this record rather than beside it.
+// one small JSON record in L1. Account/display metadata only — 0.106.0's
+// model-facing identity is the separate, curated identity/soul.md and
+// identity/user.md pair, and never synchronizes from this record.
 // Fidelity Step 4 added `welcomeHidden`: v1 kept the dashboard welcome
 // preference server-side (~/config/dashboard.yaml, dashboard-prefs.js
 // the single owner) so it follows the user across browsers; this record

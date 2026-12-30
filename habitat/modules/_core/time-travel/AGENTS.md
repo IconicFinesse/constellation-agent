@@ -18,6 +18,6 @@ Private/System/Both selector).
 - Diff rendering is textContent-only, line-classed (added / deleted /
   hunk amber / meta blue / context dim), refused over 1 MB.
 - Tracked private trees: modules (never `_core`), spaces, memory, skills,
-  starforge, dashboard. Product trees: `modules/_core`, authoring,
+  starforge, dashboard, identity. Product trees: `modules/_core`, authoring,
   starter, root. Product history is exported as a bundle for PRs, never
   pushed from CA.

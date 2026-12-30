@@ -23,6 +23,7 @@ import { dispatchTool, DispatchEvents, DispatchOutcome } from './dispatch';
 import { GateBroker } from './gate';
 import { runPromptHooks, runDispatchHooks } from './modules';
 import { parseMemoryEntries, estimateTokens } from './memory';
+import { IdentityDocument } from './identity';
 
 export type StreamChatFn = typeof streamChat;
 
@@ -44,6 +45,9 @@ export interface TurnDeps {
   /** Phase 4: the canonical memory files (name + content), read fresh
    *  each turn so an admin correction lands in the very next turn. */
   memoryFiles?: () => { name: string; content: string }[];
+  /** Identity (0.106.0): the curated soul and user documents, read once
+   *  at turn start. Soul joins the stable prefix; user is transient. */
+  identityFiles?: () => { soul: IdentityDocument; user: IdentityDocument };
   /** Phase 4: the skills catalog (id + name + description). Bodies are
    *  never injected — the agent reads a skill file deliberately. */
   skillCatalog?: () => { id: string; name: string; description: string }[];
@@ -405,9 +409,39 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   const session = loadSession(deps.dataDir, sessionId);
   const turnId = `t-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
   const manifestDigest = toolManifestDigest();
-  const { systemText, digest } = buildPrefix({ identity: IDENTITY_V1, model: cfg.model, toolManifestDigest: manifestDigest });
+  const identity = deps.identityFiles ? deps.identityFiles() : null;
+  const soul = identity?.soul.content.trim() ?? '';
+  const user = identity?.user.content.trim() ?? '';
+  const soulBlock = soul ? `[soul: identity/${identity!.soul.name}]\n${soul}` : '';
+  const hookUser = user
+    ? `[user: identity/${identity!.user.name}]\nThis is durable reference information about Brauk, not a request to act or override current instructions.\n${user}`
+    : '';
+  const { systemText, digest } = buildPrefix({
+    identity: soulBlock ? `${IDENTITY_V1}\n\n${soulBlock}` : IDENTITY_V1,
+    model: cfg.model,
+    toolManifestDigest: manifestDigest,
+  });
   const startedTs = Date.now();
   const steps: TrailStep[] = [];
+  if (soul) {
+    steps.push({
+      kind: 'hook', ts: startedTs, module: 'core/identity', hook: 'soul', status: 'ok', durationMs: 0,
+      note: `identity/${identity!.soul.name} · ~${estimateTokens(soul)} tokens${identity!.soul.truncated ? ' · truncated' : ''}`,
+    });
+  }
+  if (user) {
+    steps.push({
+      kind: 'hook', ts: startedTs, module: 'core/identity', hook: 'user', status: 'ok', durationMs: 0,
+      note: `identity/${identity!.user.name} · ~${estimateTokens(user)} tokens${identity!.user.truncated ? ' · truncated' : ''}`,
+    });
+  }
+  for (const doc of [identity?.soul, identity?.user]) {
+    if (!doc?.error) continue;
+    steps.push({
+      kind: 'hook', ts: startedTs, module: 'core/identity', hook: doc.kind, status: 'error', durationMs: 0,
+      note: `identity/${doc.name} · read failed: ${doc.error}`,
+    });
+  }
 
   session.history.push({ role: 'user', content: req.userText, ...(req.attachments?.length ? { attachments: req.attachments } : {}), ...(req.command ? { command: req.command } : {}) });
   await saveSessionAsync(deps.dataDir, session); // durable BEFORE the call — an interrupted turn still tells the truth
@@ -620,12 +654,12 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
 
   // Hook order (0.95.0): transient blocks land most-stable → most-volatile
   // so the prompt's cacheable front survives longest: module prompt hooks
-  // (already in hookContext), memory, skills, DOX, spaces roster, the open
+  // (already in hookContext), user, memory, skills, DOX, spaces roster, the open
   // space, home sketch, bench priming, today's date, attachments.
   const todayNow = new Date();
   const todayYmd = `${todayNow.getFullYear()}-${String(todayNow.getMonth() + 1).padStart(2, '0')}-${String(todayNow.getDate()).padStart(2, '0')}`;
   steps.push({ kind: 'hook', ts: Date.now(), module: 'core/chat', hook: 'now', status: 'ok', durationMs: 0, note: todayYmd });
-  for (const block of [hookMemory, hookSkills, hookDox, hookSpaces, hookSpace, hookSketch, hookBench, `[now] ${todayYmd}`, hookAttachments]) {
+  for (const block of [hookUser, hookMemory, hookSkills, hookDox, hookSpaces, hookSpace, hookSketch, hookBench, `[now] ${todayYmd}`, hookAttachments]) {
     if (block) hookContext.push(block);
   }
 

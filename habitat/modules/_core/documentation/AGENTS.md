@@ -9,10 +9,10 @@ index, a reader.
 
 - Docs live in `docs/` with `docs/index.json` as the table of
   contents (path, title, group, description). Add a document = add
-  the file and one index line. The library stands at 15 documents in
+  the file and one index line. The library stands at 16 documents in
   four groups (Start here / Building / How it works / Reference) —
-  the Dashboard doc rode the makeover (0.74.0) and DOX — the house
-  discipline rode the DOX integration (0.76.0).
+  Dashboard rode the makeover (0.74.0), DOX rode its integration
+  (0.76.0), and Identity rode the identity layer (0.106.0).
 - Rendering is the host's shared marked-backed renderer
   (`host.markdown.render`, the one renderer since 0.78.0 — the
   per-module markdown.ts copies are retired) with the sentinel

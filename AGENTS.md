@@ -27,7 +27,7 @@ capability record.
   `authoring/**`, `starter/**`, `root/AGENTS.md`. Edit through validated
   product changesets; raw writes that bypass candidate validation are refused.
 - **L2** (`/l1`) is private lived-in state: config, `.service/`, sessions,
-  memory, skills, spaces, private modules, uploads, module data. It never
+  memory, skills, identity, spaces, private modules, uploads, module data. It never
   enters this repository or any public remote. Never read, print, copy, or
   commit service keys.
 - The backend never holds the Docker socket. The runner sidecar is the only
