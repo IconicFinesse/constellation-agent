@@ -11,3 +11,54 @@ shell:
   version: 1
   app: true
   launcher: true
+  commands:
+    - id: open
+      title: Open Agent
+      description: Open the full Agent chat
+      icon: "✦"
+      category: Agent
+      order: 10
+      keywords: ["agent", "chat", "conversation"]
+      action:
+        kind: route
+        route: "#/m/_core/agent"
+    - id: open-beside
+      title: Agent beside current app
+      description: Open Agent in the beside pane
+      icon: splitscreen
+      category: Agent
+      order: 20
+      keywords: ["agent", "beside", "split"]
+      action:
+        kind: event
+        event: agent.open-beside
+    - id: new-session
+      title: New Agent session
+      description: Start a fresh conversation
+      icon: add_comment
+      category: Agent
+      order: 30
+      keywords: ["new", "session", "chat", "reset"]
+      action:
+        kind: event
+        event: agent.new-session
+    - id: refresh
+      title: Refresh Agent
+      description: Re-read the conversation and sessions
+      icon: refresh
+      category: Agent
+      order: 40
+      keywords: ["reload", "chat", "sessions"]
+      action:
+        kind: event
+        event: agent.refresh
+  menus:
+    - id: agent
+      title: Agent
+      order: 10
+      commands: ["open", "open-beside", "new-session", "refresh"]
+  context:
+    - id: agent
+      title: Agent app
+      description: The current conversation state and safe chat actions.
+      commands: ["open", "new-session", "refresh"]

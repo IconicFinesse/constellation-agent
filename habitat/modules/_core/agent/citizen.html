@@ -40,7 +40,9 @@
   </style>
   <div class="citizen-panel hidden" id="citizen-panel">
     <div class="citizen-panel-head">
-      <img class="citizen-head-avatar" src="/static/astronaut_no_bg.webp" alt="">
+      <button id="citizen-head-open" class="citizen-head-avatar-btn" type="button" title="Open the full chat page" aria-label="Open the full chat page">
+        <img class="citizen-head-avatar" src="/static/astronaut_no_bg.webp" alt="">
+      </button>
       <div class="citizen-head-titles">
         <span class="citizen-head-name">Constellation</span>
         <span class="citizen-head-status" id="citizen-head-status">Ready</span>
@@ -65,8 +67,8 @@
       <footer class="agent-footer" id="agent-footer"></footer>
     </div>
     <input id="agent-file" type="file" multiple hidden>
-    <div class="citizen-resize" id="citizen-resize" title="Drag to resize"></div>
-    <div class="citizen-resize-x" id="citizen-resize-x" title="Drag to resize"></div>
+    <button class="citizen-resize" id="citizen-resize" type="button" title="Resize panel height — drag or use Up/Down arrows" aria-label="Resize panel height: drag, or Up and Down arrow keys" aria-keyshortcuts="ArrowUp ArrowDown"></button>
+    <button class="citizen-resize-x" id="citizen-resize-x" type="button" title="Resize panel width — drag or use Left/Right arrows" aria-label="Resize panel width: drag, or Left and Right arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight"></button>
   </div>
   <div class="citizen-compact" id="citizen-compact">
     <div class="citizen-bubble hidden" id="citizen-bubble">
@@ -89,7 +91,7 @@
       <button id="citizen-more" class="citizen-more" type="button" title="Open chat"><x-icon>more_horiz</x-icon></button>
     </div>
   </div>
-  <button class="citizen-avatar" id="citizen-avatar" type="button" title="Constellation Agent">
+  <button class="citizen-avatar" id="citizen-avatar" type="button" title="Open chat — drag to move" aria-label="Open chat — drag to move">
     <img src="/static/astronaut_no_bg.webp" alt="Agent" draggable="false">
   </button>
   <div class="citizen-hint hidden" id="citizen-hint">Drag me, tap me.</div>

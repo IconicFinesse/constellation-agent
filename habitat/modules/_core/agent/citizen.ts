@@ -584,6 +584,7 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     host.navigate(`#/m/_core/agent${sid ? `?s=${encodeURIComponent(sid)}` : ''}`);
   };
   root.querySelector('#citizen-expand')?.addEventListener('click', openFullAgent);
+  root.querySelector('#citizen-head-open')?.addEventListener('click', openFullAgent);
 
   // Escape closes the full panel back to the compact bar.
   const onKey = (ev: KeyboardEvent): void => {
@@ -788,6 +789,46 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     };
     resizeX.addEventListener('pointermove', onMove);
     resizeX.addEventListener('pointerup', onUp);
+  });
+
+  // Keyboard resize: the grips are real buttons, so Up/Down and Left/Right
+  // resize the panel without a pointer, clamped to the same edges as drag.
+  const maxPanelHeight = (): number => {
+    const before = avatarBox();
+    return flipped
+      ? Math.max(MIN_H, Math.floor(window.innerHeight - EDGE - before.top))
+      : Math.max(MIN_H, Math.floor(cluster.getBoundingClientRect().bottom - topLimit()));
+  };
+  const maxPanelWidth = (): number => {
+    const before = avatarBox();
+    const avail = p.dock === 'left'
+      ? window.innerWidth - EDGE - (before.right + GAP)
+      : (before.left - GAP) - EDGE;
+    return Math.max(MIN_W, Math.floor(avail));
+  };
+  const resizeHeightBy = (delta: number): void => {
+    cancelPanelTransition();
+    p.height = Math.min(Math.max(panel.offsetHeight + delta, MIN_H), maxPanelHeight());
+    layoutPanel({ snap: true });
+    savePresence(p);
+  };
+  const resizeWidthBy = (delta: number): void => {
+    cancelPanelTransition();
+    p.width = Math.min(Math.max(panel.offsetWidth + delta, MIN_W), maxPanelWidth());
+    layoutPanel({ snap: true });
+    savePresence(p);
+  };
+  resize.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    resizeHeightBy(ev.key === 'ArrowUp' ? 24 : -24);
+  });
+  resizeX?.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    resizeWidthBy(ev.key === 'ArrowRight' ? 24 : -24);
   });
 
   apply();

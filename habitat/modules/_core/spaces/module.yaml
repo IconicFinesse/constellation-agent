@@ -16,3 +16,44 @@ instances: multi
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Spaces
+      description: Open your Space workspaces
+      icon: grid_view
+      category: Spaces
+      order: 10
+      keywords: ["spaces", "workspaces", "canvas"]
+      action:
+        kind: route
+        route: "#/m/_core/spaces"
+    - id: overview
+      title: Spaces overview
+      description: See Desktop and every Space in one overview
+      icon: apps
+      category: Spaces
+      order: 20
+      keywords: ["spaces", "overview", "workspaces"]
+      action:
+        kind: route
+        route: "#/m/_core/spaces?overview=1"
+    - id: refresh
+      title: Refresh Spaces
+      description: Re-read the current Space and Space list
+      icon: refresh
+      category: Spaces
+      order: 30
+      keywords: ["reload", "workspace", "spaces"]
+      action:
+        kind: event
+        event: spaces.refresh
+  menus:
+    - id: spaces
+      title: Spaces
+      order: 10
+      commands: ["open", "overview", "refresh"]
+  context:
+    - id: spaces
+      title: Spaces app
+      description: The current Space, its mode, and how many surfaces it holds.
+      commands: ["open", "overview", "refresh"]

@@ -108,8 +108,23 @@ type Tab = (typeof TABS)[number]['id'];
 export function createStore(host: ModuleHostApi): ModuleStore {
   let body: El | null = null;
   let tabsEl: El | null = null;
+  let currentTab: Tab = 'Dashboard';
+  let live = false;
+  let ctxSeq = 0;
+  let offRefresh: (() => void) | null = null;
+
+  async function publishContext(): Promise<void> {
+    const seq = ++ctxSeq;
+    const ok = await host.shell.publishContext('admin', {
+      summary: `Admin — viewing ${currentTab}.`,
+      actions: ['open', 'refresh'],
+    });
+    if (seq !== ctxSeq) return;
+    if (!live && ok) host.shell.clearContext('admin');
+  }
 
   function show(tab: Tab): void {
+    currentTab = tab;
     if (tabsEl) for (const b of [...tabsEl.children] as El[]) {
       const active = b.dataset.tab === tab;
       b.classList.toggle('active', active);
@@ -126,6 +141,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (tab === 'System') void renderSystem(body);
     if (tab === 'Diagnostics') void renderDiagnostics(body);
     if (tab === 'Prompt') void renderPrompt(body);
+    void publishContext();
   }
 
   function route(hash: string): void { window.location.hash = hash; }
@@ -866,8 +882,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
   return {
     mount(el) {
+      live = true;
       body = el.querySelector('#admin-body');
       tabsEl = el.querySelector('#admin-tabs');
+      offRefresh = host.events.on('admin.refresh', () => show(currentTab));
       if (tabsEl) {
         tabsEl.setAttribute('role', 'tablist');
         tabsEl.setAttribute('aria-label', 'Admin sections');
@@ -903,6 +921,13 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       const wanted = TABS.find((t) => t.id === m?.[1]);
       show(wanted ? wanted.id : 'Dashboard');
     },
-    unmount() { body = null; tabsEl = null; },
+    unmount() {
+      live = false;
+      offRefresh?.();
+      offRefresh = null;
+      host.shell.clearContext('admin');
+      body = null;
+      tabsEl = null;
+    },
   };
 }

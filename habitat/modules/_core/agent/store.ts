@@ -433,6 +433,7 @@ class ChatSurface {
   private onRegistryChange = (): void => { void this.renderContexts(); };
   onSettled: (() => void) | null = null;
   onBusy: ((busy: boolean) => void) | null = null;
+  onChange: (() => void) | null = null;
   instanceId = '';
 
   constructor(private host: ModuleHostApi, private els: SurfaceEls) {
@@ -456,6 +457,7 @@ class ChatSurface {
       else localStorage.removeItem(SESSION_KEY);
     } catch { /* private mode */ }
     if (prev !== id) this.emit('_core.agent.session', { sessionId: id });
+    this.onChange?.();
   }
 
   /** Take another mount's session choice without re-emitting it. */
@@ -467,6 +469,17 @@ class ChatSurface {
       else localStorage.removeItem(SESSION_KEY);
     } catch { /* private mode */ }
     if (this.els.select) this.els.select.value = id ?? '';
+    this.onChange?.();
+  }
+
+  /** Start a fresh conversation from the new-session button or shell command. */
+  startNewSession(): void {
+    if (this.sending) return;
+    this.setSession(null);
+    if (this.els.select) this.els.select.value = '';
+    this.showEmpty();
+    void this.renderFooter();
+    this.els.input.focus();
   }
 
   /** Re-render from the record without changing state (cross-mount sync). */
@@ -477,6 +490,7 @@ class ChatSurface {
     // Let the citizen bubble follow the re-render (0.99.4) — a switch to an
     // empty session clears it instead of showing the old reply.
     this.onSettled?.();
+    this.onChange?.();
   }
 
   /** Context-provider contract (OS Item 5): concise summaries published by
@@ -534,12 +548,7 @@ class ChatSurface {
       if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); void this.sendFromComposer(); }
     });
     this.els.root.querySelector('#agent-new')?.addEventListener('click', () => {
-      if (this.sending) return;
-      this.setSession(null);
-      if (select) select.value = '';
-      this.showEmpty();
-      void this.renderFooter();
-      input.focus();
+      this.startNewSession();
     });
     select?.addEventListener('change', () => {
       if (this.sending || !select) return;
@@ -587,6 +596,7 @@ class ChatSurface {
     await this.refreshSessions();
     if (this.currentId) await this.renderHistory(this.currentId);
     else { this.showEmpty(); await this.renderFooter(); }
+    this.onChange?.();
   }
 
   private showEmpty(): void {
@@ -1280,6 +1290,7 @@ class ChatSurface {
     btn.title = sending ? 'Stop' : 'Send';
     this.els.thread.querySelectorAll('.error-retry').forEach((b) => { (b as HTMLButtonElement).disabled = sending; });
     this.onBusy?.(sending);
+    this.onChange?.();
   }
 
   dispose(): void {
@@ -1315,13 +1326,40 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let surface: ChatSurface | null = null;
   let cleanupCitizen: (() => void) | null = null;
   let unsubs: (() => void)[] = [];
+  let live = false;
+  let mountKind: 'route' | 'citizen' = 'citizen';
+  let offActive: (() => void) | null = null;
   const instanceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const isActive = (): boolean => {
+    try { return host.shell.activeApp()?.id === host.moduleId; } catch { return false; }
+  };
+  const ownsCommand = (): boolean => (isActive() ? mountKind === 'route' : mountKind === 'citizen');
+
+  function publishContext(): void {
+    if (!live || !surface || !isActive()) return;
+    const summary = `Agent — ${surface.sessionId ? 'conversation open' : 'new conversation'}${surface.busy ? ', working…' : ', ready.'}`;
+    void host.shell.publishContext('agent', {
+      summary,
+      actions: ['open', 'new-session', 'refresh'],
+    }).then((ok) => {
+      if (ok && (!live || !isActive())) host.shell.clearContext('agent');
+    });
+  }
+  const onActive = (): void => {
+    if (isActive()) publishContext();
+    else if (live) host.shell.clearContext('agent');
+  };
+
   return {
     async mount(stageEl) {
+      live = true;
       const els = surfaceEls(stageEl);
-      if (!els) return;
+      if (!els) { live = false; return; }
+      mountKind = stageEl.querySelector('.agent-root') ? 'route' : 'citizen';
       surface = new ChatSurface(host, els);
       surface.instanceId = instanceId;
+      surface.onChange = () => { if (isActive()) publishContext(); };
       const cluster = stageEl.querySelector('#citizen-cluster');
       if (cluster) cleanupCitizen = setupCitizen(host, surface, stageEl, cluster as HTMLElement);
       // Cross-mount sync: the routed page and the citizen are two surfaces
@@ -1344,17 +1382,31 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         host.events.on('agent.open-beside', () => {
           void host.shell.openApp(host.moduleId, { mode: 'beside' });
         }),
+        host.events.on('agent.new-session', () => {
+          if (surface && ownsCommand()) surface.startNewSession();
+        }),
+        host.events.on('agent.refresh', () => {
+          if (!surface || !ownsCommand()) return;
+          void surface.resync();
+          void surface.renderContexts();
+        }),
       ];
+      offActive = host.shell.onActiveApp(onActive);
       await surface.init();
       surface.onSettled?.(); // let the citizen bubble reflect the loaded history
+      if (isActive()) publishContext();
     },
     unmount() {
+      live = false;
+      offActive?.();
+      offActive = null;
       for (const u of unsubs) { try { u(); } catch { /* ignore */ } }
       unsubs = [];
       cleanupCitizen?.();
       cleanupCitizen = null;
       surface?.dispose();
       surface = null;
+      host.shell.clearContext('agent');
     },
   };
 }
