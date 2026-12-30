@@ -4,7 +4,7 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { loadConfig, applyProviderOverride, saveProviderOverride } from './config';
+import { loadConfig, applyProviderOverride, saveProviderOverride, readDedicatedVisionConfig } from './config';
 import { isConfigured, setupPassword, verifyPassword, issueToken, verifyToken, changePassword } from './auth';
 import { isProviderConfigured, storeProviderKey, streamChat } from './provider';
 import { TrailStore } from './trail';
@@ -17,7 +17,7 @@ import { readLayout, writeLayout, tileRegistry, starterLayout, setTileRegistrySo
 import { setScaffoldHost } from './scaffold';
 import { seedLayerRail, buildDoxContext } from './dox';
 import { listFiles, readFileText, listDirConfined, readTextConfined, writeTextConfined, deleteConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root, readBinaryLayered, getL0Root } from './files';
-import { imageMimeForPath } from './vision';
+import { imageMimeForPath, dedicatedVisionConfigured, dedicatedVisionContextWindow, VISION_DEFAULT_CONTEXT_WINDOW } from './vision';
 import { createZip, readZip } from './zip';
 import { readProfile, writeProfile } from './profile';
 import { MemoryStore, estimateTokens } from './memory';
@@ -408,6 +408,30 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
           res.writeHead(200, { 'Content-Type': mime, 'Content-Length': buf.length, 'Cache-Control': 'no-cache' });
           return res.end(buf);
         }
+        // Dedicated vision status (0.107.0): the effective backend view of
+        // the four Model Manager keys; no secrets. Read fresh from L2 so a
+        // save is visible before the next turn runs.
+        if (url.pathname === '/api/admin/vision' && req.method === 'GET') {
+          const d = readDedicatedVisionConfig(dataDir);
+          let providerHost = cfg.providerHost;
+          if (d.visionProviderUrl) {
+            try { providerHost = new URL(d.visionProviderUrl).host; } catch { /* keep main host label */ }
+          }
+          const configured = dedicatedVisionConfigured(d);
+          return json(200, {
+            ok: true,
+            mainVision: cfg.vision,
+            dedicated: {
+              enabled: d.visionEnabled,
+              configured,
+              model: d.visionModel,
+              providerHost,
+              contextWindow: dedicatedVisionContextWindow(d),
+              defaultContextWindow: VISION_DEFAULT_CONTEXT_WINDOW,
+            },
+            active: !cfg.vision && configured,
+          });
+        }
         if (url.pathname === '/api/admin/provider' && req.method === 'GET') {
           return json(200, { ok: true, configured: isProviderConfigured(dataDir), host: cfg.providerHost, model: cfg.model, providerUrl: cfg.providerUrl, vision: cfg.vision, contextWindow: cfg.contextWindow });
         }
@@ -539,16 +563,22 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
           const records = new TrailStore(dataDir, cfg.trailRingSize).recent(cfg.trailRingSize).filter((r) => r.sessionId === sid);
           let lastCall: ModelCallFacts | null = null;
           let lastTokens: number | null = null;
+          let lastModel = cfg.model;
+          let lastContextWindow = cfg.contextWindow;
           let turns = 0;
           for (const r of records) {
             if (r.state !== 'finished') continue;
             turns++;
             if (typeof r.tokens === 'number') lastTokens = r.tokens;
             for (const s of r.steps) {
-              if (s.kind === 'assistant-turn' && s.call) lastCall = s.call;
+              if (s.kind === 'assistant-turn' && s.call) {
+                lastCall = s.call;
+                if (typeof s.model === 'string') lastModel = s.model;
+                if (typeof s.contextWindow === 'number') lastContextWindow = s.contextWindow;
+              }
             }
           }
-          return json(200, { ok: true, sessionId: sid, model: cfg.model, contextWindow: cfg.contextWindow, turns, lastTokens, lastCall });
+          return json(200, { ok: true, sessionId: sid, model: lastModel, contextWindow: lastContextWindow, turns, lastTokens, lastCall });
         }
         // /compact (0.101.0): force the compaction path now — the same
         // compactHistory() the turn loop uses, with the threshold ratios
@@ -1098,7 +1128,7 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
           if (lockKey) ACTIVE_TURNS.set(lockKey, Date.now().toString(36));
           try {
             const result = await runTurn(
-            { cfg, dataDir, system: system ?? undefined, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), identityFiles: () => IDENTITY.all('prompt'), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
+            { cfg: { ...cfg, ...readDedicatedVisionConfig(dataDir) }, dataDir, system: system ?? undefined, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), identityFiles: () => IDENTITY.all('prompt'), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
             { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments, ...(commandName ? { command: commandName } : {}) },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);

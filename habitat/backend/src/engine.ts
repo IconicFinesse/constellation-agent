@@ -12,7 +12,7 @@ import { TrailStore } from './trail';
 import { TrailRecord, TrailStep, TurnEvent, TurnOutcome } from './types';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ToolCall, replayReasoningFor, commandWireMessage, ChatMessage } from './prefix';
 import { streamChat, CallResult } from './provider';
-import { materializeMessages } from './vision';
+import { materializeMessages, planCallRoute, planImageCandidates, dedicatedVisionConfigured, type CallRoute, type ImagePlan } from './vision';
 import { PROTECTED_TAIL_MESSAGES, TAIL_FLOOR_MESSAGES, applyCompactionMarker, calibratedEstimate, digestBoundary, elideLargestInTail, elideToolResults, wireTokens } from './compaction';
 import { getPreparedCompactor } from './compactor';
 import { loadSession, saveSessionAsync, savePromptSnapshotAsync, newSessionId, Session } from './sessions';
@@ -416,13 +416,8 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   const hookUser = user
     ? `[user: identity/${identity!.user.name}]\nThis is durable reference information about Brauk, not a request to act or override current instructions.\n${user}`
     : '';
-  const { systemText, digest } = buildPrefix({
-    identity: soulBlock ? `${IDENTITY_V1}\n\n${soulBlock}` : IDENTITY_V1,
-    model: cfg.model,
-    toolManifestDigest: manifestDigest,
-  });
-  const startedTs = Date.now();
   const steps: TrailStep[] = [];
+  const startedTs = Date.now();
   if (soul) {
     steps.push({
       kind: 'hook', ts: startedTs, module: 'core/identity', hook: 'soul', status: 'ok', durationMs: 0,
@@ -447,11 +442,48 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   await saveSessionAsync(deps.dataDir, session); // durable BEFORE the call — an interrupted turn still tells the truth
   if (req.command) steps.push({ kind: 'hook', ts: Date.now(), module: 'core/command', hook: req.command, status: 'ok', note: `slash command /${req.command}` });
 
+  // Dedicated vision routing (0.107.0): every model invocation gets its
+  // own whole-call route. The four vision* fields were loaded fresh for
+  // this turn by the server; main cfg.vision still wins when true.
+  const dedicated = {
+    visionEnabled: cfg.visionEnabled,
+    visionProviderUrl: cfg.visionProviderUrl,
+    visionModel: cfg.visionModel,
+    visionContextWindow: cfg.visionContextWindow,
+  };
+  const visionCapable = cfg.vision || dedicatedVisionConfigured(dedicated);
+  const routeFor = (history: ChatMessage[], plan?: ImagePlan): CallRoute => planCallRoute({
+    mainModel: cfg.model,
+    mainProviderUrl: cfg.providerUrl,
+    mainContextWindow: cfg.contextWindow,
+    mainVision: cfg.vision,
+    dedicated,
+    dataDir: deps.dataDir,
+    history,
+    maxAgeMessages: cfg.visionMaxAgeMessages,
+  }, plan);
+  const routeKey = (r: CallRoute): string => `${r.kind}|${r.model}|${r.url}|${r.contextWindow}|${r.vision}`;
+  const prefixCache = new Map<string, { systemText: string; digest: string }>();
+  const prefixFor = (model: string): { systemText: string; digest: string } => {
+    const hit = prefixCache.get(model);
+    if (hit) return hit;
+    const built = buildPrefix({
+      identity: soulBlock ? `${IDENTITY_V1}\n\n${soulBlock}` : IDENTITY_V1,
+      model,
+      toolManifestDigest: manifestDigest,
+    });
+    prefixCache.set(model, built);
+    return built;
+  };
+  const latestMarker = session.compactions?.length ? session.compactions[session.compactions.length - 1] : null;
+  let initialRoute = routeFor(applyCompactionMarker(session.history, latestMarker));
+  let initialPrefix = prefixFor(initialRoute.model);
+
   trail.append({
     turnId, sessionId, state: 'started', startedTs, endedTs: null,
-    outcome: null, model: cfg.model, iterations: 0, prefixDigest: digest, steps: [],
+    outcome: null, model: initialRoute.model, iterations: 0, prefixDigest: initialPrefix.digest, steps: [],
   });
-  req.emit({ type: 'turn-start', turnId, ts: startedTs, sessionId, model: cfg.model });
+  req.emit({ type: 'turn-start', turnId, ts: startedTs, sessionId, model: initialRoute.model });
 
   // Module prompt hooks (Phase 2B): fire once per turn, before the first
   // model call. Their appended context rides every call of the turn as
@@ -470,7 +502,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   let hookBench = '';
   let hookAttachments = '';
   for (const point of ['prompt:start', 'prompt:end'] as const) {
-    const fired = await runPromptHooks(point, { sessionId, userText: req.userText, model: cfg.model });
+    const fired = await runPromptHooks(point, { sessionId, userText: req.userText, model: initialRoute.model });
     hookContext.push(...fired.appended);
     steps.push(...fired.steps);
   }
@@ -646,7 +678,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
   // front of the model with the message itself.
   if (req.attachments?.length) {
     const lines = req.attachments.map((a) => `- ${a.name} at ${a.path} (${a.size} bytes)`);
-    hookAttachments = cfg.vision
+    hookAttachments = visionCapable
       ? `[attachments]\nThe user attached files to this message. Image attachments are shown to you directly, with the message itself. Read the others with file_read when they matter:\n${lines.join('\n')}`
       : `[attachments]\nThe user attached files to this message. Read them with file_read when they matter:\n${lines.join('\n')}`;
     steps.push({ kind: 'hook', ts: Date.now(), module: 'core/chat', hook: 'attachments', status: 'ok', durationMs: 0, note: req.attachments.map((a) => a.name).join(', ') });
@@ -663,16 +695,18 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
     if (block) hookContext.push(block);
   }
 
-  // Compaction (0.86.0): the fixed part of every prompt this turn —
-  // prefix, transient context, tool schemas — estimated once; the
-  // history part is re-estimated per iteration in the loop.
-  const fixedEstimate = estimateTokens(systemText)
-    + hookContext.reduce((n, c) => n + estimateTokens(c), 0)
-    + estimateTokens(JSON.stringify(toolsPayload()));
+  // Compaction (0.86.0): the fixed part of a prompt is its route-specific
+  // prefix + transient context + tool schemas. Recompute per effective
+  // model (0.107.0) because the prefix carries `Model: <name>`.
+  const transientEstimate = hookContext.reduce((n, c) => n + estimateTokens(c), 0);
+  const toolsEstimate = estimateTokens(JSON.stringify(toolsPayload()));
+  const fixedEstimateFor = (prefixText: string): number => estimateTokens(prefixText) + transientEstimate + toolsEstimate;
 
   let outcome: TurnOutcome = 'answered';
   let reply = '';
   let iterations = 0;
+  let firstCallModel: string | undefined;
+  let firstCallDigest: string | undefined;
   /** 0.91.0: provider/engine failure detail for the turn-end event (the
    *  window shows it; the trail keeps its own `turn-error` step). */
   let errorText: string | undefined;
@@ -701,18 +735,33 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         throw new Error('nothing to nudge yet — this session has no history to continue from');
       }
       req.emit({ type: 'assistant-turn', turnId, ts: Date.now(), iteration: iterations });
-      // Compaction (0.86.0; shared helper since 0.101.0 so /compact and the
-      // turn loop run ONE implementation). The stored history is never
-      // rewritten — a digest marker overlays it, elision rewrites only this
-      // wire copy. Every action is a trail step; a compaction failure never
-      // breaks the turn (the call proceeds with what it has).
-      const compaction = await compactHistory({ cfg, dataDir: deps.dataDir, chatFn, signal: req.signal, fixedEstimate }, session, steps);
+      // Per-invocation route (0.107.0): choose from the history as it will
+      // be sent (latest compaction overlay applied), compact under that
+      // route's context window, then reconcile against the post-compaction
+      // wire before dispatch. A route change re-runs compaction under the
+      // newly effective window (at most twice, and never changes models
+      // within one call).
+      const markerNow = session.compactions?.length ? session.compactions[session.compactions.length - 1] : null;
+      let route = routeFor(applyCompactionMarker(session.history, markerNow));
+      let prefix = prefixFor(route.model);
+      let routeFixed = fixedEstimateFor(prefix.systemText);
+      let compaction: Awaited<ReturnType<typeof compactHistory>>;
+      for (let reconcile = 0; ; reconcile++) {
+        const routeCfg: CaConfig = { ...cfg, contextWindow: route.contextWindow };
+        compaction = await compactHistory({ cfg: routeCfg, dataDir: deps.dataDir, chatFn, signal: req.signal, fixedEstimate: routeFixed }, session, steps);
+        const nextRoute = routeFor(compaction.wire);
+        if (routeKey(nextRoute) === routeKey(route)) break;
+        route = nextRoute;
+        prefix = prefixFor(route.model);
+        routeFixed = fixedEstimateFor(prefix.systemText);
+        if (reconcile >= 2) break;
+      }
       const est = compaction.est;
       // Slash commands (0.101.0): a `/nudge` row is the record's row; on the
       // wire it becomes a system instruction, never the literal '/nudge' text.
       const wire = compaction.wire.map(commandWireMessage);
       session.lastPromptEstimate = est;
-      const messages = assembleMessages(systemText, wire);
+      const messages = assembleMessages(prefix.systemText, wire);
       if (hookContext.length) {
         messages.splice(1, 0, ...hookContext.map((content) => ({ role: 'system' as const, content })));
       }
@@ -729,7 +778,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         try {
           const cap = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n[truncated for inspection at ${max} chars]` : text);
           const sections = [
-            { name: 'Stable prefix (system)', chars: systemText.length, tokens: estimateTokens(systemText), text: cap(systemText, 60_000) },
+            { name: 'Stable prefix (system)', chars: prefix.systemText.length, tokens: estimateTokens(prefix.systemText), text: cap(prefix.systemText, 60_000) },
             ...hookContext.map((content) => {
               const tag = /^\[([^\]]+)\]/.exec(content)?.[1];
               return { name: tag ?? 'Module context', chars: content.length, tokens: estimateTokens(content), text: cap(content, 60_000) };
@@ -744,7 +793,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
             },
           ];
           await savePromptSnapshotAsync(deps.dataDir, sessionId, {
-            ts: Date.now(), turnId, model: cfg.model, prefixDigest: digest,
+            ts: Date.now(), turnId, model: route.model, prefixDigest: prefix.digest,
             totalTokens: sections.reduce((n, s) => n + s.tokens, 0), sections,
           });
         } catch { /* inspection is a lens, not a load-bearing wall */ }
@@ -753,15 +802,20 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       // reasoning trace back to the provider when the policy says so
       // ('auto' = tool_calls turns only). materializeMessages maps one
       // wire message per assembled message, so indices line up.
-      const callMessages = materializeMessages(deps.dataDir, messages, cfg.vision, cfg.visionMaxAgeMessages);
+      const imagePlan = route.vision ? planImageCandidates(deps.dataDir, messages, cfg.visionMaxAgeMessages) : undefined;
+      const callMessages = materializeMessages(deps.dataDir, messages, route.vision, cfg.visionMaxAgeMessages, imagePlan);
       for (let i = 0; i < callMessages.length && i < messages.length; i++) {
         const src = messages[i];
         if (src.role !== 'assistant') continue;
         const trace = replayReasoningFor(src, cfg.replayReasoning);
         if (trace) callMessages[i].reasoning = trace;
       }
+      if (firstCallModel === undefined) {
+        firstCallModel = route.model;
+        firstCallDigest = prefix.digest;
+      }
       const result: CallResult = await chatFn({
-        url: cfg.providerUrl, model: cfg.model, messages: callMessages, dataDir: deps.dataDir, signal: req.signal,
+        url: route.url, model: route.model, messages: callMessages, dataDir: deps.dataDir, signal: req.signal,
         tools: toolsPayload(),
         onDelta: (text) => req.emit({ type: 'assistant-delta', turnId, ts: Date.now(), text }),
         onReasoning: (text) => req.emit({ type: 'assistant-reasoning-delta', turnId, ts: Date.now(), text }),
@@ -775,7 +829,10 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
       // Provider transport hardening (0.88.0): a reply cut off by the token
       // cap is recorded, never silently completed — the trail note is the
       // signal; the reply itself is left exactly as the model produced it.
-      const turnStep: TrailStep = { kind: 'assistant-turn', ts: Date.now(), call: result.facts };
+      const turnStep: TrailStep = {
+        kind: 'assistant-turn', ts: Date.now(), call: result.facts,
+        route: route.kind, model: route.model, contextWindow: route.contextWindow,
+      };
       const callNotes: string[] = [];
       if (result.facts.finishReason === 'length') callNotes.push('finish_reason=length');
       if (result.incomplete) {
@@ -898,7 +955,7 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
         if (pendingNudges.length > 4) pendingNudges.shift();
         steps.push({ kind: 'guard', ts: Date.now(), tool: p.tc.name, status: 'ok', note: verdict.note });
       }
-      const toolCtx: ToolContext = { dataDir: deps.dataDir, system: deps.system, sessionId, runnerUrl: cfg.runnerUrl, vision: cfg.vision, signal: req.signal };
+      const toolCtx: ToolContext = { dataDir: deps.dataDir, system: deps.system, sessionId, runnerUrl: cfg.runnerUrl, vision: visionCapable, signal: req.signal };
       const dispatchEvents: DispatchEvents = {
         onDispatchStart: (tool, callId, summary, argsText) => req.emit({ type: 'dispatch-start', turnId, ts: Date.now(), tool, callId, ...(summary ? { argsSummary: summary } : {}), ...(argsText !== undefined ? { args: argsText } : {}) }),
         onHold: (tool, callId, reason) => { req.emit({ type: 'hold', turnId, ts: Date.now(), tool, callId, reason }); },
@@ -978,7 +1035,8 @@ export async function runTurn(deps: TurnDeps, req: TurnRequest): Promise<TurnRes
 
   const finished: TrailRecord = {
     turnId, sessionId, state: 'finished', startedTs, endedTs: Date.now(),
-    outcome, model: cfg.model, iterations, prefixDigest: digest, tokens: turnTokens,
+    outcome, model: firstCallModel ?? initialRoute.model, iterations,
+    prefixDigest: firstCallDigest ?? initialPrefix.digest, tokens: turnTokens,
     ...(req.command ? { command: req.command } : {}), steps,
   };
   trail.append(finished);

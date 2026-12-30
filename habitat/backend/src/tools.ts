@@ -116,14 +116,14 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'view_image',
-    description: 'Look at an image yourself: <path> in the layered vocabulary (L0/… or L1/…), PNG, JPEG, or WebP up to 5 MB. The image is placed in front of the model together with this result — you actually see it, so you can judge a chart, a screenshot, or a photo and act on what it shows. Works only when the configured model supports images (the vision toggle in Settings); with a text-only model it returns a refusal instead of pretending.',
+    description: 'Look at an image yourself: <path> in the layered vocabulary (L0/… or L1/…), PNG, JPEG, or WebP up to 5 MB. The image is placed in front of the model together with this result — you actually see it, so you can judge a chart, a screenshot, or a photo and act on what it shows. Works when the main model supports images or dedicated vision routing is enabled; with neither available it returns a refusal instead of pretending.',
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
     risk: 'safe',
     parallel: true,
     timeoutMs: 15_000,
     execute: async (args, ctx) => {
       const p = str(args.path);
-      if (!ctx.vision) return 'view_image: the current model is text-only (vision is off), so the image was not shown. If the user wants you to see images, they can enable vision in Settings with a vision-capable model.';
+      if (!ctx.vision) return 'view_image: the current route is text-only (no vision route is active), so the image was not shown. Enable vision in Settings with a vision-capable model, or configure dedicated vision routing.';
       const mime = imageMimeForPath(p);
       if (!mime) return `view_image: ${p} is not a PNG, JPEG, or WebP image.`;
       const buf = readBinaryLayered(ctx.dataDir, p, MAX_IMAGE_BYTES);

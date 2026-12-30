@@ -66,6 +66,12 @@
     "description": "Soul and user documents: their prompt roles, limits, editing, and history"
   },
   {
+    "path": "docs/vision-routing.md",
+    "title": "Dedicated Vision Routing",
+    "group": "How it works",
+    "description": "Per-call image routing to a dedicated vision model when the main model is text-only"
+  },
+  {
     "path": "docs/writable-layer.md",
     "title": "The Layers",
     "group": "How it works",

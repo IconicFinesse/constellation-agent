@@ -49,6 +49,11 @@ export interface TrailStep {
   status?: string;
   durationMs?: number;
   call?: ModelCallFacts;
+  /** Dedicated vision routing (0.107.0): the actual per-invocation route,
+   *  model and effective context window. Absent on pre-0.107 records. */
+  route?: 'main' | 'vision';
+  model?: string;
+  contextWindow?: number;
   sandboxTaskId?: string | null;
   sandboxExitCode?: number | null;
   module?: string;

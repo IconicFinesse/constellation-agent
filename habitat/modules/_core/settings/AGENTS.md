@@ -27,8 +27,11 @@ user page in this frame).
   `/api/admin/provider-config` — they persist as a service-corner
   override (`.service/provider-config.json`, layered over config.json
   at load) and apply from the next turn. The vision checkbox rides the
-  same form and the same save (0.83.0): it declares the model accepts
-  images, and the engine materializes image parts only while it is on.
+  same form and the same save (0.83.0), but it declares only that the **main**
+  model accepts images. Dedicated image routing is a separate private
+  Model Manager record (`visionEnabled`, `visionProviderUrl`, `visionModel`,
+  `visionContextWindow` in L1 `config.json`, fresh-read next turn) that
+  activates only while this main checkbox is off. See `docs/vision-routing.md`.
   The context-window field rides the same form and save (0.86.0): the
   model's true token limit, machinery behind it this time — the
   engine's compaction (backend/src/compaction.ts) keeps long sessions

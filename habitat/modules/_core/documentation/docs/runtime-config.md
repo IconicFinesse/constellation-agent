@@ -16,11 +16,16 @@ LAN and tailnet addresses only; the runner publishes no ports.
 | `port` | 3220 (env `PORT` wins) | The backend's listen port |
 | `runnerUrl` | `http://runner:3300` | The sandbox sidecar |
 | `trailRingSize` | 500 | Trail records kept in the ring |
-| `compactionThresholdTokens` | 200000 | History compaction threshold |
+| `visionEnabled` | `false` | Enable dedicated vision routing when main vision is off |
+| `visionProviderUrl` | `""` | Dedicated chat-completions URL; blank reuses main |
+| `visionModel` | `""` | Dedicated model id for image-bearing calls |
+| `visionContextWindow` | `0` | Dedicated token window; 0 → conservative 128,000 default |
 
 Settings edits to `providerUrl` and `model` land in the service
 corner as overrides and win over this file — see [Provider and
-Models](docs/provider-and-models.md).
+Models](docs/provider-and-models.md). The four `vision*` keys are read
+fresh from this file each turn so Model Manager saves apply without a
+restart; see [Dedicated Vision Routing](docs/vision-routing.md).
 
 ## The service corner
 

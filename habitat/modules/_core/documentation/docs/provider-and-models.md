@@ -30,8 +30,20 @@ a negligible amount of provider credit and proves the endpoint, the
 model, and the key all work together — the same path a chat turn
 takes, minus the conversation.
 
+## Dedicated vision
+
+The main connection above can stay on a text-only model while image-bearing
+calls route to a separate vision model through the `vision*` keys in L1
+`config.json` (managed by the private Model Manager module). Main `vision`
+wins when on; otherwise only a call carrying a fresh readable image goes to
+the dedicated endpoint/model. The dedicated endpoint reuses the same stored
+provider key and must accept OpenAI-style tools and images. Full contract:
+[Dedicated Vision Routing](docs/vision-routing.md).
+
 ## See also
 
+- [Dedicated Vision Routing](docs/vision-routing.md) for the second model
+  and per-call image routing.
 - [Runtime and Config](docs/runtime-config.md) for every config key.
 - [The Engine and the Trail](docs/engine-and-trail.md) for what a
   turn does with the provider once connected.
