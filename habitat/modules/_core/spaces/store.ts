@@ -1,5 +1,5 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
-import { resolveSpaceLayout, findFirstFitWidgetPlacement, positionToToken, sizeToToken, normalizeWidgetSize } from './layout.js';
+import { resolveSpaceLayout, findFirstFitWidgetPlacement, positionToToken, sizeToToken, normalizeWidgetSize, GRID_COORD_MIN, GRID_COORD_MAX, MAX_WIDGET_COLS, MAX_WIDGET_ROWS } from './layout.js';
 import { SPACE_CHANGED_EVENT } from './events.js';
 
 // Spaces (Constellation OS Item 4): layout-independent application
@@ -650,9 +650,19 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     target.className = 'spaces-widget-render-target';
     body.appendChild(target);
 
-    const handle = document.createElement('div');
+    const handle = document.createElement('button');
+    handle.type = 'button';
     handle.className = 'spaces-widget-resize-handle';
-    handle.title = 'Resize widget';
+    handle.title = 'Resize widget — Left/Right change width, Up/Down change height';
+    handle.setAttribute('aria-label', `Resize ${surfaceTitle(s)}: Left and Right change width, Up and Down change height`);
+    handle.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight ArrowUp ArrowDown');
+
+    card.tabIndex = 0;
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-roledescription', 'Space canvas widget');
+    card.setAttribute('aria-label', `${surfaceTitle(s)} widget. Ctrl+Arrow keys move it on the canvas.`);
+    card.setAttribute('aria-keyshortcuts', 'Control+ArrowLeft Control+ArrowRight Control+ArrowUp Control+ArrowDown');
+    card.title = 'Move with Ctrl+Arrow keys (Meta+Arrow on macOS)';
 
     card.append(controls, body, handle);
     void mountSurfaceBody(s, target, titleEl);
@@ -681,7 +691,100 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       down.stopPropagation();
       beginResize(s.instance, card, down);
     });
+    // Keyboard equivalents (Constellation OS polish): the card itself moves
+    // with Ctrl+Arrow (Meta+Arrow on macOS), the focusable resize control
+    // resizes one cell per arrow key. Both reuse the same gated layout write
+    // as the pointer paths and never mutate the layout model directly.
+    card.addEventListener('keydown', (e) => {
+      if (e.target !== card) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const delta = keyDelta(e.key);
+      if (!delta) return;
+      e.preventDefault();
+      e.stopPropagation();
+      keyboardMove(s.instance, delta.cols, delta.rows);
+    });
+    handle.addEventListener('keydown', (e) => {
+      if (e.target !== handle) return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const delta = keyDelta(e.key);
+      if (!delta) return;
+      e.preventDefault();
+      e.stopPropagation();
+      keyboardResize(s.instance, delta.cols, delta.rows);
+    });
     return card;
+  }
+
+  /* ---------------- keyboard move / resize (Canvas only) ---------------- */
+
+  function keyDelta(key: string): { cols: number; rows: number } | null {
+    if (key === 'ArrowLeft') return { cols: -1, rows: 0 };
+    if (key === 'ArrowRight') return { cols: 1, rows: 0 };
+    if (key === 'ArrowUp') return { cols: 0, rows: -1 };
+    if (key === 'ArrowDown') return { cols: 0, rows: 1 };
+    return null;
+  }
+
+  function canvasKeyboardTarget(wid: string): { pos: { col: number; row: number }; size: { cols: number; rows: number } } | null {
+    if (!current || !layout || !canvas || canvas.hidden) return null;
+    if (effectiveMode() !== 'canvas') return null;
+    const pos = layout.positions[wid];
+    const size = layout.renderedSizes[wid];
+    if (!pos || !size) return null;
+    return { pos, size };
+  }
+
+  // Bounded, collision-free placement check using the same rect rules as the
+  // layout engine (clamped grid coordinates, rendered sizes, no overlap).
+  function placementCellFree(wid: string, pos: { col: number; row: number }, size: { cols: number; rows: number }): boolean {
+    if (!current || !layout) return false;
+    if (pos.col < GRID_COORD_MIN || pos.row < GRID_COORD_MIN) return false;
+    if (pos.col + size.cols - 1 > GRID_COORD_MAX || pos.row + size.rows - 1 > GRID_COORD_MAX) return false;
+    const right = pos.col + size.cols - 1;
+    const bottom = pos.row + size.rows - 1;
+    for (const s of surfacesOf(current)) {
+      if (s.instance === wid) continue;
+      const op = layout.positions[s.instance];
+      const os = layout.renderedSizes[s.instance];
+      if (!op || !os) continue;
+      const oRight = op.col + os.cols - 1;
+      const oBottom = op.row + os.rows - 1;
+      if (!(right < op.col || pos.col > oRight || bottom < op.row || pos.row > oBottom)) return false;
+    }
+    return true;
+  }
+
+  function keyboardMove(wid: string, dCol: number, dRow: number): boolean {
+    const target = canvasKeyboardTarget(wid);
+    if (!target) return false;
+    const candidate = {
+      col: clamp(target.pos.col + dCol, GRID_COORD_MIN, GRID_COORD_MAX),
+      row: clamp(target.pos.row + dRow, GRID_COORD_MIN, GRID_COORD_MAX),
+    };
+    if (candidate.col === target.pos.col && candidate.row === target.pos.row) return false;
+    if (!placementCellFree(wid, candidate, target.size)) return false;
+    const out = resolvedWith({ anchorWidgetId: wid, anchorPosition: candidate });
+    if (out.positions[wid]?.col !== candidate.col || out.positions[wid]?.row !== candidate.row) return false;
+    void persistLayout(out, { ...sizeTokens });
+    return true;
+  }
+
+  function keyboardResize(wid: string, dCols: number, dRows: number): boolean {
+    const target = canvasKeyboardTarget(wid);
+    if (!target) return false;
+    if (layout?.minimizedMap[wid]) return false;
+    const currentSize = normalizeWidgetSize(target.size);
+    const next = normalizeWidgetSize({
+      cols: clamp(currentSize.cols + dCols, 1, MAX_WIDGET_COLS),
+      rows: clamp(currentSize.rows + dRows, 1, MAX_WIDGET_ROWS),
+    });
+    if (next.cols === currentSize.cols && next.rows === currentSize.rows) return false;
+    if (!placementCellFree(wid, target.pos, next)) return false;
+    const tokens = { ...sizeTokens, [wid]: sizeToToken(next) };
+    const out = resolvedWith({ anchorWidgetId: wid, anchorPosition: target.pos, anchorSize: next });
+    void persistLayout(out, tokens);
+    return true;
   }
 
   function beginMove(wid: string, card: HTMLElement, down: PointerEvent): void {

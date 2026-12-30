@@ -1,10 +1,16 @@
 // Constellation OS Item 6 — non-destructive Presentation & Integration
-// editing for private L2 modules. Only presentation booleans in a private
-// module's module.yaml may change: shell.app, shell.launcher, and the
-// visible/enabled flags of already-declared shell commands. Nothing else —
-// source, declarations, tools, widgets, settings panes, commands, or
-// private module data — is touched. Shipped `_core` modules are product
-// source and go through the gated system_edit path instead.
+// editing for private L2 modules, extended by the OS polish pass with
+// capability reporting and four non-destructive add actions.
+//
+// Flag edits only change presentation booleans in module.yaml: shell.app,
+// shell.launcher, and the visible/enabled flags of already-declared shell
+// commands. The add actions create missing files only when none exist and
+// append declarations for private modules: a Settings pane, a Desktop
+// widget, a route command + active-app menu (view required), or a
+// background server half with one starter storage tool. Existing files,
+// declarations, and private module data are never overwritten. Shipped
+// `_core` modules are product source and go through the gated system_edit
+// path instead.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -26,6 +32,33 @@ export interface PresentationCommand {
   enabled: boolean;
 }
 
+export const PRESENTATION_ADD_ACTIONS = ['settings-pane', 'widget', 'command', 'background'] as const;
+export type PresentationAddAction = (typeof PRESENTATION_ADD_ACTIONS)[number];
+
+export interface PresentationCapabilities {
+  app: boolean;
+  launcher: boolean;
+  settings: boolean;
+  widgets: boolean;
+  commands: boolean;
+  context: boolean;
+  service: boolean;
+  settingsPanes: string[];
+  widgetsDeclared: string[];
+  commandsDeclared: string[];
+  contextProviders: string[];
+  tools: string[];
+  hasView: boolean;
+  hasServer: boolean;
+}
+
+export interface PresentationAddState {
+  available: boolean;
+  reason: string | null;
+}
+
+export type PresentationAddMap = Record<PresentationAddAction, PresentationAddState>;
+
 export interface PresentationView {
   id: string;
   title: string;
@@ -34,6 +67,9 @@ export interface PresentationView {
   editable: true;
   commands: PresentationCommand[];
   note?: string;
+  capabilities: PresentationCapabilities;
+  addable: PresentationAddMap;
+  addableActions: PresentationAddAction[];
 }
 
 export interface PresentationUpdateResult {
@@ -134,7 +170,109 @@ function loadPrivateManifest(dataDir: string, author: string, name: string): Loa
   return { dir, manifestFile, stat, text, raw, manifest };
 }
 
-function viewFromManifest(author: string, name: string, manifest: ModuleManifest): PresentationView {
+function safeModulePath(dir: string, rel: string): string | null {
+  const full = path.resolve(dir, rel);
+  if (full !== dir && !full.startsWith(dir + path.sep)) return null;
+  return full;
+}
+
+function moduleFileExists(dir: string, rel: string): boolean {
+  const full = safeModulePath(dir, rel);
+  if (!full) return false;
+  try {
+    return fs.existsSync(full) && fs.statSync(full).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function manifestHasView(dir: string, manifest: ModuleManifest): boolean {
+  if (!manifest.view || !manifest.view.trim()) return false;
+  return moduleFileExists(dir, manifest.view);
+}
+
+function slugFromName(name: string): string {
+  const cleaned = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const base = cleaned || 'module';
+  return /^[a-z]/.test(base) ? base : `m-${base}`;
+}
+
+function toolNameFromModule(name: string, existing: Set<string>): string {
+  const cleaned = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'module';
+  const base = /^[a-z]/.test(cleaned) ? cleaned : `m_${cleaned}`;
+  let candidate = `${base}_ping`;
+  let n = 2;
+  while (existing.has(candidate)) {
+    candidate = `${base}_ping_${n}`;
+    n += 1;
+  }
+  return candidate;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function computeAddability(
+  author: string,
+  name: string,
+  manifest: ModuleManifest,
+  raw: Record<string, unknown>,
+  dir: string,
+): { states: PresentationAddMap; hasView: boolean } {
+  void author;
+  void name;
+  const hasView = manifestHasView(dir, manifest);
+  const settingsReason = manifest.shell.settings.length > 0
+    ? 'a Settings pane is already declared'
+    : moduleFileExists(dir, 'settings-pane.html')
+      ? 'settings-pane.html already exists'
+      : moduleFileExists(dir, 'settings-pane.ts')
+        ? 'settings-pane.ts already exists'
+        : null;
+  const widgetReason = manifest.widgets.length > 0
+    ? 'a widget is already declared'
+    : raw.tiles !== undefined && raw.tiles !== null
+      ? 'a legacy tiles declaration exists'
+      : moduleFileExists(dir, 'ext/widgets/card.html')
+        ? 'ext/widgets/card.html already exists'
+        : moduleFileExists(dir, 'panel.ts')
+          ? 'panel.ts already exists'
+          : null;
+  let commandReason: string | null = null;
+  if (!manifest.view || !manifest.view.trim()) commandReason = 'module has no view to open';
+  else if (!hasView) commandReason = `view file "${manifest.view}" was not found`;
+  else if (manifest.shell.commands.some((cmd) => cmd.id === 'open')) commandReason = 'command "open" is already declared';
+  else if (manifest.shell.menus.some((menu) => menu.id === 'app')) commandReason = 'menu "app" is already declared';
+  const serverDeclared = !!manifest.server || (typeof raw.server === 'string' && raw.server.trim().length > 0);
+  const backgroundReason = serverDeclared
+    ? `server half already declared${manifest.server ? ` (${manifest.server})` : ''}`
+    : moduleFileExists(dir, 'server.ts')
+      ? 'server.ts already exists'
+      : null;
+  const state = (reason: string | null): PresentationAddState => ({ available: reason === null, reason });
+  const states: PresentationAddMap = {
+    'settings-pane': state(settingsReason),
+    'widget': state(widgetReason),
+    'command': state(commandReason),
+    'background': state(backgroundReason),
+  };
+  return { states, hasView };
+}
+
+function viewFromManifest(
+  author: string,
+  name: string,
+  manifest: ModuleManifest,
+  raw: Record<string, unknown>,
+  dir: string,
+): PresentationView {
+  const { states, hasView } = computeAddability(author, name, manifest, raw, dir);
   const view: PresentationView = {
     id: `${author}/${name}`,
     title: manifest.title,
@@ -147,6 +285,24 @@ function viewFromManifest(author: string, name: string, manifest: ModuleManifest
       visible: cmd.visible,
       enabled: cmd.enabled,
     })),
+    capabilities: {
+      app: manifest.shell.application,
+      launcher: manifest.shell.launcher,
+      settings: manifest.shell.settings.length > 0,
+      widgets: manifest.widgets.length > 0,
+      commands: manifest.shell.commands.length > 0,
+      context: manifest.shell.context.length > 0,
+      service: !!manifest.server || manifest.tools.length > 0,
+      settingsPanes: manifest.shell.settings.map((pane) => pane.id),
+      widgetsDeclared: manifest.widgets.map((widget) => widget.id),
+      commandsDeclared: manifest.shell.commands.map((cmd) => cmd.id),
+      contextProviders: manifest.shell.context.map((entry) => entry.id),
+      tools: manifest.tools.map((tool) => tool.name),
+      hasView,
+      hasServer: !!manifest.server,
+    },
+    addable: states,
+    addableActions: PRESENTATION_ADD_ACTIONS.filter((action) => states[action].available),
   };
   if (!manifest.shellExplicit) {
     view.note = 'No explicit shell block: presentation is derived from the routed view. Saving writes shell.version: 1 and the selected flags.';
@@ -156,24 +312,46 @@ function viewFromManifest(author: string, name: string, manifest: ModuleManifest
 
 export function readPresentation(dataDir: string, author: string, name: string): PresentationView {
   const loaded = loadPrivateManifest(dataDir, author, name);
-  return viewFromManifest(author, name, loaded.manifest);
+  return viewFromManifest(author, name, loaded.manifest, loaded.raw, loaded.dir);
 }
 
 interface CommandEdit { id: string; visible?: boolean; enabled?: boolean }
 
-interface NormalizedPatch {
+interface EditPatch {
+  kind: 'edit';
   app?: boolean;
   launcher?: boolean;
   commands: CommandEdit[];
 }
 
+interface AddPatch {
+  kind: 'add';
+  action: PresentationAddAction;
+}
+
+type NormalizedPatch = EditPatch | AddPatch;
+
 function normalizePatch(patch: unknown): NormalizedPatch {
   if (!isPlainObject(patch)) throw new PresentationError(400, 'presentation patch must be a JSON object');
+  if (patch.add !== undefined) {
+    const keys = Object.keys(patch);
+    if (keys.length > 1) {
+      const others = keys.filter((key) => key !== 'add').join(', ');
+      throw new PresentationError(400, `add cannot be combined with other presentation fields (${others}); send { add } alone`);
+    }
+    if (typeof patch.add !== 'string') {
+      throw new PresentationError(400, `add must be one of: ${PRESENTATION_ADD_ACTIONS.join(', ')}`);
+    }
+    if (!(PRESENTATION_ADD_ACTIONS as readonly string[]).includes(patch.add)) {
+      throw new PresentationError(400, `unknown add action "${patch.add}" (allowed: ${PRESENTATION_ADD_ACTIONS.join(', ')})`);
+    }
+    return { kind: 'add', action: patch.add as PresentationAddAction };
+  }
   const allowedTop = new Set(['app', 'launcher', 'commands']);
   for (const key of Object.keys(patch)) {
     if (!allowedTop.has(key)) throw new PresentationError(400, `unknown presentation field "${key}" (allowed: app, launcher, commands)`);
   }
-  const out: NormalizedPatch = { commands: [] };
+  const out: EditPatch = { kind: 'edit', commands: [] };
   if (patch.app !== undefined) {
     if (typeof patch.app !== 'boolean') throw new PresentationError(400, 'app must be true or false');
     out.app = patch.app;
@@ -209,9 +387,366 @@ function normalizePatch(patch: unknown): NormalizedPatch {
     }
   }
   if (out.app === undefined && out.launcher === undefined && out.commands.length === 0) {
-    throw new PresentationError(400, 'presentation patch has no fields to update (use app, launcher, or commands)');
+    throw new PresentationError(400, 'presentation patch has no fields to update (use app, launcher, commands, or add)');
   }
   return out;
+}
+
+async function rescanModule(author: string, name: string): Promise<ModuleInfo | null> {
+  let module: ModuleInfo | null = null;
+  if (hostRef) {
+    try {
+      await hostRef.scan();
+    } catch (err) {
+      console.error('presentation rescan failed:', err);
+    }
+    module = hostRef.listModules().find((m) => m.author === author && m.name === name) ?? null;
+  }
+  return module;
+}
+
+interface NewCapabilityFile {
+  rel: string;
+  content: string;
+}
+
+// Generated files start from the validated settings/widget/application
+// presets under habitat/authoring/development/presets and are parameterized
+// with this module's title and identifiers. They are embedded here so the
+// runtime does not depend on the product authoring tree being present.
+function settingsPaneHtml(title: string, slug: string): string {
+  const t = escapeHtml(title);
+  return `<div class="${slug}-settings">
+  <p class="${slug}-settings-intro">This pane is declared in ${t}’s <code>module.yaml</code>. Settings mounted it; the field below saves the shared note through <code>host.storage</code> under this module’s own KV namespace.</p>
+  <label class="${slug}-field" for="${slug}-settings-note">
+    <span>Shared note</span>
+    <input id="${slug}-settings-note" class="${slug}-input" type="text" maxlength="240" autocomplete="off" placeholder="Type a note and save it" disabled>
+  </label>
+  <div class="${slug}-actions">
+    <button type="button" id="${slug}-settings-save" class="secondary-button" disabled>Save note</button>
+    <span id="${slug}-settings-status" class="muted" role="status"></span>
+  </div>
+</div>
+`;
+}
+
+function settingsPaneTs(slug: string, noteKey: string): string {
+  const keyLiteral = JSON.stringify(noteKey);
+  return `import type { ModuleHostApi, ModuleStore } from 'ca:host';
+
+const NOTE_KEY = ${keyLiteral};
+
+export function createStore(host: ModuleHostApi): ModuleStore {
+  let disposed = false;
+  let saved = '';
+
+  return {
+    async mount(el: HTMLElement): Promise<void> {
+      const input = el.querySelector<HTMLInputElement>('#${slug}-settings-note');
+      const save = el.querySelector<HTMLButtonElement>('#${slug}-settings-save');
+      const status = el.querySelector<HTMLElement>('#${slug}-settings-status');
+      if (!input || !save || !status) return;
+
+      const sync = (): void => { save.disabled = input.value === saved; };
+      const show = (value: string): void => {
+        saved = value;
+        input.value = value;
+        input.disabled = false;
+        sync();
+      };
+
+      input.addEventListener('input', sync);
+      save.addEventListener('click', () => {
+        save.disabled = true;
+        status.textContent = 'Saving…';
+        void host.storage.set(NOTE_KEY, input.value)
+          .then(() => {
+            if (disposed) return;
+            saved = input.value;
+            status.textContent = 'Saved. This note is stored in the module KV namespace.';
+            sync();
+          })
+          .catch((err) => {
+            if (disposed) return;
+            status.textContent = \`Save failed: \${err instanceof Error ? err.message : 'unknown error'}\`;
+            sync();
+          });
+      });
+
+      try {
+        const note = await host.storage.get<string>(NOTE_KEY);
+        if (disposed) return;
+        show(typeof note === 'string' ? note : '');
+        status.textContent = 'Ready.';
+      } catch (err) {
+        if (disposed) return;
+        input.disabled = false;
+        status.textContent = \`Could not load the saved note: \${err instanceof Error ? err.message : 'unknown error'}\`;
+      }
+    },
+    unmount(): void { disposed = true; },
+  };
+}
+`;
+}
+
+function widgetCardHtml(title: string, defaultNote: string): string {
+  return `<div class="card dash-panel" data-order="20" data-panel-store="panel.ts">
+  <h3><x-icon>widgets</x-icon> <span class="mm-panel-title">${escapeHtml(title)}</span></h3>
+  <p class="mm-panel-note">${escapeHtml(defaultNote)}</p>
+  <p class="muted mm-panel-line">Reading the module index…</p>
+</div>
+`;
+}
+
+function widgetPanelTs(title: string, defaultNote: string): string {
+  const titleLiteral = JSON.stringify(title);
+  const noteLiteral = JSON.stringify(defaultNote);
+  return `import type { ModuleHostApi, ModuleStore } from 'ca:host';
+
+// Desktop widget panel store: per-instance label and note come from
+// host.widget.config, so two placements differ independently.
+export function createStore(host: ModuleHostApi): ModuleStore {
+  return {
+    async mount(el) {
+      const cfg = host.widget?.config ?? {};
+      const title = el.querySelector('.mm-panel-title');
+      const note = el.querySelector('.mm-panel-note');
+      if (title) title.textContent = typeof cfg.label === 'string' && cfg.label.trim() ? cfg.label : ${titleLiteral};
+      if (note) note.textContent = typeof cfg.note === 'string' && cfg.note.trim() ? cfg.note : ${noteLiteral};
+      const line = el.querySelector('.mm-panel-line');
+      try {
+        const modules = await host.api.modules();
+        const loaded = modules.filter((m) => m.status === 'loaded').length;
+        if (line) line.textContent = \`\${modules.length} modules discovered · \${loaded} loaded · instance \${host.widget?.instanceId ?? 'unknown'}.\`;
+      } catch {
+        if (line) line.textContent = 'Module index unreachable from here.';
+      }
+    },
+  };
+}
+`;
+}
+
+function backgroundServerTs(toolName: string): string {
+  const toolLiteral = JSON.stringify(toolName);
+  return `import type { ModuleBroker } from 'ca:broker';
+
+export function register(broker: ModuleBroker): void {
+  broker.tools.handle(${toolLiteral}, async (_args, ctx) => {
+    const n = Number((await ctx.storage.read('pings')) ?? '0') + 1;
+    await ctx.storage.write('pings', String(n));
+    ctx.log(${toolLiteral} + ' #' + n);
+    return \`pong (\${n}) — ${toolName} background service is live\`;
+  });
+}
+`;
+}
+
+function addLabel(action: PresentationAddAction): string {
+  if (action === 'settings-pane') return 'Settings pane';
+  if (action === 'widget') return 'widget';
+  if (action === 'command') return 'menu & command';
+  return 'background service';
+}
+
+async function addCapability(
+  dataDir: string,
+  author: string,
+  name: string,
+  loaded: LoadedPrivateManifest,
+  action: PresentationAddAction,
+): Promise<PresentationUpdateResult> {
+  const { dir, manifest, raw, manifestFile, stat } = loaded;
+  const { states, hasView } = computeAddability(author, name, manifest, raw, dir);
+  if (action === 'command') {
+    if (!manifest.view || !manifest.view.trim()) {
+      throw new PresentationError(400, `cannot add menu & command: ${author}/${name} has no view`);
+    }
+    if (!hasView) {
+      throw new PresentationError(400, `cannot add menu & command: view file "${manifest.view}" was not found`);
+    }
+    if (!states.command.available) {
+      throw new PresentationError(409, `cannot add menu & command: ${states.command.reason}`);
+    }
+  } else if (!states[action].available) {
+    throw new PresentationError(409, `cannot add ${addLabel(action)}: ${states[action].reason}`);
+  }
+
+  const nextRaw = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+  const files: NewCapabilityFile[] = [];
+  const title = manifest.title || name;
+  const slug = slugFromName(name);
+  const ensureShell = (): Record<string, unknown> => {
+    if (!isPlainObject(nextRaw.shell)) nextRaw.shell = { version: 1 };
+    const shell = nextRaw.shell as Record<string, unknown>;
+    if (shell.version === undefined) shell.version = 1;
+    return shell;
+  };
+
+  if (action === 'settings-pane') {
+    const noteKey = `${slug}-settings-note`;
+    files.push({ rel: 'settings-pane.html', content: settingsPaneHtml(title, slug) });
+    files.push({ rel: 'settings-pane.ts', content: settingsPaneTs(slug, noteKey) });
+    const shell = ensureShell();
+    const paneId = slug;
+    const entries = Array.isArray(shell.settings) ? (shell.settings as unknown[]) : [];
+    entries.push({
+      id: paneId,
+      title: `${title} settings`,
+      description: `Save a shared note for ${title}`,
+      icon: 'tune',
+      category: 'Modules',
+      order: 50,
+      keywords: [paneId, 'settings'],
+      view: 'settings-pane.html',
+      store: 'settings-pane.ts',
+    });
+    shell.settings = entries;
+  } else if (action === 'widget') {
+    const defaultNote = `A quick note from ${title}.`;
+    files.push({ rel: 'ext/widgets/card.html', content: widgetCardHtml(title, defaultNote) });
+    files.push({ rel: 'panel.ts', content: widgetPanelTs(title, defaultNote) });
+    const entries = Array.isArray(nextRaw.widgets) ? (nextRaw.widgets as unknown[]) : [];
+    entries.push({
+      id: 'card',
+      title,
+      description: `A configurable widget offered by ${title}.`,
+      icon: manifest.icon || '◆',
+      spans: [1, 2],
+      multiple: true,
+      config: [
+        {
+          key: 'label',
+          label: 'Label',
+          type: 'text',
+          default: title,
+          placeholder: 'Widget heading',
+          description: 'Shown as the widget heading.',
+        },
+        {
+          key: 'note',
+          label: 'Note',
+          type: 'textarea',
+          default: defaultNote,
+          placeholder: 'Your note',
+          description: 'Shown beneath the heading.',
+        },
+      ],
+    });
+    nextRaw.widgets = entries;
+  } else if (action === 'command') {
+    const shell = ensureShell();
+    const commands = Array.isArray(shell.commands) ? (shell.commands as unknown[]) : [];
+    commands.push({
+      id: 'open',
+      title: `Open ${title}`,
+      description: `Open the ${title} app`,
+      icon: 'open_in_new',
+      category: title,
+      order: 10,
+      keywords: [slug],
+      action: { kind: 'route', route: `#/m/${author}/${name}` },
+    });
+    shell.commands = commands;
+    const menus = Array.isArray(shell.menus) ? (shell.menus as unknown[]) : [];
+    menus.push({ id: 'app', title, order: 10, commands: ['open'] });
+    shell.menus = menus;
+  } else {
+    const toolName = toolNameFromModule(name, new Set(manifest.tools.map((tool) => tool.name)));
+    files.push({ rel: 'server.ts', content: backgroundServerTs(toolName) });
+    nextRaw.server = 'server.ts';
+    const tools = Array.isArray(nextRaw.tools) ? (nextRaw.tools as unknown[]) : [];
+    tools.push({
+      name: toolName,
+      description: `Answer with a stored counter for ${title}`,
+      reach: 'storage',
+      gate: 'safe',
+      parameters: { type: 'object', properties: {} },
+    });
+    nextRaw.tools = tools;
+  }
+
+  // Validate the complete candidate manifest before touching the filesystem.
+  let nextText: string;
+  try {
+    nextText = serializeYaml(nextRaw);
+  } catch (err) {
+    throw new PresentationError(400, `cannot serialize candidate manifest: ${err instanceof Error ? err.message : 'serializer failed'}`);
+  }
+  let candidateRaw: Record<string, unknown>;
+  try {
+    candidateRaw = parseYaml(nextText);
+  } catch (err) {
+    throw new PresentationError(400, `serialized manifest does not parse: ${err instanceof Error ? err.message : 'invalid yaml'}`);
+  }
+  let candidateManifest: ModuleManifest;
+  try {
+    candidateManifest = validateManifest(candidateRaw, name);
+  } catch (err) {
+    throw new PresentationError(400, `candidate manifest is invalid: ${err instanceof Error ? err.message : 'invalid manifest'}`);
+  }
+
+  // Re-check targets right before writing; never overwrite an existing file.
+  for (const file of files) {
+    const full = safeModulePath(dir, file.rel);
+    if (!full) throw new PresentationError(400, `unsafe generated file path: ${file.rel}`);
+    if (fs.existsSync(full)) throw new PresentationError(409, `cannot add ${addLabel(action)}: ${file.rel} already exists`);
+  }
+
+  const createdFiles: string[] = [];
+  const createdDirs: string[] = [];
+  try {
+    for (const file of files) {
+      const full = safeModulePath(dir, file.rel)!;
+      const missingDirs: string[] = [];
+      let cursor = path.dirname(full);
+      while (cursor !== dir && cursor.startsWith(dir + path.sep) && !fs.existsSync(cursor)) {
+        missingDirs.push(cursor);
+        cursor = path.dirname(cursor);
+      }
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      createdDirs.unshift(...missingDirs);
+      try {
+        fs.writeFileSync(full, file.content, { encoding: 'utf8', mode: 0o644, flag: 'wx' });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+          throw new PresentationError(409, `cannot add ${addLabel(action)}: ${file.rel} already exists`);
+        }
+        throw err;
+      }
+      createdFiles.push(full);
+    }
+    const tmp = path.join(dir, `.module.yaml.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+    try {
+      fs.writeFileSync(tmp, nextText, { encoding: 'utf8', mode: stat.mode & 0o777 });
+      fs.renameSync(tmp, manifestFile);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch { /* temp already gone */ }
+      throw err;
+    }
+  } catch (err) {
+    for (const full of createdFiles) {
+      try { fs.unlinkSync(full); } catch { /* already gone */ }
+    }
+    for (const createdDir of createdDirs) {
+      try { fs.rmdirSync(createdDir); } catch { /* not empty or already gone */ }
+    }
+    if (err instanceof PresentationError) throw err;
+    throw new PresentationError(500, `could not write capability: ${err instanceof Error ? err.message : 'unknown error'}`);
+  }
+
+  for (const file of files) {
+    noteChange(dataDir, `modules/${author}/${name}/${file.rel}`, `module presentation added ${action}`);
+  }
+  noteChange(dataDir, `modules/${author}/${name}/module.yaml`, `module presentation added ${action}`);
+  await flushVersioning();
+
+  const module = await rescanModule(author, name);
+  return {
+    presentation: viewFromManifest(author, name, candidateManifest, candidateRaw, dir),
+    module,
+  };
 }
 
 export async function updatePresentation(
@@ -222,7 +757,10 @@ export async function updatePresentation(
 ): Promise<PresentationUpdateResult> {
   const loaded = loadPrivateManifest(dataDir, author, name);
   const normalized = normalizePatch(patch);
-  const { raw, manifest, manifestFile, stat } = loaded;
+  if (normalized.kind === 'add') {
+    return addCapability(dataDir, author, name, loaded, normalized.action);
+  }
+  const { raw, manifest, manifestFile, stat, dir } = loaded;
 
   const declaredCommands = new Map(manifest.shell.commands.map((cmd) => [cmd.id, cmd]));
   for (const edit of normalized.commands) {
@@ -292,16 +830,8 @@ export async function updatePresentation(
     await flushVersioning();
   }
 
-  let module: ModuleInfo | null = null;
-  if (hostRef) {
-    try {
-      await hostRef.scan();
-    } catch (err) {
-      console.error('presentation rescan failed:', err);
-    }
-    module = hostRef.listModules().find((m) => m.author === author && m.name === name) ?? null;
-  }
-  return { presentation: viewFromManifest(author, name, candidateManifest), module };
+  const module = await rescanModule(author, name);
+  return { presentation: viewFromManifest(author, name, candidateManifest, raw, dir), module };
 }
 
 // ---------------------------------------------------------------- serializer

@@ -40,6 +40,7 @@
   transition: box-shadow 0.18s ease;
 }
 .spaces-widget-card.is-layout-active { z-index: 2; box-shadow: 0 0 0 1px rgba(207, 220, 245, 0.16); }
+.spaces-widget-card:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .spaces-widget-card.is-error { border-color: rgba(255, 141, 152, 0.24); }
 .spaces-widget-card-controls {
   position: absolute; top: 0; left: 0; right: 0; min-height: 2.35rem; z-index: 1;
@@ -77,10 +78,12 @@
 .spaces-widget-card.is-minimized .spaces-widget-card-body { display: none; }
 .spaces-widget-card.is-minimized .spaces-widget-resize-handle { display: none; }
 .spaces-widget-resize-handle {
+  appearance: none; border: 0; padding: 0;
   position: absolute; right: 3px; bottom: 3px; width: 1rem; height: 1rem; z-index: 2;
   cursor: nwse-resize; opacity: 0.72; touch-action: none;
   background: linear-gradient(135deg, transparent 52%, rgba(232, 240, 255, 0.52) 52%, rgba(232, 240, 255, 0.52) 64%, transparent 64%, transparent 76%, rgba(232, 240, 255, 0.52) 76%, rgba(232, 240, 255, 0.52) 88%, transparent 88%);
 }
+.spaces-widget-resize-handle:focus-visible { outline: none; opacity: 1; box-shadow: var(--os-focus-ring); }
 
 /* YAML widget markdown (v1's widget-content.css type system). */
 .widget-markdown { color: var(--color-text-secondary); font-size: 0.94rem; line-height: 1.68; overflow-wrap: anywhere; }

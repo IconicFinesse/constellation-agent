@@ -56,16 +56,18 @@ modules/<author>/<name>/
 Start by naming the thing you are building. `module_scaffold` stamps one of
 six complete, pre-validated presets from
 `L1/authoring/development/presets/<preset>/` into `modules/brauk/<name>/`:
-pass `name` plus `preset` (defaults to `application`). Each preset is a
-working example — `module.yaml`, example files, and its own `AGENTS.md` —
-that loads through ModuleHost so you can edit from a live baseline.
+pass `name` plus `preset`. If you omit `preset`, the tool asks **What are
+you making?**, lists the six choices, and writes nothing — call it again
+with the chosen `preset`. Each preset is a working example — `module.yaml`,
+example files, and its own `AGENTS.md` — that loads through ModuleHost so
+you can edit from a live baseline.
 
 | Preset | What it scaffolds | Use it when |
 | --- | --- | --- |
-| `application` | Routed app: `view.html` + `store.ts` + `server.ts` + safe `my_module_ping` tool + `AGENTS.md`. | You want a normal launcher-visible app with a surface and a starter server half. |
-| `settings` | App (`view.html`/`store.ts`) plus a contributed Settings pane (`settings-pane.html`/`.ts` in `shell.settings`) that saves a shared note through `host.storage` KV. | Your app needs its own Settings pane, or you want the worked app ↔ pane KV pattern. |
-| `widget` | App (`view.html`/`store.ts`) plus a declared Desktop widget (`widgets:`), `ext/widgets/card.html`, and `panel.ts` reading per-instance `host.widget.config`. | The module should also offer a configurable Desktop/Space widget. |
-| `extension` | App (`view.html`/`store.ts`) that opens its own seam and contributes an HTML fragment into `_core/reference`'s `reference-notes` seam via `ext/html/reference-notes/note.html`. No tool. | You want to compose into another module's seam or open a seam for others. |
+| `application` | Routed app: `view.html` + `store.ts` + `server.ts` + safe `my_module_ping` tool + `AGENTS.md`, with `shell.app: true`/`launcher: true`. | You want a normal launcher-visible app with a surface and a starter server half. |
+| `settings` | Settings-only default: contributed Settings pane (`settings-pane.html`/`.ts` in `shell.settings`) sharing a note through `host.storage` KV, plus an internal example view (`view.html`/`store.ts`) with `shell.app: false`/`launcher: false`. | You need a Settings pane (optionally with an internal view), not a launcher app. |
+| `widget` | Widget-only default: declared Desktop/Space widget (`widgets:`), `ext/widgets/card.html`, and `panel.ts` reading per-instance `host.widget.config`; no view/store, `shell.app: false`/`launcher: false`. | The module only offers a configurable Desktop/Space widget. |
+| `extension` | Extension-only default: no view/store, `shell.app: false`/`launcher: false`; declares a working shell command (`<name>-docs` opening `#/m/_core/documentation`) and contributes an HTML fragment into `_core/reference`'s `reference-notes` seam via `ext/html/reference-notes/note.html`. No tool. | You want a shell command contribution or to compose into another module's seam without becoming an app. |
 | `service` | Server-only module: no view/store, `shell.app: false`/`launcher: false`, one safe starter tool (`my_module_ping`) backed by broker storage. | You only need tools/hooks/background capability, not a UI. |
 | `composite` | App + Settings pane + Desktop widget + menu command + context provider + safe tool, all sharing state: the Settings note lives in module KV `settings-note` (read by app + pane + widget) and the tool increments module storage `pings` (read via `host.api.moduleStorage('pings')`). | You want the full worked example of a module sharing state across every contract surface. |
 
@@ -204,11 +206,12 @@ approves, write).
 
 1. Answer "What are you making?" and start from the matching preset: call
    `module_scaffold` with the new module's `name` and `preset` (one of
-   `application`, `settings`, `widget`, `extension`, `service`, `composite`;
-   defaults to `application`) — it stamps that preset into
-   `modules/brauk/<name>/`, pre-validated, versioned, and loaded. Never
-   hand-copy a template. Then write the module's files with your file tools,
-   under `modules/<author>/<name>/`.
+   `application`, `settings`, `widget`, `extension`, `service`, `composite`).
+   If you omit `preset`, it returns "What are you making?" with the six
+   choices and writes nothing; call it again with the chosen preset. It
+   stamps that preset into `modules/brauk/<name>/`, pre-validated,
+   versioned, and loaded. Never hand-copy a template. Then write the
+   module's files with your file tools, under `modules/<author>/<name>/`.
 2. Writes under `modules/` (and `spaces/`) are **versioned automatically** —
    each lands as a git commit. Write deliberately, in coherent changes.
 3. The host rescans. On your next turn, your module's tools appear in your
@@ -244,14 +247,15 @@ for their subtrees. The private layer's root contract is L2/AGENTS.md; the produ
 - The shipped `_core/reference` module exercises the whole contract,
   including an application manifest and a contributed Settings pane. Read
   it at `L1/modules/_core/reference/` before your first module, and copy
-  from it freely. The console starts your own module from
-  `module-template/` via `module_scaffold`.
+  from it freely. The console starts your own module from the
+  `presets/` directory via `module_scaffold`.
 
 ## Load order
 
 - Writing a server half → `server-half.md`
 - Writing a view or store → `window-half.md`
 - Starting a new module → pick a preset under `presets/` ("What are you
-  making?") and call `module_scaffold` with its `preset`; `module-template/`
-  remains the default application baseline.
+  making?") and call `module_scaffold` with its `preset` (omitting it asks
+  the question and writes nothing); `module-template/` remains a legacy
+  application fallback in the scaffold lookup.
 - Writing or proposing a skill → `skills.md`

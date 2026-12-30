@@ -367,10 +367,18 @@ function chatImage(path: string): HTMLImageElement {
   const img = document.createElement('img');
   img.className = 'chat-image';
   img.src = src;
-  img.alt = '';
+  img.alt = 'Attached image';
   img.loading = 'lazy';
-  img.title = 'Open full size';
+  img.title = 'Open full size (Enter or Space)';
+  img.setAttribute('role', 'button');
+  img.tabIndex = 0;
+  img.setAttribute('aria-label', 'Open attached image in a new tab');
   img.addEventListener('click', () => window.open(src, '_blank'));
+  img.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    e.preventDefault();
+    window.open(src, '_blank');
+  });
   return img;
 }
 

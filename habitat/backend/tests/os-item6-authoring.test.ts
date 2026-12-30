@@ -78,6 +78,8 @@ test('Item 6 authoring presets: all six validate, scaffold with substitution, an
         assert.ok(has(dir, 'view.html') && has(dir, 'store.ts'));
         assert.ok(has(dir, 'settings-pane.html') && has(dir, 'settings-pane.ts'));
         assert.equal(manifest.view, 'view.html');
+        assert.equal(manifest.shell.application, false);
+        assert.equal(manifest.shell.launcher, false);
         assert.equal(manifest.shell.settings.length, 1);
         const pane = manifest.shell.settings[0];
         assert.equal(pane.id, name);
@@ -91,11 +93,17 @@ test('Item 6 authoring presets: all six validate, scaffold with substitution, an
       }
 
       if (preset === 'widget') {
-        assert.ok(has(dir, 'view.html') && has(dir, 'store.ts'));
+        assert.equal(has(dir, 'view.html'), false);
+        assert.equal(has(dir, 'store.ts'), false);
         assert.ok(has(dir, 'panel.ts'));
+        assert.equal(manifest.view, null);
+        assert.equal(manifest.store, null);
+        assert.equal(manifest.shell.application, false);
+        assert.equal(manifest.shell.launcher, false);
         assert.equal(manifest.widgets.length, 1);
         const widget = manifest.widgets[0];
         assert.equal(widget.id, 'card');
+        assert.equal(widget.companion, false);
         assert.ok(has(dir, `ext/widgets/${widget.id}.html`));
         assert.deepEqual(widget.config.map((c) => c.key), ['label', 'note']);
         const panel = fs.readFileSync(path.join(dir, 'panel.ts'), 'utf8');
@@ -104,11 +112,22 @@ test('Item 6 authoring presets: all six validate, scaffold with substitution, an
       }
 
       if (preset === 'extension') {
-        assert.ok(has(dir, 'view.html') && has(dir, 'store.ts'));
+        assert.equal(has(dir, 'view.html'), false);
+        assert.equal(has(dir, 'store.ts'), false);
+        assert.equal(manifest.view, null);
+        assert.equal(manifest.store, null);
+        assert.equal(manifest.seams.length, 0);
+        assert.equal(manifest.shell.application, false);
+        assert.equal(manifest.shell.launcher, false);
+        assert.equal(manifest.shell.commands.length, 1);
+        const command = manifest.shell.commands[0];
+        assert.equal(command.id, `${name}-docs`);
+        assert.equal(command.action.kind, 'route');
+        assert.equal(command.action.route, '#/m/_core/documentation');
         assert.ok(has(dir, 'ext/html/reference-notes/note.html'));
-        assert.deepEqual(manifest.seams, [`${name}-footer`]);
         assert.equal(manifest.tools.length, 0);
         assert.ok(info?.contributions.some((c) => c.seam === 'reference-notes' && c.path === 'ext/html/reference-notes/note.html'));
+        assert.ok(info?.shell.commands.some((c) => c.id === `${name}-docs` && c.action.route === '#/m/_core/documentation'));
       }
 
       if (preset === 'service') {
@@ -165,8 +184,20 @@ test('Item 6 authoring presets: all six validate, scaffold with substitution, an
     // Duplicate module is refused.
     await assert.rejects(() => scaffoldModule(l1, { name: names.application, preset: 'application' }), /already exists/);
 
-    // Omitted preset still defaults to application.
-    const defaulted = await scaffoldModule(l1, { name: 'item6-default' });
+    // Omitted or null preset asks "What are you making?" and writes nothing.
+    for (const omitted of [{ name: 'item6-ask' }, { name: 'item6-ask-null', preset: null }]) {
+      const asked = await scaffoldModule(l1, omitted);
+      assert.match(asked, /^What are you making\?/);
+      for (const preset of SCAFFOLD_PRESETS) {
+        assert.match(asked, new RegExp(`\\b${preset}\\b`), `question lists ${preset}`);
+      }
+      assert.match(asked, /call module_scaffold again/i);
+      assert.match(asked, /preset/);
+      assert.equal(fs.existsSync(path.join(l1, 'modules', 'brauk', String(omitted.name))), false);
+    }
+
+    // Preset application still scaffolds when passed explicitly.
+    const defaulted = await scaffoldModule(l1, { name: 'item6-default', preset: 'application' });
     assert.match(defaulted, /from the application preset/);
     assert.match(defaulted, /Status: loaded/);
   } finally {

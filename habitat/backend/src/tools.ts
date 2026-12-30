@@ -532,7 +532,7 @@ export const TOOLS: ToolManifest[] = [
   // layout write. Existing dashboard_* names remain the migrated equivalents.
   {
     name: 'module_scaffold',
-    description: 'What are you making? Create a NEW user module in private L2 from one of six authoring presets: application (routed app + view/store/server/starter tool), settings (app + contributed Settings pane sharing a host.storage note), widget (app + Desktop widget fragment + panel store config), extension (app that opens a seam and contributes to _core/reference’s reference-notes seam), service (server-only module + one safe storage-backed tool), or composite (app + Settings pane + widget + menu command + context provider + safe tool sharing state). Each preset is a complete example tree in the L1 authoring kit, manifest pre-validated, versioned as a private commit, and loaded live under modules/brauk/<name>/. Shell-surface authoring (window host, shell chrome, Settings frame, Dock, Menu Bar) remains reserved for core product work; no preset scaffolds a shell surface. Use this as the first step when building a new module — never hand-copy a template. To change a shipped module, edit L1/_core in place with system_edit instead. Refuses if the name is invalid, the preset is unknown, or the module already exists. GATED: creating a module changes the user’s system.',
+    description: 'What are you making? Create a NEW user module in private L2 from one of six authoring presets: application (routed app + view/store/server/starter tool), settings (Settings-only contributed Settings pane sharing a host.storage note plus an internal example view; no app/launcher), widget (widget-only module with Desktop widget fragment + panel store config; no app/view), extension (extension-only shell command contribution and a fragment in _core/reference’s reference-notes seam; no app/view), service (server-only module + one safe storage-backed tool), or composite (app + Settings pane + widget + menu command + context provider + safe tool sharing state). When preset is omitted, this tool asks "What are you making?" with the six choices and writes nothing — call it again with the chosen preset. Each preset is a complete example tree in the L1 authoring kit, manifest pre-validated, versioned as a private commit, and loaded live under modules/brauk/<name>/. Shell-surface authoring (window host, shell chrome, Settings frame, Dock, Menu Bar) remains reserved for core product work; no preset scaffolds a shell surface. Use this as the first step when building a new module — never hand-copy a template. To change a shipped module, edit L1/_core in place with system_edit instead. Refuses if the name is invalid, the preset is unknown, or the module already exists. GATED: creating a module changes the user’s system.',
     parameters: {
       type: 'object',
       properties: {
@@ -541,7 +541,7 @@ export const TOOLS: ToolManifest[] = [
         preset: {
           type: 'string',
           enum: ['application', 'settings', 'widget', 'extension', 'service', 'composite'],
-          description: 'What are you making? The authoring preset to scaffold. Defaults to "application".',
+          description: 'What are you making? The authoring preset to scaffold. Omit it to get the "What are you making?" question with the six choices (nothing is written until you call again with a preset).',
         },
       },
       required: ['name'],

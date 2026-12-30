@@ -43,7 +43,7 @@ unavailable`) and its placement stays in the record. A widget whose fragment
 or store fails becomes a **named failed surface** (`Widget failed: <title>`
 with the reason beside it) and cannot break its siblings. Re-rendering retires
 stale panel stores first, so repeated move/resize/configure/open/close cycles
-leave no duplicate polling, listeners, or stores. Private modules can toggle their own presentation flags (`shell.app`, `shell.launcher`, declared-command `visible`/`enabled`) non-destructively in Admin → Modules; shipped widgets are changed in L1 through `system_edit`.
+leave no duplicate polling, listeners, or stores. Private modules can edit presentation flags (`shell.app`, `shell.launcher`, declared-command `visible`/`enabled`) and add capabilities (Settings pane, widget, menu & command, background service) non-destructively in Admin → Modules; shipped widgets are changed in L1 through `system_edit`.
 
 ## The layout record (version 2)
 

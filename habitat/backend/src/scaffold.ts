@@ -7,7 +7,9 @@
 // a rescan: scaffolded means loaded, or the result says why not.
 // OS Item 6 adds "What are you making?" presets: application, settings,
 // widget, extension, service, composite — each a complete example tree
-// under the L1 authoring kit's presets/ directory.
+// under the L1 authoring kit's presets/ directory. When preset is omitted
+// the tool answers the question with the six choices and writes nothing;
+// the caller must call again with an explicit preset.
 import * as fs from 'fs';
 import * as path from 'path';
 import { parseYaml } from './yaml';
@@ -42,18 +44,21 @@ function collectTemplateFiles(dir: string, prefix = ''): string[] {
 export async function scaffoldModule(dataDir: string, args: { name?: unknown; title?: unknown; preset?: unknown }): Promise<string> {
   const name = typeof args.name === 'string' ? args.name : '';
   if (!MODULE_NAME_RE.test(name)) throw new Error(`module name invalid: "${name}" (lowercase letters, digits, hyphens; must start with a letter)`);
-  const rawPreset = args.preset === undefined || args.preset === null ? 'application' : args.preset;
+  const target = path.join(dataDir, 'modules', SCAFFOLD_AUTHOR, name);
+  if (fs.existsSync(target)) throw new Error(`module already exists: ${SCAFFOLD_AUTHOR}/${name} — refusing to overwrite`);
+  if (args.preset === undefined || args.preset === null) {
+    return `What are you making? The name "${name}" is valid, but nothing has been written yet. Choose one of the six presets and call module_scaffold again with the same name and the chosen preset: ${SCAFFOLD_PRESETS.join(', ')}. application scaffolds a routed app with view/store/server and a starter tool; settings scaffolds a Settings-only pane with a shared host.storage note and an internal example view; widget scaffolds a widget-only module with a Desktop widget fragment and panel store; extension scaffolds an extension-only shell command contribution and a reference-notes seam fragment; service scaffolds a server-only module with one safe storage-backed tool; composite scaffolds an app plus Settings pane, widget, menu command, context provider, and safe tool.`;
+  }
+  const rawPreset = args.preset;
   if (typeof rawPreset !== 'string' || !(SCAFFOLD_PRESETS as readonly string[]).includes(rawPreset)) {
     throw new Error(`unknown preset "${String(rawPreset)}" — choose one of: ${SCAFFOLD_PRESETS.join(', ')}`);
   }
   const preset = rawPreset as ScaffoldPreset;
   const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : titleCase(name);
-  const target = path.join(dataDir, 'modules', SCAFFOLD_AUTHOR, name);
-  if (fs.existsSync(target)) throw new Error(`module already exists: ${SCAFFOLD_AUTHOR}/${name} — refusing to overwrite`);
   const kitDir = path.join(dataDir, 'system', 'authoring', 'development');
   let templateDir = path.join(kitDir, 'presets', preset);
   // Legacy fallback keeps older L1 kits (module-template only) working for
-  // the default application preset.
+  // the explicit application preset.
   if (preset === 'application' && !fs.existsSync(path.join(templateDir, 'module.yaml'))) {
     const legacy = path.join(kitDir, 'module-template');
     if (fs.existsSync(path.join(legacy, 'module.yaml'))) templateDir = legacy;

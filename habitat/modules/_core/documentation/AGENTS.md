@@ -18,7 +18,11 @@ index, a reader.
   shell presentation, Applications, and Settings panes, and Item 6
   (0.113.0) added Migration and Troubleshooting, rewrote Authoring
   Modules around presets and Presentation & Integration, and
-  refreshed the OS-surface docs and private-layer path references.
+  refreshed the OS-surface docs and private-layer path references. The
+  0.114.0 polish pass updated Authoring Modules, Module Contract, System
+  Layer, Spaces and Widgets, Dashboard, The Window, and Migration and
+  Troubleshooting for ask-first scaffold presets, non-destructive
+  capability adds and badges, and keyboard accessibility keys.
 - Rendering is the host's shared marked-backed renderer
   (`host.markdown.render`, the one renderer since 0.78.0 — the
   per-module markdown.ts copies are retired) with the sentinel

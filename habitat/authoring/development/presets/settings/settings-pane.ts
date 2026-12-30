@@ -29,7 +29,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
           .then(() => {
             if (disposed) return;
             saved = input.value;
-            status.textContent = 'Saved. The app reads this same note.';
+            status.textContent = 'Saved. The internal example view reads this same note.';
             sync();
           })
           .catch((err) => {

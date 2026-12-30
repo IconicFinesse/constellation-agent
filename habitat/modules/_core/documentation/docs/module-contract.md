@@ -110,23 +110,32 @@ tool without running module code), which are strict.
   unknown fields, bad versions, bad ids/paths, non-safe routes, unknown
   commands, unknown context fields/providers/commands, and missing files
   are validation errors. `module_scaffold` starts new modules from the
-  selected authoring preset (`application` defaults to an explicit
-  launcher-visible app; `settings`, `widget`, `extension`, `service`, and
-  `composite` scaffold the other ordinary archetypes; shell-surface work
+  selected authoring preset (`application` scaffolds an explicit
+  launcher-visible app; `settings` bridges a contributed Settings pane to
+  an internal example view with `app: false`/`launcher: false`; `widget`
+  is widget-only with no app/view; `extension` is an extension-only shell
+  command plus `reference-notes` seam contribution with no app/view;
+  `service` is server-only; `composite` combines the surfaces). Omitting
+  `preset` returns the "What are you making?" question with the six
+  choices and writes nothing until a preset is passed; shell-surface work
   stays core product). Remove old hard-coded
   `frame-menu` app anchors: the operating system generates the
   Applications menu from this registry and rescans feed it
   automatically, including the Dock (`_core/dock`, 0.109.0).
 
-  Private modules' presentation flags (`shell.app`, `shell.launcher`,
-  and `visible`/`enabled` on already-declared `shell.commands[]`) can be
-  changed safely from Admin → Modules → **Presentation & Integration**
-  or the admin presentation routes without removing or rewriting their
-  source, other declarations, tools, widgets, settings panes, commands,
-  or private module data. Only those booleans in `module.yaml` change
-  (validated candidate, atomic write, versioned commit, rescan). Shipped
-  `_core` modules are product source: edit them through the gated
-  `system_edit` path in Admin → System.
+  Private modules' presentation (`shell.app`, `shell.launcher`,
+  `visible`/`enabled` on already-declared `shell.commands[]`, plus
+  non-destructive Add actions for a Settings pane, widget, menu & command,
+  or background/server half) can be changed safely from Admin → Modules →
+  **Presentation & Integration** or the admin presentation routes without
+  overwriting source, other declarations, tools, widgets, settings panes,
+  commands, or private module data. Adds create only new files from
+  validated presets and append their declarations; flag edits change only
+  booleans in `module.yaml` (validated candidate, atomic write, versioned
+  commit, rescan). Existing files/declarations are refused, and adding a
+  menu & command requires a module view. Shipped `_core` modules are
+  product source: edit them through the gated `system_edit` path in Admin →
+  System.
 
 ## The two halves
 
@@ -215,9 +224,11 @@ What the host hands every store, beyond the brokered API:
   making?" and stamps the chosen authoring preset (`application`,
   `settings`, `widget`, `extension`, `service`, `composite`) into
   `modules/brauk/<name>/`, manifest pre-validated with the loader's own
-  validator, every file versioned, and loaded. Refuses unknown presets,
-  names that fail the module-name rule, and any module that already
-  exists; `module-template/` remains the legacy application fallback.
+  validator, every file versioned, and loaded. Omitting `preset` returns
+  the question with the six choices and writes nothing until the caller
+  passes one. Refuses unknown presets, names that fail the module-name
+  rule, and any module that already exists; `module-template/` remains the
+  legacy application fallback.
 
 ## Changing a shipped module
 

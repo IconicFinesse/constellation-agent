@@ -502,3 +502,9 @@ this pass lives in `citizen.html`'s inline `<style>` block (after
   class list and re-fits the compact column the moment the cluster
   leaves the edge-hidden state (press-restore, keyboard, resize, load) —
   the wrapper is no longer blind to non-drag restores.
+
+- **0.114.0 chat images are keyboard buttons:** `chatImage` renders
+  `role="button"`, `tabIndex=0`, `aria-label="Open attached image in a new
+  tab"` and handles Enter/Space with `preventDefault` to call the same
+  `window.open(src, '_blank')` as click; `.chat-image:focus-visible` uses
+  `--os-focus-ring` and its transition is disabled under reduced motion.

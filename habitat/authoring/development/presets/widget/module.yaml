@@ -1,11 +1,9 @@
-# Widget preset: an application plus a Desktop widget with per-instance config.
+# Widget preset: widget-only by default — no app, view, or store.
 # The widget fragment lives at ext/widgets/card.html and mounts panel.ts
 # against the owner's brokered API with host.widget instance context.
 title: My Module
-description: An application with a configurable Desktop widget
+description: A configurable Desktop and Space widget
 icon: "◆"
-view: view.html
-store: store.ts
 widgets:
   - id: card
     title: My Module
@@ -28,5 +26,5 @@ widgets:
         description: Shown beneath the heading.
 shell:
   version: 1
-  app: true
-  launcher: true
+  app: false
+  launcher: false

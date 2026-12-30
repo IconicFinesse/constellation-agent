@@ -21,6 +21,8 @@ const MODULE_CSS: Record<string, string> = {
   agent: read('modules/_core/agent/style.css'),
   reference: read('modules/_core/reference/style.css'),
 };
+const SPACES_STORE = read('modules/_core/spaces/store.ts');
+const AGENT_STORE = read('modules/_core/agent/store.ts');
 
 function mediaBlock(css: string, query: string): string {
   const start = css.indexOf(query);
@@ -210,4 +212,63 @@ test('Item 6 active/focused states are not color-only or ambiguous', () => {
   assert.match(MODULE_CSS.spaces, /\.spaces-widget-card\.is-active\s*\{[^}]*outline:/);
   assert.match(MODULE_CSS.agent, /\.command-row\.is-selected\s*\{[^}]*outline:/);
   assert.match(MODULE_CSS.dashboard, /\.dash-editing \.dash-tile-hidden\s*\{[^}]*outline-style:\s*dotted/);
+});
+
+test('OS polish keyboard canvas: widget cards move with Ctrl/Meta+Arrow and the resize handle resizes with arrows', () => {
+  // Canvas card is focusable, labelled, and carries the documented move shortcut.
+  assert.match(SPACES_STORE, /card\.tabIndex = 0;/);
+  assert.match(SPACES_STORE, /card\.setAttribute\('role', 'group'\)/);
+  assert.match(SPACES_STORE, /card\.setAttribute\('aria-roledescription', 'Space canvas widget'\)/);
+  assert.match(SPACES_STORE, /card\.setAttribute\('aria-label', `\$\{surfaceTitle\(s\)\} widget\. Ctrl\+Arrow keys move it on the canvas\.`\)/);
+  assert.match(SPACES_STORE, /card\.setAttribute\('aria-keyshortcuts', 'Control\+ArrowLeft Control\+ArrowRight Control\+ArrowUp Control\+ArrowDown'\)/);
+  assert.match(SPACES_STORE, /card\.title = 'Move with Ctrl\+Arrow keys \(Meta\+Arrow on macOS\)'/);
+  // Move handler requires Ctrl (or Meta on macOS), ignores Alt/Shift, prevents default and stops the global Alt+Arrow cycle.
+  assert.match(SPACES_STORE, /if \(e\.target !== card\) return;\s*if \(!\(e\.ctrlKey \|\| e\.metaKey\) \|\| e\.altKey \|\| e\.shiftKey\) return;/);
+  assert.match(SPACES_STORE, /card\.addEventListener\('keydown',[\s\S]*?e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*keyboardMove\(s\.instance, delta\.cols, delta\.rows\);/);
+  // Move is one cell, bounded to grid limits, collision-checked, and persists through resolvedWith -> persistLayout.
+  assert.match(SPACES_STORE, /if \(key === 'ArrowLeft'\) return \{ cols: -1, rows: 0 \};/);
+  assert.match(SPACES_STORE, /if \(key === 'ArrowRight'\) return \{ cols: 1, rows: 0 \};/);
+  assert.match(SPACES_STORE, /if \(key === 'ArrowUp'\) return \{ cols: 0, rows: -1 \};/);
+  assert.match(SPACES_STORE, /if \(key === 'ArrowDown'\) return \{ cols: 0, rows: 1 \};/);
+  assert.match(SPACES_STORE, /col: clamp\(target\.pos\.col \+ dCol, GRID_COORD_MIN, GRID_COORD_MAX\),\s*row: clamp\(target\.pos\.row \+ dRow, GRID_COORD_MIN, GRID_COORD_MAX\),/);
+  assert.match(SPACES_STORE, /function placementCellFree\([\s\S]*?pos\.col \+ size\.cols - 1 > GRID_COORD_MAX \|\| pos\.row \+ size\.rows - 1 > GRID_COORD_MAX[\s\S]*?if \(!\(right < op\.col \|\| pos\.col > oRight \|\| bottom < op\.row \|\| pos\.row > oBottom\)\) return false;/);
+  assert.match(SPACES_STORE, /if \(!placementCellFree\(wid, candidate, target\.size\)\) return false;\s*const out = resolvedWith\(\{ anchorWidgetId: wid, anchorPosition: candidate \}\);/);
+  assert.match(SPACES_STORE, /void persistLayout\(out, \{ \.\.\.sizeTokens \}\);/);
+  assert.match(SPACES_STORE, /host\.api\.post\(`\/api\/spaces\/\$\{space\.id\}\/layout`, \{ layout: record \}\)/);
+
+  // Resize control is a real button (no nested interactive wrapper) with a name and arrow keys.
+  assert.match(SPACES_STORE, /const handle = document\.createElement\('button'\);\s*handle\.type = 'button';\s*handle\.className = 'spaces-widget-resize-handle';/);
+  assert.match(SPACES_STORE, /handle\.setAttribute\('aria-label', `Resize \$\{surfaceTitle\(s\)\}: Left and Right change width, Up and Down change height`\);/);
+  assert.match(SPACES_STORE, /handle\.setAttribute\('aria-keyshortcuts', 'ArrowLeft ArrowRight ArrowUp ArrowDown'\);/);
+  assert.match(SPACES_STORE, /handle\.addEventListener\('keydown',[\s\S]*?e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*keyboardResize\(s\.instance, delta\.cols, delta\.rows\);/);
+  assert.match(SPACES_STORE, /cols: clamp\(currentSize\.cols \+ dCols, 1, MAX_WIDGET_COLS\),\s*rows: clamp\(currentSize\.rows \+ dRows, 1, MAX_WIDGET_ROWS\),/);
+  assert.match(SPACES_STORE, /const currentSize = normalizeWidgetSize\(target\.size\);/);
+  assert.match(SPACES_STORE, /if \(layout\?\.minimizedMap\[wid\]\) return false;/);
+  assert.match(SPACES_STORE, /if \(!placementCellFree\(wid, target\.pos, next\)\) return false;\s*const tokens = \{ \.\.\.sizeTokens, \[wid\]: sizeToToken\(next\) \};\s*const out = resolvedWith\(\{ anchorWidgetId: wid, anchorPosition: target\.pos, anchorSize: next \}\);\s*void persistLayout\(out, tokens\);/);
+  // Keyboard equivalents are Canvas only and pointer move/resize behavior is untouched.
+  assert.match(SPACES_STORE, /if \(effectiveMode\(\) !== 'canvas'\) return null;/);
+  assert.match(SPACES_STORE, /beginMove\(s\.instance, card, down\);/);
+  assert.match(SPACES_STORE, /beginResize\(s\.instance, card, down\);/);
+  assert.match(SPACES_STORE, /const out = resolvedWith\(\{ anchorWidgetId: wid, anchorPosition: target \}\);\s*void persistLayout\(out, \{ \.\.\.sizeTokens \}\);/);
+  assert.match(SPACES_STORE, /const out = resolvedWith\(\{ anchorWidgetId: wid, anchorSize: size \}\);\s*void persistLayout\(out, tokens\);/);
+
+  // New focusable card and resize handle both show the shared focus ring; reduced motion still disables card transitions.
+  assert.match(MODULE_CSS.spaces, /\.spaces-widget-card:focus-visible\s*\{[^}]*outline:\s*none;\s*box-shadow:\s*var\(--os-focus-ring\)/);
+  assert.match(MODULE_CSS.spaces, /\.spaces-widget-resize-handle:focus-visible\s*\{[^}]*box-shadow:\s*var\(--os-focus-ring\)/);
+  assert.match(MODULE_CSS.spaces, /\.spaces-widget-resize-handle\s*\{[^}]*appearance:\s*none;\s*border:\s*0;\s*padding:\s*0/);
+  const spacesReduced = mediaBlock(MODULE_CSS.spaces, '@media (prefers-reduced-motion: reduce)');
+  assert.match(spacesReduced, /\.spaces-widget-card[\s\S]*transition:\s*none !important/);
+});
+
+test('OS polish keyboard agent images: chat images are focusable buttons activatable with Enter/Space like click', () => {
+  assert.match(AGENT_STORE, /img\.setAttribute\('role', 'button'\);/);
+  assert.match(AGENT_STORE, /img\.tabIndex = 0;/);
+  assert.match(AGENT_STORE, /img\.setAttribute\('aria-label', 'Open attached image in a new tab'\);/);
+  assert.match(AGENT_STORE, /img\.alt = 'Attached image';/);
+  assert.match(AGENT_STORE, /img\.addEventListener\('click', \(\) => window\.open\(src, '_blank'\)\);/);
+  assert.match(AGENT_STORE, /img\.addEventListener\('keydown',[\s\S]*?if \(e\.key !== 'Enter' && e\.key !== ' ' && e\.key !== 'Spacebar'\) return;\s*e\.preventDefault\(\);\s*window\.open\(src, '_blank'\);/);
+  assert.match(MODULE_CSS.agent, /\.chat-image\s*\{[^}]*transition:\s*box-shadow 140ms ease/);
+  assert.match(MODULE_CSS.agent, /\.chat-image:focus-visible\s*\{[^}]*outline:\s*none;\s*box-shadow:\s*var\(--os-focus-ring\)/);
+  const agentReduced = mediaBlock(MODULE_CSS.agent, '@media (prefers-reduced-motion: reduce)');
+  assert.match(agentReduced, /\.chat-image\s*\{[^}]*transition:\s*none !important/);
 });
