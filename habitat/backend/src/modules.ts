@@ -139,6 +139,10 @@ export interface ModuleManifest {
   seams: string[];
   tools: DeclaredTool[];
   widgets: DeclaredWidget[];
+  /** Spaces surface instancing declaration (OS Item 4): `multi` (default)
+   *  allows several surface instances of this module/app in a Space;
+   *  `singleton` refuses a second placement in the same Space. */
+  instances: 'multi' | 'singleton';
   shell: ShellPresentation;
   /** Internal: distinguishes a legacy inferred declaration from an explicit
    *  `shell:` map so explicit app declarations can reject missing files. */
@@ -479,13 +483,20 @@ export function validateManifest(raw: Record<string, unknown>, folderName: strin
   widgets.forEach((w, i) => {
     w.companion = widgetCompanionFlags[i] ?? validatedShell.shell.application;
   });
+  let instances: 'multi' | 'singleton' = 'multi';
+  if (raw.instances !== undefined && raw.instances !== null) {
+    if (raw.instances !== 'multi' && raw.instances !== 'singleton') {
+      throw new Error('instances must be multi or singleton');
+    }
+    instances = raw.instances;
+  }
   return {
     title: str(raw.title, folderName), description: str(raw.description), icon: str(raw.icon), color: str(raw.color),
     view: typeof raw.view === 'string' ? raw.view : null,
     citizenView: typeof raw.citizenView === 'string' ? raw.citizenView : null,
     store: typeof raw.store === 'string' ? raw.store : null,
     server: typeof raw.server === 'string' ? raw.server : null,
-    surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools, widgets,
+    surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools, widgets, instances,
     shell: validatedShell.shell, shellExplicit: validatedShell.explicit,
   };
 }
@@ -541,6 +552,8 @@ export interface ModuleInfo {
   hooks: string[];
   surfaces: string[];
   seams: string[];
+  /** Module-declared Spaces instancing behavior (default multi). */
+  instances: 'multi' | 'singleton';
   hasView: boolean;
   citizenView: string | null;
   hasServer: boolean;
@@ -680,7 +693,7 @@ export class ModuleHost {
     const info: ModuleInfo = {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
       status: 'loaded', loadError: null, warnings: [], tools: [], widgets: [], hooks: [],
-      surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null,
+      surfaces: [], seams: [], instances: 'multi', hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null,
       shell: { version: 1, application: false, launcher: false, settings: [], commands: [], menus: [], status: [] }, contributions: [],
     };
     const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
@@ -701,6 +714,7 @@ export class ModuleHost {
     info.icon = manifest.icon; info.color = manifest.color;
     info.surfaces = manifest.surfaces; info.seams = manifest.seams;
     info.widgets = manifest.widgets;
+    info.instances = manifest.instances;
     info.hasView = manifest.view ? !!this.resolveFile(author, name, manifest.view) : false;
     info.citizenView = manifest.citizenView && this.resolveFile(author, name, manifest.citizenView) ? path.basename(manifest.citizenView) : null;
     info.hasStore = manifest.store ? !!this.resolveFile(author, name, manifest.store) : false;

@@ -26,6 +26,12 @@ tool without running module code), which are strict.
   select, `placeholder`, `description`). The fragment lives at
   `ext/widgets/<id>.html`; see *The Desktop*. Legacy `tiles:` declarations
   remain readable and normalize to widgets; declaring both is an error.
+- `instances` — Spaces surface instancing (Constellation OS Item 4):
+  `multi` (default) allows several surface instances of this module/app in
+  one Space (each gets a distinct instance id and config); `singleton`
+  refuses a second app placement in the same Space. Any other value is a
+  manifest validation error. A module widget with `multiple: false`
+  likewise allows one instance per Space.
 - `shell` — versioned OS presentation contract (currently version 1):
   ```yaml
   shell:

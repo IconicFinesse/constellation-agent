@@ -45,6 +45,29 @@ owned by the backend's SpacesStore); this module is their window.
   bottom-left).
 - **Fidelity Step 5 — the camera canvas (2026-12-17):** the canvas is v1's camera again. Cards are absolutely-positioned frames from the centered coordinate system (origin = viewport center + camera offset; square 4.6rem cells, 1rem gap — `layout.ts`'s math finally drives the presentation it was ported for). Navigation: background-drag pan, wheel pan in both axes, camera clamped to the content range (v1's center-range rule, 1-cell minimum visible edge), initial framing centers content horizontally with its top under the shell bar + 0.5em. The view is canvas-only and full-bleed (`.stage-bleed`); spaces are deep-linkable (`#/m/_core/spaces?space=<id>` — the shell router tolerates the query; the store also keeps `ca2-space` in step for the agent). **The space's header lives in the header cluster** (`header.ts`, a `bar_start` contribution visible only on this route): Back, config toggle + popover (rename, icon/color via the new backend `setMeta`, instructions with debounce autosave), Share (copies the deep link), Rearrange (`buildCenteredFirstFitLayout`, called at last), Clear (two-step), Delete space (in the popover, two-step). Canvas and header coordinate through `SPACE_CHANGED_EVENT` (`events.ts`). **Cards**: glass control bar overlaying the top (reload / minimize-restore / close — close calls the widget DELETE endpoint; minimize persists `minimized` in the layout record, a backend field added this step and rendered through `getRenderedWidgetSize`), body padded under the bar, mount target = the net content box with its own scrolling. Drag is live (card follows the pointer, grid overlay on the canvas, edge-nudge pans the camera, FLIP on settle); resize is a free bottom-right handle (1–24 cells, live). **YAML widgets render their body as markdown** (module-local `markdown.ts`, the framework sentinel discipline; title = `name` ?? `title` ?? id). v1's arbitrary-JS YAML *renderer* functions do NOT port — that power is what code widgets are in 2.0; the declarative body/link subset is the YAML contract here. **Empty spaces** get v1's staged treatment (floating headline, example row: Clock / Recent turns presets carried in `presets/` and read via moduleFile, Quick note, Ask the agent; full sequence once per space per browser, later empties land on the final state). **Share scope note:** v1's share also offered ZIP export/import of a space; 2.0's Share copies the deep link. **The ZIP pair landed with Fidelity Step 7 (2026-12-17):** Export is a header button beside Share (the space folder zipped through the files door), and Import sits above the dashboard grid in `panel.ts` (a `.zip` becomes a new space via `POST /api/spaces/import`, id suffixed on collision). The starter-space seed is unchanged (production already has its home; the Big Bang template question is a Phase 6 migration topic, not a canvas one).
 
+- **0.111.0 (2026-12-30):** Spaces are layout-independent application
+  workspaces. `space.yaml` schema v2 stores surface instances
+  (`instance`, `owner`, `kind` — `space-native-widget` / `module-widget` /
+  `app`, optional `widgetId`, `config`, `presentation`, per-mode
+  `placement`), plus `mode` (`canvas` / `focus` / `tiling`) and `focused`.
+  Legacy v1 records read as Canvas without moving cards or rewriting on
+  read; the first write migrates to v2; records newer than the supported
+  version are refused untouched. Focus and Tiling render the same
+  instances and never write Canvas placements; narrow viewports fall back
+  to stacked Focus. App and module-widget surfaces mount through
+  `host.shell.mountSurface` over the owner module's brokered API, with
+  per-instance `host.widget`/`host.surface` context; multiple instances
+  keep distinct config state (singleton module declarations refuse a
+  second placement in one Space). The store publishes the active Space
+  through typed shell context (`host.shell.setActiveSpace` /
+  `activeSpace` / `onActiveSpace`), keeping `localStorage ca2-space` and
+  deep links as compatibility fallbacks; the agent read path prefers the
+  typed context and still injects Space instructions once in the existing
+  context order. Workspace switching is Alt/Cmd+1–9, previous/next Space,
+  and the Spaces overview (`?overview=1`) reached from the Menu Bar
+  command `_core/topbar:open-spaces-overview`; Desktop is listed as
+  protected with no delete action. No floating-window implementation or
+  persistence exists.
 - **0.109.0:** the space header no longer reaches into the Menu Bar DOM.
   `header.ts` calls `host.shell.setSpaceOpen(true/false)`; the Menu Bar
   subscribes through `host.shell.onSpaceOpen()` and owns `.space-open`

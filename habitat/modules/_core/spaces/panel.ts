@@ -15,6 +15,9 @@ interface SpaceFull {
   id: string; title: string; icon: string; color: string; instructions: string;
   order: string[]; widgets: { id: string; kind: 'yaml' | 'code'; meta: Record<string, unknown> }[];
   layout: Record<string, { position?: string; size?: string }>;
+  mode?: 'canvas' | 'focus' | 'tiling';
+  focused?: string | null;
+  surfaces?: unknown[];
 }
 
 function isSafeColor(value: string): boolean {
@@ -42,7 +45,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
       const open = (id: string): void => {
         try { localStorage.setItem('ca2-space', id); } catch { /* private mode */ }
-        host.navigate('#/m/_core/spaces');
+        try { host.shell.setActiveSpace({ id }); } catch { /* older host */ }
+        host.navigate(`#/m/_core/spaces?space=${id}`);
       };
 
       const create = async (): Promise<void> => {
@@ -74,6 +78,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
           }
           await host.api.post(`/api/spaces/${newId}/layout`, { layout: full.layout });
           await host.api.post(`/api/spaces/${newId}/order`, { order: full.order });
+          // Carry the schema-v2 surface instances (apps/module widgets,
+          // presentations, configs, per-mode placements, focus + mode).
+          for (const surface of full.surfaces ?? []) {
+            try { await host.api.post(`/api/spaces/${newId}/surfaces`, { surface }); } catch { /* an unloaded module surface is reported by its own count below */ }
+          }
+          if (full.mode) await host.api.post(`/api/spaces/${newId}/mode`, { mode: full.mode, ...(full.focused ? { focused: full.focused } : {}) });
           host.toast(skipped ? `Duplicated "${summary.title}" — ${skipped} widget${skipped === 1 ? '' : 's'} could not be copied.` : `Duplicated "${summary.title}".`, skipped ? 'error' : 'success');
           await render();
         } catch (err) {

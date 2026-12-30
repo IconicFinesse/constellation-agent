@@ -25,6 +25,7 @@ export interface ModuleInfo {
       default?: string | number | boolean; options?: string[]; placeholder?: string; description?: string;
     }[]; companion: boolean;
   }[];
+  instances?: 'multi' | 'singleton';
   hooks: string[];
   surfaces: string[];
   seams: string[];
@@ -112,6 +113,39 @@ export interface ShellChrome {
   bottom: number;
 }
 
+export interface ShellSpaceContext {
+  id: string;
+  mode?: 'canvas' | 'focus' | 'tiling';
+  focused?: string | null;
+  surface?: string | null;
+}
+
+export interface SurfaceContext {
+  spaceId: string;
+  instanceId: string;
+  owner: string;
+  kind: 'app' | 'module-widget' | 'space-native-widget';
+  widgetId?: string;
+  config?: Record<string, unknown>;
+  title?: string;
+}
+
+export interface SurfaceMountRequest {
+  spaceId: string;
+  instanceId: string;
+  owner: string;
+  kind: 'app' | 'module-widget' | 'space-native-widget';
+  widgetId?: string;
+  config?: Record<string, unknown>;
+  title?: string;
+}
+
+export interface SurfaceMount {
+  mounted: boolean;
+  error?: string;
+  unmount(): void;
+}
+
 export interface ModuleShell {
   version: 1;
   application: boolean;
@@ -178,6 +212,16 @@ export interface ShellService {
   setSpaceOpen(open: boolean): void;
   /** Subscribe to Space-open state changes. */
   onSpaceOpen(handler: (open: boolean) => void): () => void;
+  /** Explicit active Space context (id/mode/focused/surface); null when none. */
+  activeSpace(): ShellSpaceContext | null;
+  /** Set or clear the active Space context (typed shell state). */
+  setActiveSpace(context: ShellSpaceContext | null): void;
+  /** Subscribe to active Space context changes. */
+  onActiveSpace(handler: (context: ShellSpaceContext | null) => void): () => void;
+  /** Mount one full app module as a Space surface using the same brokered
+   *  owner API/URLs/CSS as its normal route, with a distinct per-instance
+   *  store and SurfaceContext. Validated against loaded apps; no iframes. */
+  mountSurface(target: HTMLElement, request: SurfaceMountRequest): Promise<SurfaceMount>;
 }
 
 export interface BrokeredApi {
@@ -282,6 +326,9 @@ export interface ModuleHostApi {
   /** OS shell services (0.108.0): application catalog/routes and typed
    *  Settings-pane hosting. Pane mounts run with the contributor's API. */
   shell: ShellService;
+  /** Per-surface-instance context when this store is mounted as a Space
+   *  app surface (OS Item 4); undefined for route/seam/Settings mounts. */
+  surface?: SurfaceContext;
 }
 
 export interface ModuleStore {
@@ -304,6 +351,9 @@ export interface WidgetContext {
   host: ModuleHostApi;
   spaceId: string;
   widgetId: string;
+  /** Surface instance id (OS Item 4); equal to widgetId for native widgets
+   *  migrated from the legacy layout model. */
+  instanceId?: string;
 }
 
 export interface WidgetDefinition {

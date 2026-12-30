@@ -47,6 +47,16 @@ shell:
       action:
         kind: route
         route: "#/m/_core/spaces"
+    - id: open-spaces-overview
+      title: Spaces overview
+      description: Desktop (protected) and every Space in one overview
+      icon: apps
+      category: Constellation
+      order: 41
+      keywords: ["spaces", "overview", "workspaces", "desktop"]
+      action:
+        kind: route
+        route: "#/m/_core/spaces?overview=1"
     - id: open-approvals
       title: Pending approvals
       description: Open the consent queue
@@ -71,7 +81,7 @@ shell:
     - id: constellation
       title: Constellation
       order: 10
-      commands: ["about", "open-desktop", "open-settings", "open-spaces", "sign-out"]
+      commands: ["about", "open-desktop", "open-settings", "open-spaces", "open-spaces-overview", "sign-out"]
   status:
     - id: holds
       title: Approvals

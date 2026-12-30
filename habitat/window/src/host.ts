@@ -46,6 +46,47 @@ export interface ShellSettingsInfo extends SettingsPaneContribution {
 }
 export interface ShellChrome { top: number; bottom: number }
 
+/** Explicit typed Space context (Constellation OS Item 4): replaces the
+ *  browser-local-only `localStorage['ca2-space']` coordination. The Shell
+ *  holds the active Space id, layout mode, focused surface and optional
+ *  surface deep-link target; consumers (Agent, Menu Bar) subscribe here.
+ *  localStorage remains only a compatibility fallback. */
+export interface ShellSpaceContext {
+  id: string;
+  mode?: 'canvas' | 'focus' | 'tiling';
+  focused?: string | null;
+  surface?: string | null;
+}
+
+/** Context handed to an app store mounted as a Space surface. Each mount
+ *  gets its own API object and store instance with a distinct instanceId so
+ *  multiple instances can never silently share instance-specific state. */
+export interface SurfaceContext {
+  spaceId: string;
+  instanceId: string;
+  owner: string;
+  kind: 'app' | 'module-widget' | 'space-native-widget';
+  widgetId?: string;
+  config?: Record<string, unknown>;
+  title?: string;
+}
+
+export interface SurfaceMountRequest {
+  spaceId: string;
+  instanceId: string;
+  owner: string;
+  kind: 'app' | 'module-widget' | 'space-native-widget';
+  widgetId?: string;
+  config?: Record<string, unknown>;
+  title?: string;
+}
+
+export interface SurfaceMount {
+  mounted: boolean;
+  error?: string;
+  unmount(): void;
+}
+
 export interface ShellService {
   /** Launcher-visible, loaded applications in stable alphabetical order. */
   listApps(): Promise<ShellAppInfo[]>;
@@ -68,8 +109,19 @@ export interface ShellService {
   openSettings(ownerId: string, paneId: string): Promise<boolean>;
   chrome(): ShellChrome;
   spaceOpen(): boolean;
+  /** Set the Space-open bar state (explicit shell API, no DOM lookup). */
   setSpaceOpen(open: boolean): void;
   onSpaceOpen(handler: (open: boolean) => void): () => void;
+  /** Explicit active Space context (id/mode/focused/surface); null when none. */
+  activeSpace(): ShellSpaceContext | null;
+  /** Set or clear the active Space context (typed shell state). */
+  setActiveSpace(context: ShellSpaceContext | null): void;
+  /** Subscribe to active Space context changes. */
+  onActiveSpace(handler: (context: ShellSpaceContext | null) => void): () => void;
+  /** Mount one full app module as a Space surface using the same brokered
+   *  owner API/URLs/CSS as its normal route, with a distinct per-instance
+   *  store and SurfaceContext. Validated against loaded apps; no iframes. */
+  mountSurface(target: HTMLElement, request: SurfaceMountRequest): Promise<SurfaceMount>;
 }
 
 export interface StorageListing { ok: true; path: string; entries: { name: string; dir: boolean; size: number }[] }
@@ -143,6 +195,10 @@ export interface ModuleHostApi {
    *  Settings-pane hosting. Pane mounts always receive the CONTRIBUTING
    *  module's brokered API, never the host Settings module's. */
   shell: ShellService;
+  /** Per-surface-instance context when this store is mounted as a Space
+   *  app surface (Item 4); distinct per mount so instances never share
+   *  instance-specific state. Undefined for route/seam/Settings mounts. */
+  surface?: SurfaceContext;
 }
 
 /** The toast stack (Fidelity Pass Step 2; v1's space.visual.showToast as a
@@ -221,6 +277,8 @@ export class WindowHost {
   private statusListeners = new Set<() => void>();
   private spaceOpenState = false;
   private spaceOpenListeners = new Set<(open: boolean) => void>();
+  private spaceContext: ShellSpaceContext | null = null;
+  private spaceContextListeners = new Set<(context: ShellSpaceContext | null) => void>();
   private chromeTopEl: HTMLElement | null = null;
   private chromeBottomEl: HTMLElement | null = null;
 
@@ -451,19 +509,118 @@ export class WindowHost {
     return { top, bottom };
   }
 
-  spaceOpen(): boolean { return this.spaceOpenState; }
+  spaceOpen(): boolean { return this.spaceOpenState || this.spaceContext !== null; }
 
   setSpaceOpen(open: boolean): void {
-    if (this.spaceOpenState === open) return;
-    this.spaceOpenState = open;
+    if (open) {
+      if (!this.spaceOpenState) {
+        this.spaceOpenState = true;
+        for (const handler of [...this.spaceOpenListeners]) {
+          try { handler(true); } catch { /* isolated */ }
+        }
+      }
+      return;
+    }
+    this.spaceContext = null;
+    if (!this.spaceOpenState) return;
+    this.spaceOpenState = false;
     for (const handler of [...this.spaceOpenListeners]) {
-      try { handler(open); } catch { /* isolated */ }
+      try { handler(false); } catch { /* isolated */ }
+    }
+    for (const handler of [...this.spaceContextListeners]) {
+      try { handler(null); } catch { /* isolated */ }
     }
   }
 
   onSpaceOpen(handler: (open: boolean) => void): () => void {
     this.spaceOpenListeners.add(handler);
     return () => { this.spaceOpenListeners.delete(handler); };
+  }
+
+  activeSpace(): ShellSpaceContext | null {
+    return this.spaceContext ? { ...this.spaceContext } : null;
+  }
+
+  setActiveSpace(context: ShellSpaceContext | null): void {
+    const clean: ShellSpaceContext | null = context && typeof context.id === 'string' && context.id
+      ? {
+        id: context.id,
+        ...(context.mode === 'canvas' || context.mode === 'focus' || context.mode === 'tiling' ? { mode: context.mode } : {}),
+        ...(context.focused !== undefined ? { focused: context.focused } : {}),
+        ...(context.surface !== undefined ? { surface: context.surface } : {}),
+      }
+      : null;
+    const prev = this.spaceContext;
+    const same = prev === null ? clean === null : clean !== null && prev.id === clean.id && prev.mode === clean.mode
+      && prev.focused === clean.focused && prev.surface === clean.surface;
+    this.spaceContext = clean;
+    const openNow = clean !== null;
+    if (openNow !== this.spaceOpenState) {
+      this.spaceOpenState = openNow;
+      for (const handler of [...this.spaceOpenListeners]) {
+        try { handler(openNow); } catch { /* isolated */ }
+      }
+    }
+    if (!same) {
+      for (const handler of [...this.spaceContextListeners]) {
+        try { handler(clean); } catch { /* isolated */ }
+      }
+    }
+  }
+
+  onActiveSpace(handler: (context: ShellSpaceContext | null) => void): () => void {
+    this.spaceContextListeners.add(handler);
+    return () => { this.spaceContextListeners.delete(handler); };
+  }
+
+  /** Mount one loaded application module as a Space app surface. Validation
+   *  is strict (loaded, application with a routed view); mounting uses the
+   *  same view/CSS/brokered owner API as the app's route with a fresh store
+   *  and a per-instance SurfaceContext. */
+  async mountSurface(target: HTMLElement, request: SurfaceMountRequest): Promise<SurfaceMount> {
+    if (!request || typeof request !== 'object' || typeof request.owner !== 'string' || !/^[a-z0-9_-]+\/[a-z0-9_-]+$/.test(request.owner)) {
+      return { mounted: false, error: 'surface owner is invalid', unmount() {} };
+    }
+    if (typeof request.instanceId !== 'string' || !/^[a-z0-9][a-z0-9-_]*$/.test(request.instanceId)) {
+      return { mounted: false, error: 'surface instance id is invalid', unmount() {} };
+    }
+    const { modules } = await getModules().catch(() => ({ modules: [] as ModuleInfo[] }));
+    const info = modules.find((m) => m.id === request.owner && m.status === 'loaded');
+    if (!info || !info.shell?.application || !info.hasView) {
+      return { mounted: false, error: `surface app is not a loaded application: ${request.owner}`, unmount() {} };
+    }
+    const surface: SurfaceContext = {
+      spaceId: request.spaceId,
+      instanceId: request.instanceId,
+      owner: request.owner,
+      kind: request.kind,
+      ...(request.widgetId ? { widgetId: request.widgetId } : {}),
+      ...(request.config ? { config: request.config } : {}),
+      ...(request.title ? { title: request.title } : {}),
+    };
+    try {
+      const handle = await this.mountInto(target, info.author, info.name, 'view.html', {
+        globalCss: true,
+        composeSeams: false,
+        surface,
+      });
+      if (!handle) return { mounted: false, error: 'The surface could not be mounted.', unmount() {} };
+      let disposed = false;
+      return {
+        mounted: true,
+        unmount: () => {
+          if (disposed) return;
+          disposed = true;
+          try { handle.store?.unmount?.(); } catch { /* isolated */ }
+          this.retirePanelStores(target);
+          target.replaceChildren();
+        },
+      };
+    } catch (err) {
+      try { this.retirePanelStores(target); } catch { /* isolated */ }
+      target.replaceChildren();
+      return { mounted: false, error: err instanceof Error ? err.message.split('\n')[0] : 'surface mount failed', unmount() {} };
+    }
   }
 
   /** Mount a Settings pane declared by another module. Rejects undeclared
@@ -517,7 +674,7 @@ export class WindowHost {
     author: string,
     name: string,
     viewFile = 'view.html',
-    opts: { storeFile?: string | null; globalCss?: boolean } = {},
+    opts: { storeFile?: string | null; globalCss?: boolean; composeSeams?: boolean; surface?: SurfaceContext } = {},
   ): Promise<{ store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string; info: ModuleInfo } | null> {
     const { modules } = await getModules();
     const info = modules.find((m) => m.author === author && m.name === name);
@@ -547,12 +704,12 @@ export class WindowHost {
       }
     }
 
-    await this.composeSeamsIn(target, modules);
+    if (opts.composeSeams !== false) await this.composeSeamsIn(target, modules);
 
     let store: ModuleStore | null = null;
     const storeFile = opts.storeFile !== undefined ? opts.storeFile : (info.hasStore ? info.storeFile : null);
     if (storeFile) {
-      const hostApi = this.makeHostApi(info);
+      const hostApi = this.makeHostApi(info, undefined, opts.surface);
       __setCurrentHost(hostApi);
       const mod = (await import(/* @vite-ignore */ compiledModuleUrl(author, name, storeFile))) as { createStore?: (h: ModuleHostApi) => ModuleStore };
       if (typeof mod.createStore !== 'function') throw new Error(`${info.id}: store has no createStore export`);
@@ -843,10 +1000,11 @@ export class WindowHost {
     }
   }
 
-  private makeHostApi(info: ModuleInfo, widget?: WidgetSurfaceContext): ModuleHostApi {
+  private makeHostApi(info: ModuleInfo, widget?: WidgetSurfaceContext, surface?: SurfaceContext): ModuleHostApi {
     return {
       moduleId: info.id,
       ...(widget ? { widget } : {}),
+      ...(surface ? { surface } : {}),
       api: {
         get: <T = unknown>(path: string) => api<T>(path),
         post: <T = unknown>(path: string, body?: unknown) => api<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
@@ -942,6 +1100,10 @@ export class WindowHost {
         spaceOpen: () => this.spaceOpen(),
         setSpaceOpen: (open) => this.setSpaceOpen(open),
         onSpaceOpen: (handler) => this.onSpaceOpen(handler),
+        activeSpace: () => this.activeSpace(),
+        setActiveSpace: (context) => this.setActiveSpace(context),
+        onActiveSpace: (handler) => this.onActiveSpace(handler),
+        mountSurface: (target, request) => this.mountSurface(target, request),
       },
     };
   }
