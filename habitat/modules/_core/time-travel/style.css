@@ -12,8 +12,9 @@
 .tt-panels { display: grid; grid-template-columns: minmax(280px, 1fr) 2fr; gap: 14px; align-items: start; }
 @media (max-width: 860px) { .tt-panels { grid-template-columns: 1fr; } }
 .tt-panel { border: 1px solid var(--color-border-soft); border-radius: 1.45rem; background: linear-gradient(145deg, rgba(255, 255, 255, 0.055), transparent 42%), rgba(8, 17, 31, 0.72); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.04); padding: 14px; }
-.tt-side-tools { display: flex; gap: 8px; margin-bottom: 10px; }
-.tt-filter { flex: 1; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 10px; padding: 7px 11px; font: inherit; min-width: 0; }
+.tt-side-tools { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.tt-filter { flex: 1 1 150px; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 10px; padding: 7px 11px; font: inherit; min-width: 0; }
+.tt-side-tools .tt-btn { flex: 0 0 auto; }
 .tt-date { color: var(--color-text-secondary); font-size: 0.82rem; }
 .tt-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 9px; padding: 6px 12px; cursor: pointer; font: inherit; }
 .tt-btn:hover:not(:disabled) { border-color: var(--color-border-strong); }

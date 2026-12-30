@@ -1,5 +1,9 @@
 <section class="approvals-root">
   <h2 class="panel-title">Approvals queue</h2>
   <p class="note">When the agent reaches for a gated tool, the call parks here — and in the transcript — until you decide. Nothing runs while it waits.</p>
-  <div id="approvals-list"><p class="muted">Loading…</p></div>
+  <div class="approvals-tools">
+    <button class="approvals-btn" type="button" data-role="refresh"><x-icon>refresh</x-icon> Refresh</button>
+    <span class="approvals-hint muted">Auto-refreshes every 2.5 s while open. Decisions are never bulk-approved.</span>
+  </div>
+  <div id="approvals-list"><p class="muted approvals-loading">Loading…</p></div>
 </section>

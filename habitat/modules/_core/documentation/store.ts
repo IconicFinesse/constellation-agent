@@ -13,7 +13,17 @@ interface DocEntry { path: string; title: string; group: string; description?: s
 export function createStore(host: ModuleHostApi): ModuleStore {
   let root: HTMLElement | null = null;
   let index: DocEntry[] = [];
+  let current: DocEntry | null = null;
+  let live = false;
   const $ = <T extends Element = HTMLElement>(sel: string): T | null => root?.querySelector(sel) as T | null;
+
+  async function publishContext(): Promise<void> {
+    const summary = current
+      ? `Documentation — reading “${current.title}” (${current.group}); ${index.length} documents in the library.`
+      : `Documentation — ${index.length} documents in the library.`;
+    const ok = await host.shell.publishContext('documentation', { summary, actions: ['open'] });
+    if (!live && ok) host.shell.clearContext('documentation');
+  }
 
   async function openDoc(entry: DocEntry): Promise<void> {
     const body = $<HTMLElement>('[data-role="body"]');
@@ -39,6 +49,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         }
       }
       body.replaceChildren(rendered);
+      current = entry;
+      void publishContext();
     } catch {
       body.innerHTML = '<p class="docs-note">This document could not be read.</p>';
     }
@@ -47,6 +59,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   return {
     mount(el: HTMLElement): void {
       root = el;
+      live = true;
       void (async () => {
         const tree = $<HTMLElement>('[data-role="tree"]');
         if (!tree) return;
@@ -82,11 +95,17 @@ export function createStore(host: ModuleHostApi): ModuleStore {
             }
           }
           if (index[0]) void openDoc(index[0]);
+          else void publishContext();
         } catch {
           tree.textContent = 'The documentation index could not be read.';
         }
       })();
     },
-    unmount(): void { root = null; },
+    unmount(): void {
+      live = false;
+      root = null;
+      current = null;
+      host.shell.clearContext('documentation');
+    },
   };
 }

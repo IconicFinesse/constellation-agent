@@ -41,3 +41,10 @@ Brauk's explicit call).
   whole manager (the Batch 1/Batch 10 lesson).
 - Mutations in tracked trees are versioned by the backend
   (`noteChange`), so the manager's edits appear in Time Travel.
+- OS-fit (0.116.0): shell commands `open`, `refresh`, `up`, `new-file`
+  and `new-folder` — the last four dispatch namespaced events the store
+  listens for (`file-explorer.*`, unsubscribed on unmount). Create
+  events only open the dialog in private L2; elsewhere they show a
+  notice. The `files` context provider summarizes the current path and
+  item count with `open`/`refresh`/`up` actions. Toolbar and row icon
+  buttons carry explicit `aria-label`s.

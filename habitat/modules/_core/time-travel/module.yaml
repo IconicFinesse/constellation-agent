@@ -15,3 +15,64 @@ widgets:
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Time Travel
+      description: Open the layer history
+      icon: history
+      category: Time Travel
+      order: 10
+      keywords: ["history", "commits", "restore", "undo"]
+      action:
+        kind: route
+        route: "#/m/_core/time-travel"
+    - id: refresh
+      title: Refresh Time Travel
+      description: Reload the current layer history
+      icon: refresh
+      category: Time Travel
+      order: 20
+      keywords: ["reload", "commits"]
+      action:
+        kind: event
+        event: time-travel.refresh
+    - id: layer-private
+      title: Show Private layer
+      description: Focus the private layer history (L2)
+      icon: folder_open
+      category: Time Travel
+      order: 30
+      keywords: ["L2", "private", "history"]
+      action:
+        kind: event
+        event: time-travel.layer-private
+    - id: layer-system
+      title: Show System layer
+      description: Focus the editable product layer history (L1)
+      icon: package_2
+      category: Time Travel
+      order: 40
+      keywords: ["L1", "system", "product", "history"]
+      action:
+        kind: event
+        event: time-travel.layer-system
+    - id: layer-all
+      title: Show both layers
+      description: Show private and product history together
+      icon: layers
+      category: Time Travel
+      order: 50
+      keywords: ["L1", "L2", "both", "history"]
+      action:
+        kind: event
+        event: time-travel.layer-all
+  menus:
+    - id: time-travel
+      title: Time Travel
+      order: 10
+      commands: ["open", "refresh", "layer-private", "layer-system", "layer-all"]
+  context:
+    - id: time-travel
+      title: Time Travel app
+      description: Current layer, commit count, and active file filter.
+      commands: ["open", "refresh"]

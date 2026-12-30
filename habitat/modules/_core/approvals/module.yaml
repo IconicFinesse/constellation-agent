@@ -13,3 +13,34 @@ widgets:
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Approvals
+      description: Open the consent queue
+      icon: pending_actions
+      category: Approvals
+      order: 10
+      keywords: ["approvals", "queue", "holds", "consent"]
+      action:
+        kind: route
+        route: "#/m/_core/approvals"
+    - id: refresh
+      title: Refresh Approvals
+      description: Re-read the consent queue
+      icon: refresh
+      category: Approvals
+      order: 20
+      keywords: ["reload", "queue", "holds"]
+      action:
+        kind: event
+        event: approvals.refresh
+  menus:
+    - id: approvals
+      title: Approvals
+      order: 10
+      commands: ["open", "refresh"]
+  context:
+    - id: approvals
+      title: Approvals app
+      description: How many gated calls are waiting for a decision.
+      commands: ["open", "refresh"]

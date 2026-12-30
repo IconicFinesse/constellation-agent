@@ -15,3 +15,64 @@ widgets:
 shell:
   version: 1
   app: true
+  commands:
+    - id: open
+      title: Open Files
+      description: Open the file manager
+      icon: folder_open
+      category: Files
+      order: 10
+      keywords: ["file manager", "browse", "folder", "L2", "L1"]
+      action:
+        kind: route
+        route: "#/m/_core/file-explorer"
+    - id: refresh
+      title: Refresh Files
+      description: Refresh the current folder
+      icon: refresh
+      category: Files
+      order: 20
+      keywords: ["reload", "folder"]
+      action:
+        kind: event
+        event: file-explorer.refresh
+    - id: up
+      title: Go up one folder
+      description: Move to the parent folder
+      icon: arrow_upward
+      category: Files
+      order: 30
+      keywords: ["parent", "back"]
+      action:
+        kind: event
+        event: file-explorer.up
+    - id: new-file
+      title: New File
+      description: Create a file in the current private folder
+      icon: note_add
+      category: Files
+      order: 40
+      keywords: ["create", "document"]
+      action:
+        kind: event
+        event: file-explorer.new-file
+    - id: new-folder
+      title: New Folder
+      description: Create a folder in the current private folder
+      icon: create_new_folder
+      category: Files
+      order: 50
+      keywords: ["create", "directory"]
+      action:
+        kind: event
+        event: file-explorer.new-folder
+  menus:
+    - id: files
+      title: Files
+      order: 10
+      commands: ["open", "up", "refresh", "new-file", "new-folder"]
+  context:
+    - id: files
+      title: Files app
+      description: Current folder and item count, with navigation commands.
+      commands: ["open", "refresh", "up"]

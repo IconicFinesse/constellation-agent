@@ -1,9 +1,9 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
 
-// Skills (Phase 4 Step 4; Fidelity Step 8): the catalog page. The list
-// comes from the core's skills index (front matter only) — the same
-// catalog the engine injects into each turn's transient context. The
-// body reader renders the skill the way v1 consumed it: front matter
+// Skills (Phase 4 Step 4; Fidelity Step 8; OS-fit 0.116.0): the catalog
+// page. The list comes from the core's skills index (front matter only) —
+// the same catalog the engine injects into each turn's transient context.
+// The body reader renders the skill the way v1 consumed it: front matter
 // parsed into a header (name, description, placement), the markdown
 // body rendered through the sentinel discipline (escape-first, so
 // skill text still never becomes live markup — only its markdown
@@ -27,6 +27,31 @@ function splitFrontMatter(raw: string): { fm: string; body: string } {
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let root: HTMLElement | null = null;
+  let skills: SkillEntry[] = [];
+  let selectedId = '';
+  let live = false;
+  let unsub: (() => void) | null = null;
+
+  async function publishContext(): Promise<void> {
+    const valid = skills.filter((s) => !s.error).length;
+    const selected = skills.find((s) => s.id === selectedId && !s.error);
+    const unreadable = skills.length - valid;
+    const summary = selected
+      ? `Skills — reading “${selected.name}”; ${valid} usable skill${valid === 1 ? '' : 's'} in the catalog.`
+      : `Skills — ${valid} usable skill${valid === 1 ? '' : 's'} in the catalog${unreadable ? ` (${unreadable} unreadable)` : ''}.`;
+    const ok = await host.shell.publishContext('skills', { summary, actions: ['open', 'refresh'] });
+    if (!live && ok) host.shell.clearContext('skills');
+  }
+
+  function paintSelection(): void {
+    const items = root?.querySelectorAll<HTMLButtonElement>('.skills-item');
+    if (!items) return;
+    for (const item of items) {
+      const on = item.dataset.skillId === selectedId;
+      item.classList.toggle('selected', on);
+      item.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
 
   async function showBody(entry: SkillEntry): Promise<void> {
     const body = root?.querySelector('[data-role="body"]');
@@ -52,35 +77,57 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
   }
 
+  async function loadCatalog(): Promise<void> {
+    const headline = root?.querySelector('[data-role="headline"]');
+    const list = root?.querySelector('[data-role="list"]');
+    if (!list) return;
+    try {
+      const res = await host.api.get('/api/skills') as { skills: SkillEntry[] };
+      skills = res.skills ?? [];
+    } catch {
+      if (headline) headline.textContent = 'The skills index could not be read.';
+      void publishContext();
+      return;
+    }
+    if (selectedId && !skills.some((s) => s.id === selectedId && !s.error)) selectedId = '';
+    const valid = skills.filter((s) => !s.error).length;
+    if (headline) headline.textContent = skills.length
+      ? `${valid} skill${valid === 1 ? '' : 's'} in the catalog${skills.length - valid ? ` · ${skills.length - valid} unreadable (listed below)` : ''}`
+      : 'No skills yet — the first one arrives when a repeated task earns it.';
+    list.innerHTML = '';
+    for (const s of skills) {
+      const item = el('button', 'skills-item') as HTMLButtonElement;
+      item.type = 'button';
+      item.dataset.skillId = s.id;
+      item.setAttribute('aria-pressed', s.id === selectedId ? 'true' : 'false');
+      if (s.id === selectedId) item.classList.add('selected');
+      item.appendChild(el('span', 'skills-item-name', s.name));
+      item.appendChild(el('span', 'skills-item-desc', s.error ? `⚠ ${s.error}` : s.description));
+      if (!s.error) item.appendChild(el('span', 'skills-chip small', `placement: ${s.placement ?? 'transient'}`));
+      if (!s.error) item.addEventListener('click', () => {
+        selectedId = s.id;
+        paintSelection();
+        void showBody(s);
+        void publishContext();
+      });
+      list.appendChild(item);
+    }
+    void publishContext();
+  }
+
   return {
     async mount(stageEl) {
       root = stageEl;
-      const headline = stageEl.querySelector('[data-role="headline"]');
-      const list = stageEl.querySelector('[data-role="list"]');
-      if (!list) return;
-      let skills: SkillEntry[] = [];
-      try {
-        const res = await host.api.get('/api/skills') as { skills: SkillEntry[] };
-        skills = res.skills ?? [];
-      } catch {
-        if (headline) headline.textContent = 'The skills index could not be read.';
-        return;
-      }
-      const valid = skills.filter((s) => !s.error).length;
-      if (headline) headline.textContent = skills.length
-        ? `${valid} skill${valid === 1 ? '' : 's'} in the catalog${skills.length - valid ? ` · ${skills.length - valid} unreadable (listed below)` : ''}`
-        : 'No skills yet — the first one arrives when a repeated task earns it.';
-      list.innerHTML = '';
-      for (const s of skills) {
-        const item = el('button', 'skills-item') as HTMLButtonElement;
-        item.type = 'button';
-        item.appendChild(el('span', 'skills-item-name', s.name));
-        item.appendChild(el('span', 'skills-item-desc', s.error ? `⚠ ${s.error}` : s.description));
-        if (!s.error) item.appendChild(el('span', 'skills-chip small', `placement: ${s.placement ?? 'transient'}`));
-        if (!s.error) item.addEventListener('click', () => { void showBody(s); });
-        list.appendChild(item);
-      }
+      live = true;
+      unsub = host.events.on('skills.refresh', () => { void loadCatalog(); });
+      await loadCatalog();
     },
-    unmount() { root = null; },
+    unmount() {
+      live = false;
+      unsub?.();
+      unsub = null;
+      root = null;
+      host.shell.clearContext('skills');
+    },
   };
 }

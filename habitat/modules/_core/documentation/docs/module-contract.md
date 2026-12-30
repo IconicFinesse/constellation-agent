@@ -108,7 +108,10 @@ tool without running module code), which are strict.
   rejects undeclared providers or actions, and removes the summary when
   the provider clears it, unmounts, or becomes unavailable. Providers
   never expose private data: only their summary and permitted command
-  ids cross the contract. A failure marks the module or pane clearly;
+  ids cross the contract. Shipped products participate too (0.116.0):
+  Documentation, Files, Time Travel, Skills and Approvals each declare
+  an active-app menu and a concise context provider, wired to their
+  store's read-only state and safe navigation commands. A failure marks the module or pane clearly;
   unknown fields, bad versions, bad ids/paths, non-safe routes, unknown
   commands, unknown context fields/providers/commands, and missing files
   are validation errors. `module_scaffold` starts new modules from the
