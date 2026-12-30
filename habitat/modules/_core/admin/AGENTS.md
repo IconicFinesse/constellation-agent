@@ -79,3 +79,10 @@ runtime banner appears in explicit recovery), **Diagnostics** (v1's diagnostics 
   string that came from a record, a session, or the trail — this surface
   inspects untrusted-by-construction content.
 - Keep it dependency-free and boring. Stability is the feature.
+- Accessibility (0.115.0, OS-4): tab buttons carry `role="tab"`,
+  `aria-label`, `title`, `aria-controls="admin-body"`, `id="admin-tab-<lowercase>"`,
+  `aria-selected`, and roving `tabIndex`; the tablist has
+  `aria-label="Admin sections"`, and `#admin-body` is
+  `role="tabpanel"` labelled by the active tab. ArrowLeft/ArrowRight/
+  Home/End move and activate tabs and move focus. Icon-only tabs stay
+  compact but are never nameless.

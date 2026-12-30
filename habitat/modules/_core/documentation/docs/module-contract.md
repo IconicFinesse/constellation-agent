@@ -37,7 +37,7 @@ tool without running module code), which are strict.
   shell:
     version: 1
     app: true          # build an application for this module's routed view
-    launcher: true     # show it in the generated Applications menu
+    launcher: true     # show it in the generated Applications menu and Dock
     settings:
       - id: preferences
         title: Preferences
@@ -84,7 +84,9 @@ tool without running module code), which are strict.
   defaults to `app`. A module with a `view` becomes a launcher-visible
   application automatically; an explicit `app: false` keeps a view
   internal. `launcher: false` keeps the app addressable by its stable
-  route without listing it in Applications. `settings` contributes
+  route without listing it in Applications, Dock More apps, or Dock
+  search (the shipped Browser module uses this on the web until a native
+  desktop shell can embed a browser). `settings` contributes
   one or more panes to the Settings surface: Settings owns the
   navigation, category, search, header, and failure display, while the
   host mounts the pane's root-level view/store with the CONTRIBUTING

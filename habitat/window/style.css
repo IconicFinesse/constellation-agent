@@ -81,7 +81,11 @@
   --os-menu-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
   --os-bar-height: 38px;
   --os-dock-height: 58px;
-  --os-dock-clearance: calc(env(safe-area-inset-bottom) + 86px);
+  /* OS-5 (0.115.0): the shell measures the real Dock (it can wrap or grow
+     for More apps) and writes --os-dock-clearance; the fallback leaves room
+     for the Dock plus the compact Agent composer. */
+  --os-citizen-clearance: 64px;
+  --os-dock-clearance: calc(env(safe-area-inset-bottom) + 150px);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; color: var(--color-text-primary); font: 15px/1.5 "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
@@ -263,7 +267,7 @@ a { color: var(--color-accent-primary); }
 /* Narrow layouts wrap the Dock search above the app row, making the bar
    taller than the desktop token; keep stage clearance in step. */
 @media (max-width: 760px) {
-  :root { --os-dock-height: 100px; --os-dock-clearance: calc(env(safe-area-inset-bottom) + 128px); }
+  :root { --os-dock-height: 100px; --os-dock-clearance: calc(env(safe-area-inset-bottom) + 192px); }
 }
 
 .citizen-root { position: fixed; inset: 0; z-index: 400; pointer-events: none; }

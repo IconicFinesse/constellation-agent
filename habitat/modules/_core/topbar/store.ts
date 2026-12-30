@@ -146,12 +146,22 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
   };
 
+  const syncFrameLinks = (): void => {
+    for (const a of document.querySelectorAll<HTMLAnchorElement>('.topbar .frame-link')) {
+      const href = a.getAttribute('href') || '';
+      const active = !!activeApp && (href === activeApp.route || href.endsWith(`/${activeApp.id}`));
+      if (active) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
+  };
+
   const updateActiveApps = (): void => {
     if (!appsMenu) return;
     for (const a of appsMenu.querySelectorAll<HTMLAnchorElement>('.topbar-app-link')) {
       if (activeApp && a.dataset.appId === activeApp.id) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     }
+    syncFrameLinks();
   };
 
   const openDropdown = async (
@@ -337,7 +347,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
   };
 
-  const onHashChange = (): void => { closeAll(); };
+  const onHashChange = (): void => { closeAll(); syncFrameLinks(); };
   const onAbout = (): void => { void openAbout(); };
 
   const poll = async (): Promise<void> => {
@@ -394,7 +404,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       });
       unsubscribeStatus = host.shell.onStatus(() => { void renderStatus(); });
       activeApp = host.shell.activeApp();
+      updateActiveApps();
       void renderActiveMenus();
+      window.requestAnimationFrame(syncFrameLinks);
       void renderStatus();
       void poll();
       timer = window.setInterval(() => { void poll(); }, 2500);

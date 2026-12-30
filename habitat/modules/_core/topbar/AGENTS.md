@@ -25,7 +25,8 @@ status cluster, holds badge.
   sign-out itself is the shell's: the store dispatches a `ca:sign-out`
   DOM event and the shell clears the token and shows the sign-in screen.
 - `style.css` — the full-width strip, Applications dropdown, legacy
-  bar-context `.frame-link` styling, status cluster, and space-open rule.
+  bar-context `.frame-link` styling (active treatment from 0.115.0),
+  status cluster, and space-open rule.
 
 ## Seams it hosts
 
@@ -57,3 +58,9 @@ behavior/data).
   never rename or remove it.
 - Fragments render through the module's own brokered API only — no
   shell imports. The bar must stay boring: no state beyond the badge.
+- Frame-menu links (OS-7, 0.115.0): `syncFrameLinks()` runs on mount,
+  on active-app changes, and on hashchange, marking `.frame-link` anchors
+  whose href matches the active app route or ends with the app id with
+  `aria-current="page"`; CSS gives matching hover/active/focus treatment.
+  This fixes the Models link's dead affordance while keeping it a direct
+  link without a dropdown caret.

@@ -2,13 +2,13 @@ import type {
   ModuleHostApi, ModuleStore, ShellAppInfo, ShellCommandInfo, ShellSettingsInfo,
 } from 'ca:host';
 
-// Dock behavior (0.109.0): automatic app listing, pin/order preferences
-// persisted in versioned module KV, active-app switching, and search over
-// apps, Settings pages, and typed commands. Preferences are only written
-// when the stored schema is version 1 (unknown future versions are not
-// overwritten).
+// Dock behavior (0.109.0; OS-1 Dock default + overflow 0.115.0): automatic
+// app listing, pinned apps plus More overflow, active-app switching, and
+// search over apps, Settings pages, and typed commands. Preferences are
+// stored at version 2; v1 pins migrate without loss, and unknown future
+// versions are not overwritten.
 
-interface DockPrefs { version: 1; pins: string[] }
+interface DockPrefs { version: 2; pins: string[] }
 type SearchResult =
   | { kind: 'app'; id: string; title: string; detail: string; icon: string; app: ShellAppInfo }
   | { kind: 'settings'; id: string; title: string; detail: string; icon: string; settings: ShellSettingsInfo }
@@ -16,6 +16,17 @@ type SearchResult =
 
 const PREFS_KEY = 'preferences';
 const MAX_RESULTS = 30;
+// OS-1 (0.115.0): the Dock opens with a compact pinned set; every other
+// launcher app stays one click away in More apps and in Dock search.
+export const DEFAULT_DOCK_PINS = [
+  '_core/spaces',
+  '_core/agent',
+  '_core/file-explorer',
+  '_core/documentation',
+  '_core/time-travel',
+  '_core/approvals',
+  '_core/settings',
+];
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let root: HTMLElement | null = null;
@@ -23,6 +34,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let input: HTMLInputElement | null = null;
   let clearBtn: HTMLButtonElement | null = null;
   let resultsHost: HTMLElement | null = null;
+  let moreBtn: HTMLButtonElement | null = null;
+  let morePanel: HTMLElement | null = null;
   let customizeBtn: HTMLButtonElement | null = null;
   let customizePanel: HTMLElement | null = null;
   let disposed = false;
@@ -31,33 +44,54 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let commands: ShellCommandInfo[] = [];
   let settings: ShellSettingsInfo[] = [];
   let activeApp: ShellAppInfo | null = null;
-  let prefs: DockPrefs = { version: 1, pins: [] };
+  let prefs: DockPrefs = { version: 2, pins: [...DEFAULT_DOCK_PINS] };
   let prefsBlocked = false;
   let prefsWarning = '';
   let results: SearchResult[] = [];
   let selectedResult = -1;
   let unsubscribeActive: (() => void) | null = null;
 
+  const uniquePins = (values: string[]): string[] => {
+    const pins: string[] = [];
+    for (const id of values) if (!pins.includes(id)) pins.push(id);
+    return pins;
+  };
+
   const normalizePrefs = (raw: unknown): DockPrefs | null => {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
     const obj = raw as Record<string, unknown>;
-    if (obj.version !== 1 || !Array.isArray(obj.pins) || obj.pins.some((x) => typeof x !== 'string')) return null;
-    const pins: string[] = [];
-    for (const id of obj.pins as string[]) if (!pins.includes(id)) pins.push(id);
-    return { version: 1, pins };
+    if (obj.version === 1 && Array.isArray(obj.pins) && !obj.pins.some((x) => typeof x !== 'string')) {
+      // v1 stored only a pin-order prefix and displayed every app in the Dock.
+      // Migrate those pins to v2; untouched/empty v1 gets the default pinned set.
+      const pins = uniquePins(obj.pins as string[]);
+      return { version: 2, pins: pins.length ? pins : [...DEFAULT_DOCK_PINS] };
+    }
+    if (obj.version !== 2 || !Array.isArray(obj.pins) || obj.pins.some((x) => typeof x !== 'string')) return null;
+    return { version: 2, pins: uniquePins(obj.pins as string[]) };
   };
+
+  const defaultPrefs = (): DockPrefs => ({ version: 2, pins: [...DEFAULT_DOCK_PINS] });
 
   const loadPrefs = async (): Promise<void> => {
     try {
       const raw = await host.storage.get<unknown>(PREFS_KEY);
-      if (raw === null) { prefs = { version: 1, pins: [] }; prefsBlocked = false; prefsWarning = ''; return; }
+      if (raw === null) { prefs = defaultPrefs(); prefsBlocked = false; prefsWarning = ''; return; }
       const next = normalizePrefs(raw);
-      if (next) { prefs = next; prefsBlocked = false; prefsWarning = ''; return; }
-      prefs = { version: 1, pins: [] };
+      if (next) {
+        const migrated = typeof raw === 'object' && raw !== null && (raw as { version?: unknown }).version === 1;
+        prefs = next;
+        prefsBlocked = false;
+        prefsWarning = '';
+        if (migrated) {
+          try { await host.storage.set(PREFS_KEY, prefs); } catch { /* next successful change retries the write */ }
+        }
+        return;
+      }
+      prefs = defaultPrefs();
       prefsBlocked = true;
-      prefsWarning = 'Dock preferences use an unsupported or newer schema. Showing defaults without overwriting them.';
+      prefsWarning = 'Dock preferences use an unsupported or newer schema. Showing default pinned apps without overwriting them.';
     } catch {
-      prefs = { version: 1, pins: [] };
+      prefs = defaultPrefs();
       prefsBlocked = true;
       prefsWarning = 'Dock preferences could not be read; changes will not overwrite them until storage is available.';
     }
@@ -92,12 +126,14 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   const renderItems = (): void => {
     if (!itemsHost) return;
     itemsHost.replaceChildren();
-    for (const { app, pinned } of orderedApps()) {
+    const ordered = orderedApps();
+    const pinned = ordered.filter((entry) => entry.pinned);
+    for (const { app } of pinned) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `os-dock-item${activeApp?.id === app.id ? ' is-active' : ''}${pinned ? ' is-pinned' : ''}`;
+      btn.className = `os-dock-item${activeApp?.id === app.id ? ' is-active' : ''} is-pinned`;
       btn.dataset.appId = app.id;
-      btn.title = `${app.title}${pinned ? ' · pinned' : ''}`;
+      btn.title = `${app.title} · pinned`;
       if (activeApp?.id === app.id) btn.setAttribute('aria-current', 'page');
       const icon = document.createElement('x-icon');
       icon.className = 'os-dock-item-icon';
@@ -105,13 +141,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       const label = document.createElement('span');
       label.className = 'os-dock-item-label';
       label.textContent = app.title;
-      btn.append(icon, label);
-      if (pinned) {
-        const pin = document.createElement('x-icon');
-        pin.className = 'os-dock-pin-mark';
-        pin.textContent = 'push_pin';
-        btn.appendChild(pin);
-      }
+      const pin = document.createElement('x-icon');
+      pin.className = 'os-dock-pin-mark';
+      pin.textContent = 'push_pin';
+      btn.append(icon, label, pin);
       btn.addEventListener('click', () => {
         void host.shell.openApp(app.id).then((ok) => {
           if (!ok) host.toast(`Could not open ${app.title}.`, 'error');
@@ -119,6 +152,63 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       });
       itemsHost.appendChild(btn);
     }
+    renderMore();
+  };
+
+  const renderMore = (): void => {
+    if (!moreBtn || !morePanel) return;
+    const unpinned = orderedApps().filter((entry) => !entry.pinned).map((entry) => entry.app);
+    moreBtn.hidden = unpinned.length === 0;
+    const activeInMore = !!activeApp && unpinned.some((app) => app.id === activeApp?.id);
+    moreBtn.classList.toggle('is-active', activeInMore);
+    if (activeInMore) moreBtn.setAttribute('aria-current', 'page');
+    else moreBtn.removeAttribute('aria-current');
+    moreBtn.setAttribute('aria-label', unpinned.length ? `More applications (${unpinned.length})` : 'More applications');
+    morePanel.replaceChildren();
+    if (!unpinned.length) closeMore();
+    for (const app of unpinned) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `os-dock-more-item${activeApp?.id === app.id ? ' is-active' : ''}`;
+      item.dataset.appId = app.id;
+      item.title = app.title;
+      if (activeApp?.id === app.id) item.setAttribute('aria-current', 'page');
+      const icon = document.createElement('x-icon');
+      icon.className = 'os-dock-more-icon';
+      icon.textContent = app.icon || 'apps';
+      const copy = document.createElement('span');
+      copy.className = 'os-dock-more-copy';
+      const title = document.createElement('span');
+      title.className = 'os-dock-more-title';
+      title.textContent = app.title;
+      copy.appendChild(title);
+      if (app.description) {
+        const desc = document.createElement('span');
+        desc.className = 'os-dock-more-desc';
+        desc.textContent = app.description;
+        copy.appendChild(desc);
+      }
+      item.append(icon, copy);
+      item.addEventListener('click', () => {
+        closeMore();
+        void host.shell.openApp(app.id).then((ok) => {
+          if (!ok) host.toast(`Could not open ${app.title}.`, 'error');
+        });
+      });
+      morePanel.appendChild(item);
+    }
+  };
+
+  const closeMore = (): void => {
+    if (morePanel) morePanel.hidden = true;
+    moreBtn?.setAttribute('aria-expanded', 'false');
+  };
+  const openMore = (): void => {
+    if (!morePanel || !moreBtn || moreBtn.hidden) return;
+    closeCustomize();
+    renderMore();
+    morePanel.hidden = false;
+    moreBtn.setAttribute('aria-expanded', 'true');
   };
 
   const renderCustomize = (): void => {
@@ -143,8 +233,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
     const list = document.createElement('div');
     list.className = 'os-dock-customize-list';
-    for (const app of apps) {
-      const pinned = prefs.pins.includes(app.id);
+    const note = document.createElement('p');
+    note.className = 'os-dock-customize-note';
+    note.textContent = 'Pinned apps sit in the Dock. Everything else stays under More apps and in Dock search.';
+    customizePanel.appendChild(note);
+    for (const { app, pinned } of orderedApps()) {
       const row = document.createElement('div');
       row.className = 'os-dock-customize-row';
       const name = document.createElement('span');
@@ -157,6 +250,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         up.className = 'os-dock-customize-btn';
         up.textContent = '↑';
         up.title = `Move ${app.title} up`;
+        up.setAttribute('aria-label', `Move ${app.title} up`);
         up.disabled = prefs.pins.indexOf(app.id) <= 0;
         up.addEventListener('click', () => { void movePin(app.id, -1); });
         const down = document.createElement('button');
@@ -164,6 +258,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         down.className = 'os-dock-customize-btn';
         down.textContent = '↓';
         down.title = `Move ${app.title} down`;
+        down.setAttribute('aria-label', `Move ${app.title} down`);
         down.disabled = prefs.pins.indexOf(app.id) >= prefs.pins.length - 1;
         down.addEventListener('click', () => { void movePin(app.id, 1); });
         row.append(up, down);
@@ -172,6 +267,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       toggle.type = 'button';
       toggle.className = `os-dock-customize-btn${pinned ? ' is-pinned' : ''}`;
       toggle.textContent = pinned ? 'Unpin' : 'Pin';
+      toggle.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+      toggle.setAttribute('aria-label', `${pinned ? 'Unpin' : 'Pin'} ${app.title}`);
       toggle.addEventListener('click', () => { void togglePin(app.id); });
       row.appendChild(toggle);
       list.appendChild(row);
@@ -182,8 +279,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   const togglePin = async (id: string): Promise<void> => {
     if (prefsBlocked) { renderCustomize(); return; }
     if (prefs.pins.includes(id)) prefs.pins = prefs.pins.filter((x) => x !== id);
-    else prefs.pins.push(id);
-    prefs = { version: 1, pins: prefs.pins };
+    else prefs.pins = [...prefs.pins, id];
+    prefs = { version: 2, pins: prefs.pins };
     if (await savePrefs()) { renderItems(); renderCustomize(); }
   };
 
@@ -194,12 +291,13 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (i < 0 || j < 0 || j >= prefs.pins.length) return;
     const next = [...prefs.pins];
     [next[i], next[j]] = [next[j], next[i]];
-    prefs = { version: 1, pins: next };
+    prefs = { version: 2, pins: next };
     if (await savePrefs()) { renderItems(); renderCustomize(); }
   };
 
   const openCustomize = (): void => {
     if (!customizePanel) return;
+    closeMore();
     renderCustomize();
     customizePanel.hidden = false;
     customizeBtn?.setAttribute('aria-expanded', 'true');
@@ -284,6 +382,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
   const runResults = async (item: SearchResult): Promise<void> => {
     clearSearch();
+    closeMore();
     closeCustomize();
     if (item.kind === 'app') {
       const ok = await host.shell.openApp(item.app.id);
@@ -306,7 +405,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   };
 
   const onSearchKey = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Escape') { ev.preventDefault(); clearSearch(); closeCustomize(); return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); clearSearch(); closeMore(); closeCustomize(); return; }
     if (!results.length) return;
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
@@ -334,6 +433,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       commands = nextCommands;
       renderItems();
       if (customizePanel && !customizePanel.hidden) renderCustomize();
+      if (morePanel && !morePanel.hidden) renderMore();
       if (input?.value) onSearchInput();
     } catch { /* signed out or offline */ }
   };
@@ -341,8 +441,15 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   const onOutside = (ev: PointerEvent): void => {
     const target = ev.target as Element | null;
     if (!target || !root) return;
+    if (morePanel && !morePanel.hidden && !target.closest('.os-dock-more-panel, .os-dock-more-toggle')) closeMore();
     if (customizePanel && !customizePanel.hidden && !target.closest('.os-dock-customize-panel, .os-dock-customize-toggle')) closeCustomize();
     if (resultsHost && !resultsHost.hidden && !target.closest('.os-dock-search, .os-dock-results')) resultsHost.hidden = true;
+  };
+
+  const onDocKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Escape') return;
+    if (morePanel && !morePanel.hidden) { ev.preventDefault(); closeMore(); moreBtn?.focus(); return; }
+    if (customizePanel && !customizePanel.hidden) { ev.preventDefault(); closeCustomize(); customizeBtn?.focus(); }
   };
 
   return {
@@ -353,6 +460,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       input = el.querySelector<HTMLInputElement>('.os-dock-search-input');
       clearBtn = el.querySelector<HTMLButtonElement>('.os-dock-search-clear');
       resultsHost = el.querySelector<HTMLElement>('.os-dock-results');
+      moreBtn = el.querySelector<HTMLButtonElement>('.os-dock-more-toggle');
+      morePanel = el.querySelector<HTMLElement>('.os-dock-more-panel');
       customizeBtn = el.querySelector<HTMLButtonElement>('.os-dock-customize-toggle');
       customizePanel = el.querySelector<HTMLElement>('.os-dock-customize-panel');
       await loadPrefs();
@@ -362,11 +471,16 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       input?.addEventListener('focus', () => { if (input?.value) renderResults(); });
       input?.addEventListener('keydown', onSearchKey);
       clearBtn?.addEventListener('click', () => { clearSearch(); input?.focus(); });
+      moreBtn?.addEventListener('click', () => {
+        if (morePanel && !morePanel.hidden) closeMore();
+        else openMore();
+      });
       customizeBtn?.addEventListener('click', () => {
         if (customizePanel && !customizePanel.hidden) closeCustomize();
         else openCustomize();
       });
       document.addEventListener('pointerdown', onOutside);
+      document.addEventListener('keydown', onDocKey);
       window.addEventListener('focus', refresh);
       window.addEventListener('ca:shell-registry-changed', refresh);
       await refresh();
@@ -377,6 +491,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       unsubscribeActive?.();
       unsubscribeActive = null;
       document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('keydown', onDocKey);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('ca:shell-registry-changed', refresh);
       root = null;
@@ -384,6 +499,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       input = null;
       clearBtn = null;
       resultsHost = null;
+      moreBtn = null;
+      morePanel = null;
       customizeBtn = null;
       customizePanel = null;
     },
