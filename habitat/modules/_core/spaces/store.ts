@@ -177,7 +177,15 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   }
 
   function updateHash(): void {
-    if (!current) return;
+    if (overviewOpen) {
+      const want = '#/m/_core/spaces?overview=1';
+      if (location.hash !== want) history.replaceState(null, '', want);
+      return;
+    }
+    if (!current) {
+      if (location.hash.startsWith('#/m/_core/spaces?')) history.replaceState(null, '', '#/m/_core/spaces');
+      return;
+    }
     const params = new URLSearchParams();
     params.set('space', current.id);
     if (current.focused) params.set('surface', current.focused);
@@ -959,6 +967,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     renderToolbar();
   }
 
+  function setOverview(open: boolean): void {
+    overviewOpen = open;
+    updateHash();
+    renderOverview();
+  }
+
   function renderOverview(): void {
     if (!overviewLayer) return;
     overviewLayer.hidden = !overviewOpen;
@@ -973,7 +987,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const close = document.createElement('button');
     close.type = 'button'; close.className = 'spaces-toolbar-btn'; close.title = 'Close overview';
     close.appendChild(iconEl('close'));
-    close.addEventListener('click', () => { overviewOpen = false; renderOverview(); });
+    close.addEventListener('click', () => setOverview(false));
     head.append(h, close);
     const grid = document.createElement('div');
     grid.className = 'spaces-overview-grid';
@@ -1289,8 +1303,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
   };
   const onHashChange = (): void => {
+    const wantsOverview = /[?&]overview=1/.test(location.hash);
+    if (wantsOverview) { overviewOpen = true; renderOverview(); }
+    else if (overviewOpen) { overviewOpen = false; renderOverview(); }
     const id = routeSpaceId();
-    if (!id) return;
+    if (!id) { if (wantsOverview) renderOverview(); return; }
     if (id !== current?.id) void openSpace(id);
     else {
       const wantedSurface = routeParam('surface');
@@ -1300,7 +1317,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       if ((surfaceValid && current.focused !== wantedSurface) || (modeValid && current.mode !== wantedMode)) {
         void applyDeepLink(current).then((next) => { current = next; updateShellContext(next.focused ?? null); renderMode(); });
       }
-      if (/[?&]overview=1/.test(location.hash)) { overviewOpen = true; renderOverview(); }
+      if (wantsOverview) renderOverview();
     }
   };
   const onResize = (): void => {
@@ -1387,8 +1404,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       addBtn?.addEventListener('click', () => { void openSurfacePicker(); });
       const overviewToggle = el.querySelector('[data-role="overview-toggle"]') as HTMLButtonElement | null;
       overviewToggle?.addEventListener('click', () => {
-        overviewOpen = !overviewOpen;
-        void refreshSpacesList().then(() => renderOverview());
+        setOverview(!overviewOpen);
+        if (overviewOpen) void refreshSpacesList().then(() => renderOverview());
       });
 
       const loading = document.createElement('div');

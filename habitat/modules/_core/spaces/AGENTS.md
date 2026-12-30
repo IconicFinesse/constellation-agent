@@ -65,9 +65,10 @@ owned by the backend's SpacesStore); this module is their window.
   typed context and still injects Space instructions once in the existing
   context order. Workspace switching is Alt/Cmd+1–9, previous/next Space,
   and the Spaces overview (`?overview=1`) reached from the Menu Bar
-  command `_core/topbar:open-spaces-overview`; Desktop is listed as
-  protected with no delete action. No floating-window implementation or
-  persistence exists.
+  command `_core/topbar:open-spaces-overview` (`?overview=1` is canonical
+  and kept in the hash across reload; closing restores the Space
+  URL); Desktop is listed as protected with no delete action. No
+  floating-window implementation or persistence exists.
 - **0.109.0:** the space header no longer reaches into the Menu Bar DOM.
   `header.ts` calls `host.shell.setSpaceOpen(true/false)`; the Menu Bar
   subscribes through `host.shell.onSpaceOpen()` and owns `.space-open`
