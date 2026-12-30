@@ -1,0 +1,11 @@
+<div class="my-module-settings">
+  <p class="my-module-settings-intro">This pane is declared in My Module’s <code>module.yaml</code>. Settings mounted it; the field below saves the shared note through <code>host.storage</code> under this module’s own KV namespace.</p>
+  <label class="my-module-field" for="mm-settings-note">
+    <span>Shared note</span>
+    <input id="mm-settings-note" class="my-module-input" type="text" maxlength="240" autocomplete="off" placeholder="Type a note and save it" disabled>
+  </label>
+  <div class="my-module-actions">
+    <button type="button" id="mm-settings-save" class="secondary-button" disabled>Save note</button>
+    <span id="mm-settings-status" class="muted" role="status"></span>
+  </div>
+</div>

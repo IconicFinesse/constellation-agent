@@ -17,7 +17,11 @@ Your server half runs inside the backend process, but it reaches the world
 and at load: you may import `ca:broker` (types) and your own module's files
 (relative imports). Anything else — Node builtins included — is refused,
 and the refusal is recorded in the module index as the module's load error.
-This is not a suggestion; the loader enforces it.
+This is not a suggestion; the loader enforces it. Common refusals read
+`module imports are restricted: '<spec>' is not available to modules ...`
+(compile time) or `... is not available to server halves (broker + own
+files only)` (load time), and an import escaping the module's own files is
+refused too.
 
 ## Tools
 
@@ -63,9 +67,9 @@ Hooks let a module shape turns without owning them. Points:
   message, after the stable prefix — hooks never rewrite the prefix).
   Return nothing to observe only.
 - `dispatch:pre` — fires before each tool dispatch. Observe-only: you get
-  `{ name, args }`; you cannot veto (the gate is the only veto).
+  `{ tool, args }`; you cannot veto (the gate is the only veto).
 - `dispatch:post` — fires after each dispatch with
-  `{ name, args, status, resultText }`. Return a string to append a note to
+  `{ tool, args, status, resultText }`. Return a string to append a note to
   the tool result the model reads.
 
 ```ts
@@ -80,6 +84,21 @@ if your hook shaped a turn, the record says so. A throwing hook is isolated:
 the turn continues, flagged. Design hooks to be cheap and total (handle
 your own empty states); a hook that throws every turn is noise in the
 record forever.
+
+## Shell contributions are not a server-half power
+
+Tools, hooks, and confined storage are the backend capability a server half
+owns. The OS shell surfaces — app/launcher entry, Settings panes, widgets,
+commands, menus, status entries, and context providers — are declared in
+`module.yaml` and published from the window store through `host.shell`
+(see SKILL.md and the module contract). A server half gains no shell
+privilege, no extra import, and no access to another module's storage.
+The **Service** authoring preset scaffolds a server-half-first module; the
+**Composite** preset combines server behavior with shell contributions.
+`module_scaffold` asks **What are you making?**, and Presentation &
+Integration edits for a private module only flip presentation booleans in
+its manifest (never create or remove server declarations); server-side
+declarations still obey manifest validation.
 
 ## What you never get
 

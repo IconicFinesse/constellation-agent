@@ -1,0 +1,15 @@
+# Extension preset: an application that opens its own seam and contributes
+# an HTML fragment to another module's seam. The reference module opens the
+# standing reference-notes seam; the fragment lives at
+# ext/html/reference-notes/note.html.
+title: My Module
+description: An application that opens a seam and contributes to another module's seam
+icon: "◆"
+view: view.html
+store: store.ts
+seams:
+  - my-module-footer
+shell:
+  version: 1
+  app: true
+  launcher: true

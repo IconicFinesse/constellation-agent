@@ -1,0 +1,83 @@
+# Composite preset: app + Settings pane + Desktop widget + menu command +
+# context provider + safe starter tool. All surfaces share state through
+# the brokered APIs: the Settings note is module KV 'settings-note', and
+# the server tool increments module storage 'pings' read via moduleStorage().
+title: My Module
+description: A composite app sharing state across Settings, widget, and tools
+icon: "◆"
+view: view.html
+store: store.ts
+server: server.ts
+seams:
+  - my-module-footer
+tools:
+  - name: my_module_ping
+    description: Answer with a stored counter, to prove the composite wiring
+    reach: storage
+    gate: safe
+    parameters: {"type":"object","properties":{}}
+widgets:
+  - id: card
+    title: My Module
+    description: A configurable widget sharing state with the My Module app.
+    icon: "◆"
+    spans: [1, 2]
+    multiple: true
+    config:
+      - key: label
+        label: Label
+        type: text
+        default: My Module
+        placeholder: "Widget heading"
+        description: Shown as the widget heading.
+      - key: note
+        label: Note
+        type: textarea
+        default: A quick note from My Module.
+        placeholder: "Your note"
+        description: Shown beneath the heading.
+shell:
+  version: 1
+  app: true
+  launcher: true
+  commands:
+    - id: open
+      title: Open My Module
+      description: Open the My Module app
+      icon: open_in_new
+      category: My Module
+      order: 10
+      keywords: ["my-module", "composite"]
+      action:
+        kind: route
+        route: "#/m/brauk/my-module"
+    - id: settings
+      title: My Module Settings
+      description: Open the My Module Settings pane
+      icon: settings
+      category: My Module
+      order: 20
+      keywords: ["my-module", "settings"]
+      action:
+        kind: route
+        route: "#/m/_core/settings?page=brauk%2Fmy-module%3Amy-module"
+  menus:
+    - id: my-module
+      title: My Module
+      order: 10
+      commands: ["open", "settings"]
+  context:
+    - id: my-module
+      title: My Module context
+      description: Concise summary of the composite app and its permitted actions.
+      commands: ["open", "settings"]
+  settings:
+    - id: my-module
+      title: My Module pane
+      description: Save the shared note read by the app and widget.
+      icon: tune
+      category: Modules
+      order: 50
+      keywords: ["my-module", "settings"]
+      view: settings-pane.html
+      store: settings-pane.ts

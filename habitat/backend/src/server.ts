@@ -16,6 +16,7 @@ import { CORE_COMMANDS, commandForChat } from './commands';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace, validateSpaceYamlSchema } from './spaces';
 import { readLayout, writeLayout, tileRegistry, applicationRegistry, starterLayout, setTileRegistrySource, setApplicationRegistrySource } from './dashboard';
 import { setScaffoldHost } from './scaffold';
+import { readPresentation, updatePresentation, setPresentationHost, PresentationError } from './presentation';
 import { seedLayerRail, buildDoxContext } from './dox';
 import { listFiles, readFileText, listDirConfined, readTextConfined, writeTextConfined, deleteConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root, readBinaryLayered, getL0Root } from './files';
 import { imageMimeForPath, dedicatedVisionConfigured, dedicatedVisionContextWindow, VISION_DEFAULT_CONTEXT_WINDOW } from './vision';
@@ -224,6 +225,7 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
   setTileRegistrySource(() => tileRegistry(host.listModules()));
   setApplicationRegistrySource(() => applicationRegistry(host.listModules()));
   setScaffoldHost(host);
+  setPresentationHost(host);
   void host.scan().catch((e) => console.error('module scan failed:', e));
   let watcher: fs.FSWatcher | null = null;
   let watchTimer: NodeJS.Timeout | null = null;
@@ -310,6 +312,42 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
         if (url.pathname === '/api/admin/modules/rescan' && req.method === 'POST') {
           const modules = await host.scan();
           return json(200, { ok: true, modules });
+        }
+        // Constellation OS Item 6: non-destructive Presentation & Integration
+        // editing for private L2 modules. The segments are decoded and
+        // validated by presentation.ts (safe identifiers, never `_core`, no
+        // traversal); only presentation booleans in module.yaml change.
+        const modulePresentationMatch = /^\/api\/admin\/modules\/([^/]+)\/([^/]+)\/presentation$/.exec(url.pathname);
+        if (modulePresentationMatch && (req.method === 'GET' || req.method === 'POST')) {
+          let author: string;
+          let name: string;
+          try {
+            author = decodeURIComponent(modulePresentationMatch[1]);
+            name = decodeURIComponent(modulePresentationMatch[2]);
+          } catch {
+            return json(400, { ok: false, error: 'invalid module path encoding' });
+          }
+          try {
+            if (req.method === 'GET') {
+              return json(200, { ok: true, ...readPresentation(dataDir, author, name) });
+            }
+            let patch: unknown;
+            try {
+              patch = JSON.parse(await readBody(req));
+            } catch {
+              return json(400, { ok: false, error: 'body must be valid JSON' });
+            }
+            const updated = await updatePresentation(dataDir, author, name, patch);
+            return json(200, {
+              ok: true,
+              ...updated.presentation,
+              module: updated.module,
+              loaded: updated.module?.status === 'loaded',
+            });
+          } catch (err) {
+            if (err instanceof PresentationError) return json(err.status, { ok: false, error: err.message });
+            return json(500, { ok: false, error: err instanceof Error ? err.message : 'presentation request failed' });
+          }
         }
         // Fidelity Step 6: remove a writable-layer module (v1 admin's
         // Remove action). Admin hands only — the segments are single

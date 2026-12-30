@@ -38,6 +38,25 @@ Use `system_reset` to restore one shipped module from the last accepted
 release. The old work remains a commit. Product work is real git commits
 suitable for normal branches and PRs.
 
+## Presentation & Integration
+
+Private L2 modules (`modules/<author>/<name>/`, author never `_core`) can
+have their presentation flags edited non-destructively from Admin →
+Modules → **Presentation & Integration** (or the admin presentation
+routes in *Server API*). The editable fields are exactly `shell.app`
+(boolean), `shell.launcher` (boolean), and the `visible` / `enabled`
+booleans of already-declared `shell.commands[]` entries. No other field
+may change: the candidate manifest is validated with the loader's own
+validator before an atomic temp-file + rename write of `module.yaml`
+only; source files, declarations, tools, widgets, settings panes,
+commands, and private module data are never added, removed, or touched.
+Each edit is a versioned private-layer commit (`module presentation
+edited`) and triggers a module rescan. Unknown fields, unknown command
+ids, non-boolean values, invalid/traversal names, and missing manifests
+are refused. Shipped `_core` modules are product source and use the gated
+`system_edit` path (Admin → System) instead; the presentation routes
+return 403 for them.
+
 ## GitHub and host imports
 
 GitHub is the official top-level source of the product, controlled by

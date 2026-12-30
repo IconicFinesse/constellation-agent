@@ -6,6 +6,13 @@
     what it finds — the view is a projection of the record, never a copy.
   </p>
   <p id="ref-line" class="muted">Store has not run yet.</p>
+  <div class="reference-shared">
+    <h3>Shared state</h3>
+    <p class="muted">The Settings pane, this app, and the Desktop widget read the same module state through the brokered API.</p>
+    <p id="ref-note" class="reference-note">Reading the Settings note…</p>
+    <p id="ref-pings" class="reference-pings muted">Reading the reference_ping counter…</p>
+    <button type="button" id="ref-refresh" class="reference-button">Refresh shared state</button>
+  </div>
   <h3>Notes from other modules</h3>
   <p class="muted">The seam below is open to every module's contributions:</p>
   <x-extension seam="reference-notes"></x-extension>

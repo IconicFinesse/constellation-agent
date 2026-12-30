@@ -39,6 +39,11 @@ function relTime(ts: number): string {
 interface Health { ok: boolean; image: string; phase: number; phaseLabel?: string; step: number; authConfigured: boolean }
 interface Provider { configured: boolean; host: string; model: string }
 interface ModInfo { id: string; author: string; name: string; title: string; status: string; layers: string[]; loadError: string | null; warnings: string[]; tools: { name: string; handled: boolean }[]; hooks: string[] }
+interface PresentationInfo {
+  id: string; title: string; app: boolean; launcher: boolean; editable: boolean;
+  commands: { id: string; title: string; visible: boolean; enabled: boolean }[];
+  note?: string;
+}
 interface SystemStatus { available: boolean; version: string; recovery: boolean; seededCommit: string | null; liveCommit: string | null; targetCommit: string | null; state: string; action?: string; message: string | null; localCommits: number; changedPaths: string[]; releaseChangedPaths: string[] }
 interface ChatMsg { role: string; content: string; tool_calls?: { function: { name: string } }[] }
 interface TrailRecord { turnId: string; sessionId: string; state: string; startedTs: number; endedTs: number | null; outcome: string | null; model: string; iterations: number; prefixDigest: string; tokens?: number | null; steps: { kind: string; tool?: string; status?: string; module?: string; hook?: string }[] }
@@ -230,7 +235,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         (a === 'all' || m.layers.includes(a)) &&
         (!q || m.id.toLowerCase().includes(q) || m.title.toLowerCase().includes(q)));
       if (!visible.length) list.appendChild(h('p', 'muted', modules.length ? 'No modules match.' : 'No modules discovered.'));
-      for (const m of visible) list.appendChild(moduleCard(m));
+      for (const m of visible) list.appendChild(moduleCard(m, () => { void load(false); }));
     };
     const load = async (rescan: boolean): Promise<void> => {
       try {
@@ -250,7 +255,96 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     await load(false);
   }
 
-  function moduleCard(m: ModInfo): El {
+  function renderPresentationForm(panel: El, info: PresentationInfo, url: string, onClose: () => void, onChanged: () => void): void {
+    panel.replaceChildren();
+    const head = h('div', 'admin-presentation-head');
+    head.append(h('strong', '', 'Presentation & Integration'), h('span', 'muted', info.id));
+    panel.appendChild(head);
+    panel.appendChild(h('p', 'admin-presentation-note muted', 'Only presentation flags in module.yaml change. Source, declarations, tools, widgets, settings panes, commands, and private module data are untouched. Each save is a versioned private-layer commit.'));
+    if (info.note) panel.appendChild(h('p', 'admin-presentation-note muted', info.note));
+
+    const form = h('div', 'admin-presentation-form');
+    const flags = h('div', 'admin-presentation-fields');
+    const appLabel = h('label', 'admin-check') as HTMLLabelElement;
+    const appInput = document.createElement('input');
+    appInput.type = 'checkbox';
+    appInput.checked = info.app;
+    appLabel.append(appInput, h('span', '', 'Application (shell.app)'));
+    const launcherLabel = h('label', 'admin-check') as HTMLLabelElement;
+    const launcherInput = document.createElement('input');
+    launcherInput.type = 'checkbox';
+    launcherInput.checked = info.launcher;
+    launcherLabel.append(launcherInput, h('span', '', 'Launcher entry (shell.launcher)'));
+    flags.append(appLabel, launcherLabel);
+    form.appendChild(flags);
+
+    const commandInputs: { id: string; visible: HTMLInputElement; enabled: HTMLInputElement }[] = [];
+    const commands = info.commands ?? [];
+    if (commands.length) {
+      form.appendChild(h('h4', 'admin-presentation-subhead', 'Declared commands'));
+      for (const cmd of commands) {
+        const rowEl = h('div', 'admin-presentation-cmd');
+        rowEl.appendChild(h('span', 'admin-presentation-cmd-title', `${cmd.title} (${cmd.id})`));
+        const visibleLabel = h('label', 'admin-check') as HTMLLabelElement;
+        const visibleInput = document.createElement('input');
+        visibleInput.type = 'checkbox';
+        visibleInput.checked = cmd.visible;
+        visibleLabel.append(visibleInput, h('span', '', 'Visible'));
+        const enabledLabel = h('label', 'admin-check') as HTMLLabelElement;
+        const enabledInput = document.createElement('input');
+        enabledInput.type = 'checkbox';
+        enabledInput.checked = cmd.enabled;
+        enabledLabel.append(enabledInput, h('span', '', 'Enabled'));
+        rowEl.append(visibleLabel, enabledLabel);
+        form.appendChild(rowEl);
+        commandInputs.push({ id: cmd.id, visible: visibleInput, enabled: enabledInput });
+      }
+    }
+    panel.appendChild(form);
+
+    const errorEl = h('p', 'admin-err admin-presentation-error');
+    errorEl.setAttribute('role', 'alert');
+    errorEl.hidden = true;
+    panel.appendChild(errorEl);
+    const setError = (message: string): void => {
+      errorEl.textContent = message;
+      errorEl.hidden = !message;
+    };
+
+    const actions = h('div', 'admin-presentation-actions');
+    const save = h('button', 'admin-btn', 'Save presentation') as HTMLButtonElement;
+    const cancel = h('button', 'admin-btn', 'Cancel') as HTMLButtonElement;
+    save.addEventListener('click', () => {
+      setError('');
+      if (launcherInput.checked && !appInput.checked) {
+        setError('Launcher requires Application — turn Application on or Launcher off.');
+        return;
+      }
+      const commandsPatch: Record<string, { visible?: boolean; enabled?: boolean }> = {};
+      for (const c of commandInputs) commandsPatch[c.id] = { visible: c.visible.checked, enabled: c.enabled.checked };
+      const patch: { app: boolean; launcher: boolean; commands?: Record<string, { visible?: boolean; enabled?: boolean }> } = {
+        app: appInput.checked,
+        launcher: launcherInput.checked,
+      };
+      if (commandInputs.length) patch.commands = commandsPatch;
+      save.disabled = true;
+      void host.api.post<{ ok: boolean; loaded?: boolean }>(url, patch)
+        .then(() => {
+          host.toast('Presentation saved.', 'success');
+          window.dispatchEvent(new Event('ca:shell-registry-changed'));
+          onChanged();
+        })
+        .catch((err) => {
+          setError(`Save failed: ${err instanceof Error ? err.message : 'unknown'}`);
+          save.disabled = false;
+        });
+    });
+    cancel.addEventListener('click', onClose);
+    actions.append(save, cancel);
+    panel.appendChild(actions);
+  }
+
+  function moduleCard(m: ModInfo, onChanged: () => void): El {
     const box = h('div', 'admin-card admin-module');
     const head = h('div', 'admin-module-head');
     head.append(
@@ -284,8 +378,46 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (m.hooks.length) box.appendChild(row('hooks', m.hooks.join(', ')));
     // Actions: removal exists only for private L2 modules (v1's
     // canWrite rule); image modules explain themselves, disabled.
+    // Presentation & Integration editing is also private-only and
+    // non-destructive (OS Item 6); shipped modules point to System.
     const actions = h('div', 'admin-module-actions');
+    let presentationPanel: El | null = null;
     if (m.layers.includes('writable')) {
+      const presentationBtn = h('button', 'admin-btn', 'Presentation & Integration') as HTMLButtonElement;
+      presentationBtn.setAttribute('aria-expanded', 'false');
+      const panel = h('div', 'admin-presentation');
+      panel.id = `admin-presentation-${`${m.author}-${m.name}`.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+      panel.setAttribute('role', 'region');
+      panel.setAttribute('aria-label', `Presentation and Integration for ${m.id}`);
+      panel.hidden = true;
+      presentationBtn.setAttribute('aria-controls', panel.id);
+      const closePanel = (): void => {
+        panel.hidden = true;
+        presentationBtn.setAttribute('aria-expanded', 'false');
+      };
+      presentationBtn.addEventListener('click', () => {
+        if (!panel.hidden) {
+          closePanel();
+          return;
+        }
+        presentationBtn.setAttribute('aria-expanded', 'true');
+        panel.hidden = false;
+        panel.replaceChildren(h('p', 'muted', 'Loading presentation…'));
+        const url = `/api/admin/modules/${encodeURIComponent(m.author)}/${encodeURIComponent(m.name)}/presentation`;
+        void host.api.get<PresentationInfo>(url)
+          .then((info) => renderPresentationForm(panel, info, url, closePanel, onChanged))
+          .catch((err) => {
+            panel.replaceChildren(h('p', 'admin-err', `Presentation unavailable: ${err instanceof Error ? err.message : 'unknown'}`));
+          });
+      });
+      panel.addEventListener('keydown', (e) => {
+        if ((e as KeyboardEvent).key === 'Escape') {
+          closePanel();
+          presentationBtn.focus();
+        }
+      });
+      actions.appendChild(presentationBtn);
+      presentationPanel = panel;
       const remove = h('button', 'admin-btn danger', 'Remove') as HTMLButtonElement;
       remove.addEventListener('click', () => {
         actions.innerHTML = '';
@@ -309,8 +441,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       remove.disabled = true;
       remove.title = m.layers.includes('system') ? 'Product source — edit it or reset it from the System tab.' : 'Runtime fallback only — not removable here.';
       actions.appendChild(remove);
+      actions.appendChild(h('span', 'admin-module-note muted', m.author === '_core' || m.layers.includes('system')
+        ? 'Shipped module — edit presentation flags through Admin → System with gated system_edit.'
+        : 'Presentation editing applies to private L2 modules only.'));
     }
     box.appendChild(actions);
+    if (presentationPanel) box.appendChild(presentationPanel);
     return box;
   }
 

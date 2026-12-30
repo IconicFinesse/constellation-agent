@@ -47,6 +47,18 @@ runtime banner appears in explicit recovery), **Diagnostics** (v1's diagnostics 
   entries appear without reloading the page. Keep this event emission
   when editing the rescan path.
 
+- Presentation & Integration (0.113.0): private/writable module cards
+  offer a panel backed by `GET/POST
+  /api/admin/modules/:author/:name/presentation` that toggles only the
+  manifest presentation flags (`shell.app`, `shell.launcher`, and
+  `visible`/`enabled` on already-declared commands), validates before
+  writing, versions the private change through `module.yaml` only, and
+  leaves source files/module data untouched. Shipped `_core` modules
+  show a note pointing to Admin → System / gated `system_edit` instead;
+  the panel is inline, keyboard accessible (labels, aria-expanded on the
+  opener, focus-visible), and dispatches `ca:shell-registry-changed`
+  after a save.
+
 ## Rules for editors
 
 - All record content renders through `textContent`. Never innerHTML a

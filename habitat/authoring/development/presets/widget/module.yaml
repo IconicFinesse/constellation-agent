@@ -1,0 +1,32 @@
+# Widget preset: an application plus a Desktop widget with per-instance config.
+# The widget fragment lives at ext/widgets/card.html and mounts panel.ts
+# against the owner's brokered API with host.widget instance context.
+title: My Module
+description: An application with a configurable Desktop widget
+icon: "◆"
+view: view.html
+store: store.ts
+widgets:
+  - id: card
+    title: My Module
+    description: A configurable widget offered by My Module.
+    icon: "◆"
+    spans: [1, 2]
+    multiple: true
+    config:
+      - key: label
+        label: Label
+        type: text
+        default: My Module
+        placeholder: "Widget heading"
+        description: Shown as the widget heading.
+      - key: note
+        label: Note
+        type: textarea
+        default: A quick note from My Module.
+        placeholder: "Your note"
+        description: Shown beneath the heading.
+shell:
+  version: 1
+  app: true
+  launcher: true

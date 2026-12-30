@@ -4,6 +4,7 @@ import { getToken, setToken, getHealth, setBuildVersion, listSessions, setup, lo
 import { WindowHost, showToast } from './host.js';
 
 const app = document.getElementById('app') as HTMLDivElement;
+const skipLink = document.querySelector<HTMLAnchorElement>('.skip-to-main');
 
 function el(tag: string, cls: string, text?: string): HTMLElement {
   const e = document.createElement(tag);
@@ -15,6 +16,7 @@ function el(tag: string, cls: string, text?: string): HTMLElement {
 /* ---------------- sign-in (Step 1) ---------------- */
 
 async function renderSignIn(): Promise<void> {
+  if (skipLink) skipLink.hidden = true;
   app.innerHTML = '';
   const health = await getHealth().catch(() => null);
   const configured = health?.authConfigured ?? true;
@@ -128,11 +130,23 @@ async function renderShell(): Promise<void> {
   });
 
   const stage = el('main', 'router-stage');
+  stage.id = 'main-content';
+  stage.tabIndex = -1;
   const inner = el('div', 'router-stage-inner');
   const moduleStage = el('div', 'module-stage');
   inner.appendChild(moduleStage);
   stage.appendChild(inner);
   app.appendChild(stage);
+
+  // Skip link: jump straight into the active app's main region. preventDefault
+  // keeps the hash router untouched (hash links are routes in this shell).
+  if (skipLink) {
+    skipLink.hidden = false;
+    skipLink.onclick = (ev) => {
+      ev.preventDefault();
+      stage.focus();
+    };
+  }
 
   const moduleHost = new WindowHost(moduleStage as HTMLDivElement);
   moduleHost.setChromeElements(header as HTMLElement, dockHost as HTMLElement);

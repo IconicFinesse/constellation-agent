@@ -10,7 +10,7 @@
 
 .topbar-wordmark { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; background: transparent; border: none; border-radius: 8px; color: var(--color-text-primary); text-decoration: none; font-family: inherit; font-size: 14px; font-weight: 650; letter-spacing: .02em; white-space: nowrap; cursor: pointer; }
 .topbar-wordmark:hover { background: var(--os-hover-bg); }
-.topbar-wordmark:focus-visible, .topbar-apps-toggle:focus-visible, .topbar-menu-toggle:focus-visible, .topbar-command-item:focus-visible, .topbar-status-item:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
+.topbar-wordmark:focus-visible, .topbar-apps-toggle:focus-visible, .topbar-menu-toggle:focus-visible, .topbar-command-item:focus-visible, .topbar-status-item:focus-visible, .topbar-about-close:focus-visible, .topbar-holds:focus-visible, .topbar-logout:focus-visible, .topbar .frame-link:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .topbar-wordmark x-icon { font-size: 19px; color: var(--color-accent-primary); }
 .topbar-menu-caret { font-size: 16px; color: var(--color-text-secondary); }
 .topbar-root-menu, .topbar-app-menu { position: relative; }
@@ -23,7 +23,7 @@
 .topbar-command-item:hover:not(:disabled), .topbar-command-item:focus-visible { background: var(--os-hover-bg); outline: none; }
 .topbar-command-item:disabled { opacity: .45; cursor: not-allowed; }
 .topbar-command-shortcut { margin-left: auto; color: var(--color-text-tertiary); font-size: 11px; }
-.topbar-status { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; }
+.topbar-status { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; min-width: 0; }
 .topbar-status-item { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 1px solid var(--os-border); border-radius: 999px; padding: 2px 8px; color: var(--color-text-primary); font: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap; }
 button.topbar-status-item { cursor: pointer; }
 .topbar-status-item x-icon { font-size: 15px; }
@@ -50,7 +50,9 @@ button.topbar-status-item { cursor: pointer; }
 .topbar-apps-menu[hidden] { display: none; }
 .topbar-app-link { display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: 8px; color: var(--color-text-primary); text-decoration: none; }
 .topbar-app-link:hover, .topbar-app-link:focus-visible { background: rgba(54, 91, 139, 0.38); outline: none; }
-.topbar-app-link[aria-current="page"] { background: rgba(54, 91, 139, 0.24); }
+.topbar-app-link:focus-visible { box-shadow: var(--os-focus-ring); }
+.topbar-app-link[aria-current="page"] { background: rgba(54, 91, 139, 0.24); border-left: 2px solid var(--color-accent-primary); padding-left: 7px; }
+.topbar-app-link[aria-current="page"] .topbar-app-title { font-weight: 700; }
 .topbar-app-icon { flex: none; width: 24px; text-align: center; font-size: 19px; color: var(--color-accent-primary); }
 .topbar-app-copy { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .topbar-app-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -99,4 +101,16 @@ button.topbar-status-item { cursor: pointer; }
   .topbar-wordmark .topbar-menu-caret { display: inline; }
   .topbar-active-menus { overflow-x: auto; scrollbar-width: none; }
   .topbar-status-text { display: none; }
+}
+@media (max-width: 480px) {
+  .topbar { gap: 4px; padding-left: 6px; padding-right: 6px; overflow-x: auto; scrollbar-width: none; }
+  .topbar::-webkit-scrollbar { display: none; }
+  .topbar-wordmark, .topbar-apps-toggle { padding: 4px 6px; }
+  .topbar-menu-toggle { padding: 4px 6px; font-size: 12px; }
+  .topbar .bar-start { flex: 0 1 auto; min-width: 0; }
+  .topbar-status { gap: 3px; overflow: hidden; }
+  .topbar-status-item { padding: 2px 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topbar-menu-toggle, .topbar-apps-toggle, .topbar-wordmark, .topbar-command-item, .topbar-app-link, .topbar-about-close, .topbar-holds, .topbar-logout { transition: none !important; animation: none !important; }
 }

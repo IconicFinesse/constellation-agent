@@ -38,12 +38,12 @@ The canvas packs widgets into a four-column grid with dense flow. There are
 no horizontal scrollers; spans collapse responsively (2 columns at ≤900px,
 1 column at ≤560px).
 
-A widget whose module disappears renders as a named placeholder and its
-placement stays in the record. A widget whose fragment or store fails becomes
-a **named failed surface** (`Widget failed: <title> — <reason>`) and cannot
-break its siblings. Re-rendering retires stale panel stores first, so repeated
-move/resize/configure/open/close cycles leave no duplicate polling, listeners,
-or stores.
+A widget whose module disappears renders as a named placeholder (`Widget
+unavailable`) and its placement stays in the record. A widget whose fragment
+or store fails becomes a **named failed surface** (`Widget failed: <title>`
+with the reason beside it) and cannot break its siblings. Re-rendering retires
+stale panel stores first, so repeated move/resize/configure/open/close cycles
+leave no duplicate polling, listeners, or stores. Private modules can toggle their own presentation flags (`shell.app`, `shell.launcher`, declared-command `visible`/`enabled`) non-destructively in Admin → Modules; shipped widgets are changed in L1 through `system_edit`.
 
 ## The layout record (version 2)
 
@@ -78,8 +78,10 @@ active product starter into the private record as an ordinary versioned write.
 A legacy version-1 Dashboard record (`{version: 1, tiles: [...]}`) is migrated
 explicitly the first time it is read: instance ids, types, spans, hidden
 state and ordering are preserved exactly, and `shortcuts` starts empty. The
-migration is a versioned write, so Time Travel retains the prior v1 record.
-Records with a version newer than 2 are refused and left untouched.
+migration is a versioned write (`desktop migrate v1 -> v2`), so Time Travel
+retains the prior v1 record. Records with a version newer than 2 are refused
+and left untouched. See [Migration and Troubleshooting](docs/migration-and-troubleshooting.md)
+for the rollback path.
 
 ## Editing
 

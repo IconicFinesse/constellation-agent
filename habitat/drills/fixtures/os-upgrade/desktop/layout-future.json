@@ -1,0 +1,14 @@
+{
+  "version": 9,
+  "widgets": [
+    {
+      "instance": "future",
+      "type": "_core/reference:reference",
+      "span": 1
+    }
+  ],
+  "shortcuts": [],
+  "futureField": {
+    "keep": true
+  }
+}

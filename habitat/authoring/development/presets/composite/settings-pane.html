@@ -1,0 +1,12 @@
+<div class="my-module-settings">
+  <p class="my-module-settings-intro">This pane is declared in My Module’s <code>module.yaml</code>. The note it saves through <code>host.storage</code> is shown by both the My Module app and its Desktop widget.</p>
+  <label class="my-module-field" for="mm-settings-note">
+    <span>Shared note</span>
+    <input id="mm-settings-note" class="my-module-input" type="text" maxlength="240" autocomplete="off" placeholder="Type a note and save it" disabled>
+  </label>
+  <div class="my-module-actions">
+    <button type="button" id="mm-settings-save" class="secondary-button" disabled>Save note</button>
+    <span id="mm-settings-status" class="muted" role="status"></span>
+  </div>
+  <p id="mm-settings-pings" class="muted">Reading the module’s storage door…</p>
+</div>

@@ -23,8 +23,9 @@ description: How to verify a freshly written or updated module — index, compil
   description is the contract's working surface** — it is all of the
   skill that rides in every turn's catalog, so write it to be
   *matched*: say what task it covers and when to reach for it, in one
-  or two lines. A skill without a description is listed as broken
-  and is NOT catalogued.
+  or two lines. The catalog clips descriptions to 60 characters, so put
+  the matching words first. A skill without a description is listed as
+  broken and is NOT catalogued.
 - The body is the procedure itself: steps, exact checks, known
   failure shapes. Write it for a future you who remembers nothing.
 

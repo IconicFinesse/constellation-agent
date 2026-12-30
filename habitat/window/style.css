@@ -183,6 +183,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .space-backdrop-stars { animation: none; }
   .space-backdrop-trail, .space-backdrop-trail.is-active { animation: none; opacity: 0; }
+  .space-toast { animation: none !important; }
+  button, .skip-to-main, .shell-beside, .module-overlay, .module-overlay-head, .host-confirm-card { transition: none !important; animation: none !important; }
 }
 /* Shooting-star trails (Fidelity Pass Step 2; space-canvas.css values).
    main.ts spawns .space-backdrop-trail elements into the trails layer. */
@@ -205,10 +207,22 @@ body {
 }
 #app { position: relative; z-index: 1; }
 ::selection { background: var(--color-accent-primary-soft); }
-:focus-visible { outline: 2px solid rgba(148, 188, 255, 0.42); outline-offset: 2px; border-radius: 6px; }
+/* Skip link (OS Item 6): first focusable target in the document; main.ts
+   shows it only once the shell exists and moves focus to the active app's
+   main region without changing the hash route. */
+.skip-to-main { position: fixed; top: 8px; left: 8px; z-index: 2000; transform: translateY(-160%); padding: 0.55rem 0.9rem; border-radius: 10px; background: var(--os-surface-2); color: var(--color-text-primary); border: 1px solid var(--color-accent-primary); text-decoration: none; font-size: 13px; font-weight: 650; transition: transform var(--os-motion-fast); }
+.skip-to-main:focus { transform: translateY(0); }
+.skip-to-main[hidden] { display: none; }
+/* Focus visibility (OS Item 6): one ring token for every interactive control.
+   The shadowless-glass reset below would otherwise erase box-shadow rings, so
+   focus-visible and the two focus-within search shells re-enable the token. */
+:focus-visible { outline: 2px solid var(--color-accent-primary); outline-offset: 2px; border-radius: 6px; }
+:where(button, a, input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"], summary):focus-visible { outline: none; box-shadow: var(--os-focus-ring) !important; }
+.router-stage:focus, .router-stage:focus-visible { outline: none; box-shadow: none !important; }
 /* v1's shadowless-glass rule: depth comes from blur, borders and gradients,
    never painted shadows (visual/index.css, Fidelity Pass Step 2). */
 body :where(*, *::before, *::after) { box-shadow: none !important; text-shadow: none !important; }
+body :where(*):focus-visible, body :where(.os-dock-search, .settings-search):focus-within { box-shadow: var(--os-focus-ring) !important; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: rgba(168, 186, 219, 0.28); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(168, 186, 219, 0.42); border: 2px solid transparent; background-clip: padding-box; }
@@ -331,6 +345,15 @@ a { color: var(--color-accent-primary); }
   .msg.user { max-width: 96%; }
   .msg.assistant { max-width: 100%; }
 }
+@media (max-width: 480px) {
+  .router-stage-inner { padding-left: 12px; padding-right: 12px; }
+  .signin { margin: 8vh 12px; padding: 20px; }
+  .panel-title { gap: 8px; }
+  .hold-actions, .host-confirm-actions { flex-wrap: wrap; }
+  .key-form input { min-width: 0; width: 100%; }
+  .space-toast-stack { left: 0.5rem; right: 0.5rem; width: auto; }
+  .shell-beside { top: 44px; }
+}
 
 /* ==========================================================================
    THE VISUAL KIT (Phase 2B Step 3) — the shared surface module views are
@@ -340,8 +363,13 @@ a { color: var(--color-accent-primary); }
    than restating values. A module's own style.css loads globally after
    this file — prefix your selectors with your module's root class.
    ========================================================================== */
-.module-stage { min-width: 0; }
+.module-stage { min-width: 0; overflow-wrap: break-word; }
 .module-stage x-extension { display: block; }
+/* Shell resilience (OS Item 6): a module fragment with an over-wide child
+   must wrap or scroll inside its own surface, never widen the page. */
+.module-stage > * { min-width: 0; max-width: 100%; }
+.card, .panel-card { min-width: 0; overflow-wrap: anywhere; }
+.error-box, .panel-line, .host-confirm-message { overflow-wrap: anywhere; }
 
 /* The citizen mount (Fidelity Pass Step 3): a bare full-viewport root for
    a module that is a floating citizen, not a window (v1's onscreen agent).

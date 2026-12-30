@@ -1,0 +1,21 @@
+# Settings preset: an application plus a contributed Settings pane.
+# The pane and the app share a note through host.storage (module KV).
+title: My Module
+description: An application with its own contributed Settings pane
+icon: "◆"
+view: view.html
+store: store.ts
+shell:
+  version: 1
+  app: true
+  launcher: true
+  settings:
+    - id: my-module
+      title: My Module settings
+      description: Save a shared note for this module
+      icon: tune
+      category: Modules
+      order: 50
+      keywords: ["my-module", "note", "settings"]
+      view: settings-pane.html
+      store: settings-pane.ts

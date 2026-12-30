@@ -1,0 +1,19 @@
+title: "Legacy Lab"
+icon: "science"
+color: "#59f0a8"
+instructions: "Keep watch over the pre-OS Space."
+widget_order:
+  - notes
+  - clock
+  - links
+layout:
+  notes:
+    position: "2,1"
+    size: "6x3"
+  clock:
+    position: "8,1"
+    size: "4x3"
+    minimized: true
+  links:
+    position: "2,4"
+    size: "8x2"
