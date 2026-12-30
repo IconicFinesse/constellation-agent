@@ -89,7 +89,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       const owner = document.createElement('span');
       owner.className = 'settings-nav-owner';
       owner.textContent = page.ownerTitle;
-      copy.append(title, owner);
+      copy.append(title);
+      // The Settings host's own panes need no "Settings" subline — the whole
+      // section is Settings. Contributed panes keep their owner name unless it
+      // simply repeats the pane title (About Constellation Agent).
+      if (page.ownerId !== '_core/settings' && page.ownerTitle !== page.title) copy.append(owner);
       btn.append(icon, copy);
       btn.addEventListener('click', () => { void selectPage(page.fullId, true); });
       navHost.appendChild(btn);
@@ -112,7 +116,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     owner.textContent = page.ownerTitle;
     const category = document.createElement('span');
     category.textContent = page.category;
-    meta.append(owner, category);
+    if (page.ownerId !== '_core/settings' && page.ownerTitle !== page.title) meta.append(owner);
+    meta.append(category);
     copy.appendChild(title);
     copy.appendChild(meta);
     if (page.description) {

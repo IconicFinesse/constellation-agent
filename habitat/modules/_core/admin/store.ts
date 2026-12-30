@@ -139,7 +139,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     el.appendChild(info);
     const grid = h('div', 'admin-launch-grid');
     const cards: { icon?: string; avatar?: string; label: string; run: () => void }[] = [
-      { avatar: '/static/helmet.webp', label: 'Admin agent', run: () => route('#/m/_core/agent-page') },
+      { avatar: '/static/helmet.webp', label: 'Admin agent', run: () => route('#/m/_core/agent') },
       { icon: 'folder_open', label: 'Files', run: () => route('#/m/_core/file-explorer') },
       { icon: 'history', label: 'Time Travel', run: () => route('#/m/_core/time-travel') },
       { icon: 'package_2', label: 'Modules', run: () => show('Modules') },

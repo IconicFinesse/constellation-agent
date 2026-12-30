@@ -1,20 +1,38 @@
-/* The agent page (Fidelity Pass Step 3) — v1 _core/agent's character
-   page, adapted: the wave-float avatar, the info card, the repo link. */
-.agent-page-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
-.agent-page-card { display: flex; flex-direction: column; gap: 14px; }
-.agent-page-avatar-stage { display: flex; justify-content: center; padding: 10px 0 0; }
-.agent-page-avatar-image { width: 180px; height: 180px; object-fit: contain; animation: agent-page-avatar-float 12.4s ease-in-out infinite; }
+/* About Constellation Agent — Settings → Agent pane (0.118.0 ownership
+   decision). Static reference page; all selectors prefixed .agent-page-. */
+.agent-page { max-width: 58rem; }
+.agent-page-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 760px) { .agent-page-grid { grid-template-columns: minmax(0, 1fr); } }
+.agent-page-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px; background: rgba(7, 17, 31, 0.55); }
+.agent-page-hero { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.agent-page-avatar-stage { flex: none; display: flex; justify-content: center; }
+.agent-page-avatar-image { width: 112px; height: 112px; object-fit: contain; animation: agent-page-avatar-float 12.4s ease-in-out infinite; }
 @keyframes agent-page-avatar-float {
   0%, 100% { transform: translateY(0) rotate(-2deg); }
-  50% { transform: translateY(-10px) rotate(2deg); }
+  50% { transform: translateY(-6px) rotate(2deg); }
 }
 .agent-page-eyebrow { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .15em; color: var(--color-accent-primary); margin: 0; }
-.agent-page-info-copy h2, .agent-page-card-header h2 { margin: 4px 0 8px; font-size: 1.35rem; }
-.agent-page-info-copy p, .agent-page-card-header p { color: var(--color-text-secondary); line-height: 1.65; }
-.agent-page-highlights { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
-.agent-page-highlight h3 { margin: 0 0 3px; font-size: 0.95rem; }
+.agent-page-info-copy { min-width: 0; }
+.agent-page-info-copy h2, .agent-page-card-header h2 { margin: 4px 0 8px; font-size: 1.3rem; letter-spacing: -0.01em; }
+.agent-page-info-copy p, .agent-page-card-header p, .agent-page-card > p { color: var(--color-text-secondary); line-height: 1.6; margin: 0; }
+.agent-page-highlights { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
+.agent-page-highlight { border-left: 2px solid rgba(125, 227, 201, 0.4); padding-left: 10px; }
+.agent-page-highlight h3 { margin: 0 0 3px; font-size: 0.92rem; display: flex; align-items: center; gap: 6px; }
+.agent-page-highlight h3 x-icon { font-size: 16px; color: var(--color-accent-secondary); }
 .agent-page-highlight p { margin: 0; font-size: 0.9rem; }
 .agent-page-link-row, .agent-page-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.agent-page-link-row a, .agent-page-actions a { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
-.agent-page-note { color: var(--color-text-tertiary); font-size: 13px; line-height: 1.6; margin: 0; }
+.agent-page-btn { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 13px; border: 1px solid var(--color-border-soft); border-radius: 10px; background: var(--color-surface-2); color: var(--color-text-primary); text-decoration: none; font-size: 13px; line-height: 1; }
+.agent-page-btn x-icon { font-size: 17px; color: var(--color-accent-primary); }
+.agent-page-btn:hover { border-color: var(--color-ice); color: var(--color-ice); }
+.agent-page-btn:focus-visible { outline: 2px solid var(--color-accent-primary); outline-offset: 2px; }
+.agent-page-btn--primary { border-color: rgba(125, 227, 201, 0.45); color: var(--color-ice); }
+.agent-page-note { color: var(--color-text-tertiary); font-size: 12.5px; line-height: 1.6; margin: 0; }
+.agent-page-facts { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--color-border-soft); padding-top: 10px; margin-top: 2px; }
+.agent-page-fact { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; padding: 3px 0; }
+.agent-page-fact .k { color: var(--color-text-secondary); }
+.agent-page-fact span:last-child { color: var(--color-text-primary); }
+@media (max-width: 480px) {
+  .agent-page-hero { align-items: flex-start; }
+  .agent-page-avatar-image { width: 88px; height: 88px; }
+}
 @media (prefers-reduced-motion: reduce) { .agent-page-avatar-image { animation: none; } }

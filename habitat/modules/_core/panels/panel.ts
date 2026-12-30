@@ -27,13 +27,13 @@ interface PanelEntry {
 }
 
 const ENTRIES: PanelEntry[] = [
-  { author: '_core', name: 'agent-page', label: 'Agent', icon: 'smart_toy', color: '#94bcff', description: 'Basic information and personal prompt tuning for the agent.' },
+  { author: '_core', name: 'agent', label: 'Agent', icon: 'smart_toy', color: '#94bcff', description: 'Talk to the agent — the conversation, the citizen, and the active app context.' },
   { author: 'brauk', name: 'space-atlas', label: 'Constellation Atlas', icon: 'hub', color: '#59f0a8', description: 'A constellation map of every space you own.' },
   { author: '_core', name: 'admin', label: 'Diagnostics', icon: 'analytics', color: '#ffd08a', description: 'The engine turn log made legible — outcomes, stalls, holds and provider answers. (Admin → Diagnostics.)', suffix: '?tab=Diagnostics' },
   { author: '_core', name: 'file-explorer', label: 'Files', icon: 'folder_open', color: '#8bd7ff', description: 'Browse and edit app files.' },
   { author: 'brauk', name: 'memory-atlas', label: 'Memory Atlas', icon: 'psychology', color: '#79edd8', description: 'See and edit the plain-text memories your agent reads.' },
   { author: 'brauk', name: 'starforge', label: 'Starforge', icon: 'construction', color: '#ffb24d', description: 'A workshop of benches — one primed chat session per module project.' },
-  { author: 'brauk', name: 'starlog', label: 'Starlog', icon: 'sensors', color: '#59f0a8', description: "Your agent's model, memory load, and recent history at a glance." },
+  { author: 'brauk', name: 'starlog', label: 'Starlog', icon: 'monitoring', color: '#59f0a8', description: "Your agent's model, memory load, and recent history at a glance." },
   { author: '_core', name: 'time-travel', label: 'Time Travel', icon: 'history', color: '#79edd8', description: 'Undo settings, spaces, and custom development changes.' },
   { author: '_core', name: 'settings', label: 'User', icon: 'manage_accounts', color: '#ffd08a', description: 'Update your full name and sign-in password.' },
 ];

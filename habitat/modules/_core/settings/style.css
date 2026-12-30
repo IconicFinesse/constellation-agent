@@ -34,7 +34,7 @@
 .settings-btn { height: 34px; background: var(--color-surface-2); color: var(--color-text-primary); border: 1px solid var(--color-border-soft); border-radius: 10px; padding: 0 14px; cursor: pointer; font: inherit; display: inline-flex; align-items: center; }
 .settings-btn:hover:not(:disabled) { border-color: var(--color-ice); color: var(--color-ice); }
 .settings-btn:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
-.settings-btn:disabled { opacity: .45; cursor: not-allowed; }
+.settings-btn:disabled { opacity: .62; cursor: not-allowed; color: var(--color-text-secondary); border-color: var(--color-border-strong); }
 .settings-note { color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; }
 .settings-mismatch { color: #ff9eab; font-size: 12.5px; margin: 4px 0 0; }
 .settings-out { font-size: 13px; white-space: pre-wrap; margin: 8px 0 0; overflow-wrap: anywhere; }
@@ -76,7 +76,7 @@
 .settings-nav-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-nav-owner { font-size: 10.5px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-nav-empty { margin: 8px 6px; color: var(--color-text-secondary); font-size: 12px; line-height: 1.45; }
-.settings-content { min-width: 0; border: 1px solid var(--os-border); border-radius: var(--os-radius-md); background: rgba(12, 21, 36, 0.34); padding: var(--os-space-4); overflow-wrap: anywhere; }
+.settings-content { min-width: 0; border: 1px solid var(--os-border); border-radius: var(--os-radius-md); background: rgba(12, 21, 36, 0.46); padding: var(--os-space-4); overflow-wrap: anywhere; }
 .settings-content-head { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--os-border); margin-bottom: 14px; }
 .settings-page-icon { flex: none; width: 30px; text-align: center; font-size: 28px; color: var(--color-accent-primary); }
 .settings-page-heading { min-width: 0; flex: 1; }

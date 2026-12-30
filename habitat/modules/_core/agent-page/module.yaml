@@ -1,10 +1,17 @@
-title: Agent Page
-description: Who the agent is — v1's #/agent character page, ported
-icon: "✦"
+title: About Constellation Agent
+description: What Constellation Agent is — the habitat, live modules, and where identity and memory live.
+icon: smart_toy
 view: view.html
-surfaces:
-  - main
 shell:
   version: 1
-  app: true
+  app: false
   launcher: false
+  settings:
+    - id: about
+      title: About Constellation Agent
+      description: What CA is, how it changes live, and where identity and memory live.
+      icon: smart_toy
+      category: Agent
+      order: 10
+      keywords: ["about", "agent", "constellation", "character", "repo", "identity", "version"]
+      view: view.html
