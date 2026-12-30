@@ -1,14 +1,15 @@
-# Settings preset: an application plus a contributed Settings pane.
-# The pane and the app share a note through host.storage (module KV).
+# Settings preset: Settings-only by default — a contributed Settings pane
+# plus an internal example view (no app or launcher entry). Both share a
+# note through host.storage (module KV).
 title: My Module
-description: An application with its own contributed Settings pane
+description: A Settings pane with a shared note and an internal example view
 icon: "◆"
 view: view.html
 store: store.ts
 shell:
   version: 1
-  app: true
-  launcher: true
+  app: false
+  launcher: false
   settings:
     - id: my-module
       title: My Module settings

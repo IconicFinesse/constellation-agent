@@ -75,14 +75,16 @@ records by hand to simplify an upgrade.
 New modules start with `module_scaffold`, which asks **What are you
 making?** and scaffolds one of the six presets (application, settings,
 widget, extension, service, composite) from the L1 authoring kit. Private
-modules can then edit presentation booleans in **Admin → Modules →
-Presentation & Integration** (`shell.app`, `shell.launcher`, and
-`visible`/`enabled` flags of already-declared commands); source,
-declarations, tools, widgets, Settings panes, commands, and private data
-are untouched, each save is a versioned private commit, and shipped
-`_core` modules use gated `system_edit` instead. Presentation saves refuse
-shipped modules (403), unknown fields or command ids, and `launcher: true`
-with `app: false`; each accepted save is a versioned private commit.
+modules can then edit presentation flags and add capabilities in **Admin →
+Modules → Presentation & Integration** (`shell.app`, `shell.launcher`,
+`visible`/`enabled` flags of already-declared commands, plus non-destructive
+Add actions for Settings pane, widget, menu & command, and background
+service). Existing files, declarations, tools, widgets, Settings panes,
+commands, and private data are untouched, each add/edit is a versioned
+private commit, and shipped `_core` modules use gated `system_edit` instead.
+Presentation saves refuse shipped modules (403), unknown fields or command
+ids, and `launcher: true` with `app: false`; overwrite/conflict adds refuse
+with 409 and menu/command adds require a module view.
 Details and the preset table are in [Authoring Modules](docs/authoring.md)
 and `L1/authoring/development/SKILL.md`.
 

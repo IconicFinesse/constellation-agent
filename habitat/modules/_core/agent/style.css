@@ -45,7 +45,8 @@
 .live-text.message-markdown { white-space: normal; }
 
 .message-attachments { display: flex; flex-wrap: wrap; gap: 8px; }
-.chat-image { display: block; flex: 0 0 auto; max-width: min(420px, 100%); width: auto; max-height: 300px; height: auto; border-radius: 10px; border: 1px solid rgba(148, 188, 255, 0.25); cursor: zoom-in; }
+.chat-image { display: block; flex: 0 0 auto; max-width: min(420px, 100%); width: auto; max-height: 300px; height: auto; border-radius: 10px; border: 1px solid rgba(148, 188, 255, 0.25); cursor: zoom-in; transition: box-shadow 140ms ease; }
+.chat-image:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .tool-run-group .chat-image { margin-top: 6px; }
 .message-attachment { display: flex; align-items: center; gap: 8px; background: rgba(148, 188, 255, 0.14); border-radius: 10px; padding: 6px 10px; }
 .message-attachment x-icon { font-size: 18px; color: var(--color-accent-primary); }
@@ -313,7 +314,7 @@
 @media (prefers-reduced-motion: reduce) {
   .citizen-avatar, .citizen-bubble, .citizen-panel, .citizen-cluster { animation: none; }
   .execution-card.is-running .execution-status x-icon, .turn-progress-spin x-icon { animation: none; }
-  .agent-ctx-panel, .citizen-cluster, .assistant-message-actions, .execution-chev, .command-row, .send-btn, .composer-icon-btn, .agent-footer-btn { transition: none !important; animation: none !important; }
+  .agent-ctx-panel, .citizen-cluster, .assistant-message-actions, .execution-chev, .command-row, .send-btn, .composer-icon-btn, .agent-footer-btn, .chat-image { transition: none !important; animation: none !important; }
 }
 
 /* 0.91.0: the error box's Retry button (L1 fork) */

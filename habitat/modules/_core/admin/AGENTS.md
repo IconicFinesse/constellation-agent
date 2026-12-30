@@ -59,6 +59,20 @@ runtime banner appears in explicit recovery), **Diagnostics** (v1's diagnostics 
   opener, focus-visible), and dispatches `ca:shell-registry-changed`
   after a save.
 
+- Presentation & Integration polish (0.114.0): module cards now render
+  capability badges (App, Settings, Widgets, Commands, Context, Service)
+  from live `ModuleInfo`. The presentation panel adds an **Add capability**
+  section backed by `{ add: 'settings-pane' | 'widget' | 'command' |
+  'background' }` on the same route; adds generate only missing files
+  (`settings-pane.html`/`.ts`, `ext/widgets/card.html` + `panel.ts`,
+  `server.ts` + safe tool, or `open` command + `app` menu for a module with
+  a view), validate the candidate manifest before writing, refuse overwrites
+  (409), missing views (400), and shipped `_core` (403), version all new
+  files + `module.yaml`, rescan, and reopen the panel refreshed. Inline
+  `role="alert"` errors and disabled buttons with reason text cover
+  unavailable adds. Never delete or overwrite existing source/declarations
+  or private data from this panel.
+
 ## Rules for editors
 
 - All record content renders through `textContent`. Never innerHTML a

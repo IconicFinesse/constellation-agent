@@ -1,15 +1,22 @@
-# Extension preset: an application that opens its own seam and contributes
-# an HTML fragment to another module's seam. The reference module opens the
-# standing reference-notes seam; the fragment lives at
-# ext/html/reference-notes/note.html.
+# Extension preset: extension-only by default — no app, view, or store.
+# It contributes an HTML fragment to the reference module's standing
+# reference-notes seam (ext/html/reference-notes/note.html) and declares a
+# shell command that opens the Documentation app.
 title: My Module
-description: An application that opens a seam and contributes to another module's seam
+description: An extension-only module with a shell command and a seam contribution
 icon: "◆"
-view: view.html
-store: store.ts
-seams:
-  - my-module-footer
 shell:
   version: 1
-  app: true
-  launcher: true
+  app: false
+  launcher: false
+  commands:
+    - id: my-module-docs
+      title: Open My Module documentation
+      description: Open the Documentation app from My Module
+      icon: menu_book
+      category: My Module
+      order: 100
+      keywords: ["my-module", "documentation", "reference-notes"]
+      action:
+        kind: route
+        route: "#/m/_core/documentation"

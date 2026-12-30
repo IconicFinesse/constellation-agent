@@ -96,7 +96,7 @@ test('module_scaffold: template in, loaded module out; refusals are clean', asyn
   const host = new ModuleHost({ imageRoot, writableRoot: path.join(l1, 'modules'), dataDir: l1, cacheDir: path.join(l1, '.module-cache') });
   setScaffoldHost(host);
   try {
-    const out = await scaffoldModule(l1, { name: 'reading-list', title: 'Reading List' });
+    const out = await scaffoldModule(l1, { name: 'reading-list', title: 'Reading List', preset: 'application' });
     assert.match(out, /loaded/);
     const dir = path.join(l1, 'modules', 'brauk', 'reading-list');
     const yaml = fs.readFileSync(path.join(dir, 'module.yaml'), 'utf8');
@@ -111,7 +111,7 @@ test('module_scaffold: template in, loaded module out; refusals are clean', asyn
     // The creation is a versioned layer change.
     assert.ok(fs.existsSync(path.join(l1, '.git')), 'layer repo exists after scaffold');
 
-    await assert.rejects(() => scaffoldModule(l1, { name: 'reading-list' }), /already exists/);
+    await assert.rejects(() => scaffoldModule(l1, { name: 'reading-list', preset: 'application' }), /already exists/);
     await assert.rejects(() => scaffoldModule(l1, { name: 'Bad Name' }), /name invalid/);
     await assert.rejects(() => scaffoldModule(l1, { name: '../escape' }), /name invalid/);
   } finally {

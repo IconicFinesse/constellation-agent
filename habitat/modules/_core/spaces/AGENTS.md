@@ -69,6 +69,19 @@ owned by the backend's SpacesStore); this module is their window.
   and kept in the hash across reload; closing restores the Space
   URL); Desktop is listed as protected with no delete action. No
   floating-window implementation or persistence exists.
+- **0.114.0 keyboard on the Canvas:** each widget card is focusable
+  (`tabIndex=0`, `role=group`, aria label/keyshortcuts/title);
+  Ctrl+Arrow (Meta+Arrow on macOS) moves the focused card one cell on the
+  Canvas, bounded and collision-checked against sibling resolved rects,
+  then persists through `resolvedWith`/`persistLayout` (same gated layout
+  write and versioning as pointer drags). The resize handle is a real
+  button with accessible name; plain ArrowLeft/Right resize width and
+  ArrowUp/Down resize height 1 cell (clamped 1–24, collision-checked,
+  skipped when minimized). Both paths are Canvas-only and ignore modifiers
+  they do not own so the global Alt+Arrow focus cycle still works. Focused
+  cards/handles use `--os-focus-ring`; pointer `beginMove`/`beginResize`
+  are unchanged. Blocked moves/resizes currently no-op silently rather
+  than raising a toast.
 - **0.109.0:** the space header no longer reaches into the Menu Bar DOM.
   `header.ts` calls `host.shell.setSpaceOpen(true/false)`; the Menu Bar
   subscribes through `host.shell.onSpaceOpen()` and owns `.space-open`

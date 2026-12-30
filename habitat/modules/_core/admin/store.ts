@@ -38,12 +38,55 @@ function relTime(ts: number): string {
 
 interface Health { ok: boolean; image: string; phase: number; phaseLabel?: string; step: number; authConfigured: boolean }
 interface Provider { configured: boolean; host: string; model: string }
-interface ModInfo { id: string; author: string; name: string; title: string; status: string; layers: string[]; loadError: string | null; warnings: string[]; tools: { name: string; handled: boolean }[]; hooks: string[] }
+interface ModShellInfo {
+  version: number;
+  application: boolean;
+  launcher: boolean;
+  settings: { id: string }[];
+  commands: { id: string }[];
+  menus: unknown[];
+  status: unknown[];
+  context: { id: string }[];
+}
+interface ModInfo {
+  id: string; author: string; name: string; title: string; status: string; layers: string[];
+  loadError: string | null; warnings: string[];
+  tools: { name: string; handled: boolean }[];
+  hooks: string[];
+  widgets?: { id: string }[];
+  hasView?: boolean;
+  hasServer?: boolean;
+  shell?: ModShellInfo;
+}
+type PresentationAddAction = 'settings-pane' | 'widget' | 'command' | 'background';
+interface PresentationAddState { available: boolean; reason: string | null }
+interface PresentationCapabilities {
+  app: boolean; launcher: boolean; settings: boolean; widgets: boolean; commands: boolean;
+  context: boolean; service: boolean; settingsPanes: string[]; widgetsDeclared: string[];
+  commandsDeclared: string[]; contextProviders: string[]; tools: string[]; hasView: boolean; hasServer: boolean;
+}
 interface PresentationInfo {
   id: string; title: string; app: boolean; launcher: boolean; editable: boolean;
   commands: { id: string; title: string; visible: boolean; enabled: boolean }[];
   note?: string;
+  capabilities?: PresentationCapabilities;
+  addable?: Partial<Record<PresentationAddAction, PresentationAddState>>;
+  addableActions?: PresentationAddAction[];
 }
+const CAPABILITY_BADGES: { key: string; label: string; detail: string; has: (m: ModInfo) => boolean }[] = [
+  { key: 'app', label: 'App', detail: 'Application (shell.app)', has: (m) => m.shell?.application === true },
+  { key: 'settings', label: 'Settings', detail: 'Contributes a Settings pane', has: (m) => (m.shell?.settings?.length ?? 0) > 0 },
+  { key: 'widgets', label: 'Widgets', detail: 'Declares Desktop/Space widgets', has: (m) => (m.widgets?.length ?? 0) > 0 },
+  { key: 'commands', label: 'Commands', detail: 'Declares shell commands', has: (m) => (m.shell?.commands?.length ?? 0) > 0 },
+  { key: 'context', label: 'Context', detail: 'Contributes Agent context providers', has: (m) => (m.shell?.context?.length ?? 0) > 0 },
+  { key: 'service', label: 'Service', detail: 'Has a server half or declared tools', has: (m) => m.hasServer === true || (m.tools?.length ?? 0) > 0 },
+];
+const PRESENTATION_ADD_ACTIONS: { action: PresentationAddAction; label: string; description: string }[] = [
+  { action: 'settings-pane', label: 'Add Settings pane', description: 'Creates settings-pane.html + settings-pane.ts and declares a Settings pane.' },
+  { action: 'widget', label: 'Add widget', description: 'Creates ext/widgets/card.html + panel.ts and declares a Desktop/Space widget.' },
+  { action: 'command', label: 'Add menu & command', description: 'Adds an Open route command and active-app menu for this module’s view.' },
+  { action: 'background', label: 'Add background service', description: 'Creates server.ts with a starter storage tool and declares the server + tool.' },
+];
 interface SystemStatus { available: boolean; version: string; recovery: boolean; seededCommit: string | null; liveCommit: string | null; targetCommit: string | null; state: string; action?: string; message: string | null; localCommits: number; changedPaths: string[]; releaseChangedPaths: string[] }
 interface ChatMsg { role: string; content: string; tool_calls?: { function: { name: string } }[] }
 interface TrailRecord { turnId: string; sessionId: string; state: string; startedTs: number; endedTs: number | null; outcome: string | null; model: string; iterations: number; prefixDigest: string; tokens?: number | null; steps: { kind: string; tool?: string; status?: string; module?: string; hook?: string }[] }
@@ -227,6 +270,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     el.appendChild(list);
 
     let modules: ModInfo[] = [];
+    let openPresentationId: string | null = null;
     const paint = (): void => {
       const q = search.value.trim().toLowerCase();
       const a = area.value;
@@ -235,7 +279,19 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         (a === 'all' || m.layers.includes(a)) &&
         (!q || m.id.toLowerCase().includes(q) || m.title.toLowerCase().includes(q)));
       if (!visible.length) list.appendChild(h('p', 'muted', modules.length ? 'No modules match.' : 'No modules discovered.'));
-      for (const m of visible) list.appendChild(moduleCard(m, () => { void load(false); }));
+      for (const m of visible) {
+        list.appendChild(moduleCard(m, () => { openPresentationId = null; void load(false); }, {
+          startOpen: openPresentationId === m.id,
+          setOpen: (open: boolean) => {
+            if (open) openPresentationId = m.id;
+            else if (openPresentationId === m.id) openPresentationId = null;
+          },
+          reloadWithPanel: () => {
+            openPresentationId = m.id;
+            void load(false);
+          },
+        }));
+      }
     };
     const load = async (rescan: boolean): Promise<void> => {
       try {
@@ -255,12 +311,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     await load(false);
   }
 
-  function renderPresentationForm(panel: El, info: PresentationInfo, url: string, onClose: () => void, onChanged: () => void): void {
+  function renderPresentationForm(panel: El, info: PresentationInfo, url: string, onClose: () => void, onChanged: () => void, onAdded: () => void): void {
     panel.replaceChildren();
     const head = h('div', 'admin-presentation-head');
     head.append(h('strong', '', 'Presentation & Integration'), h('span', 'muted', info.id));
     panel.appendChild(head);
-    panel.appendChild(h('p', 'admin-presentation-note muted', 'Only presentation flags in module.yaml change. Source, declarations, tools, widgets, settings panes, commands, and private module data are untouched. Each save is a versioned private-layer commit.'));
+    panel.appendChild(h('p', 'admin-presentation-note muted', 'Presentation flags edit module.yaml in place. Add capability creates only missing files and appends their declarations; existing files, declarations, tools, and private module data are never overwritten. Every change is a versioned private-layer commit.'));
     if (info.note) panel.appendChild(h('p', 'admin-presentation-note muted', info.note));
 
     const form = h('div', 'admin-presentation-form');
@@ -311,6 +367,43 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       errorEl.hidden = !message;
     };
 
+    const addSection = h('div', 'admin-presentation-add');
+    addSection.appendChild(h('h4', 'admin-presentation-subhead', 'Add capability'));
+    addSection.appendChild(h('p', 'admin-presentation-note muted', 'Non-destructive: a new capability writes only files that do not exist yet and appends its manifest declaration.'));
+    const addList = h('div', 'admin-add-actions');
+    for (const option of PRESENTATION_ADD_ACTIONS) {
+      const state = info.addable?.[option.action];
+      const available = state ? state.available : false;
+      const reason = state?.reason ?? (info.addable ? 'unavailable' : 'reload the panel to see add options');
+      const rowEl = h('div', 'admin-add-action');
+      const addBtn = h('button', 'admin-btn admin-add-btn', option.label) as HTMLButtonElement;
+      addBtn.type = 'button';
+      addBtn.setAttribute('aria-label', `${option.label} for ${info.id}`);
+      if (!available) {
+        addBtn.disabled = true;
+        addBtn.title = reason;
+      }
+      const desc = h('span', 'admin-add-desc muted', available ? option.description : `${option.description} Unavailable: ${reason}.`);
+      addBtn.addEventListener('click', () => {
+        setError('');
+        addBtn.disabled = true;
+        void host.api.post<{ ok: boolean }>(url, { add: option.action })
+          .then(() => {
+            host.toast(`${option.label} added.`, 'success');
+            window.dispatchEvent(new Event('ca:shell-registry-changed'));
+            onAdded();
+          })
+          .catch((err) => {
+            setError(`${option.label} failed: ${err instanceof Error ? err.message : 'unknown'}`);
+            addBtn.disabled = false;
+          });
+      });
+      rowEl.append(addBtn, desc);
+      addList.appendChild(rowEl);
+    }
+    addSection.appendChild(addList);
+    panel.appendChild(addSection);
+
     const actions = h('div', 'admin-presentation-actions');
     const save = h('button', 'admin-btn', 'Save presentation') as HTMLButtonElement;
     const cancel = h('button', 'admin-btn', 'Cancel') as HTMLButtonElement;
@@ -344,7 +437,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     panel.appendChild(actions);
   }
 
-  function moduleCard(m: ModInfo, onChanged: () => void): El {
+  function moduleCard(
+    m: ModInfo,
+    onChanged: () => void,
+    panelHooks: { startOpen: boolean; setOpen: (open: boolean) => void; reloadWithPanel: () => void },
+  ): El {
     const box = h('div', 'admin-card admin-module');
     const head = h('div', 'admin-module-head');
     head.append(
@@ -359,6 +456,20 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (m.layers.includes('writable') && m.layers.includes('image')) ctx.appendChild(h('span', 'muted', 'the private module shadows the shipped source layer'));
     if (m.layers.includes('system')) ctx.appendChild(h('span', 'muted', 'editable product source — reset from Admin → System'));
     box.appendChild(ctx);
+    // Capability badges from live ModuleInfo.
+    const caps = CAPABILITY_BADGES.filter((cap) => cap.has(m));
+    if (caps.length) {
+      const capsRow = h('div', 'admin-module-caps');
+      capsRow.setAttribute('role', 'list');
+      capsRow.setAttribute('aria-label', `Capabilities for ${m.id}`);
+      for (const cap of caps) {
+        const badge = h('span', `admin-chip admin-capability admin-capability-${cap.key}`, cap.label);
+        badge.setAttribute('role', 'listitem');
+        badge.title = cap.detail;
+        capsRow.appendChild(badge);
+      }
+      box.appendChild(capsRow);
+    }
     // Git line for the owning repository: Last touch for private or product source.
     if (m.layers.includes('writable') || m.layers.includes('system')) {
       const gitLine = h('div', 'admin-module-git muted', 'layer record: …');
@@ -394,21 +505,26 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       const closePanel = (): void => {
         panel.hidden = true;
         presentationBtn.setAttribute('aria-expanded', 'false');
+        panelHooks.setOpen(false);
+      };
+      const openPanel = (): void => {
+        panelHooks.setOpen(true);
+        presentationBtn.setAttribute('aria-expanded', 'true');
+        panel.hidden = false;
+        panel.replaceChildren(h('p', 'muted', 'Loading presentation…'));
+        const url = `/api/admin/modules/${encodeURIComponent(m.author)}/${encodeURIComponent(m.name)}/presentation`;
+        void host.api.get<PresentationInfo>(url)
+          .then((info) => renderPresentationForm(panel, info, url, closePanel, onChanged, panelHooks.reloadWithPanel))
+          .catch((err) => {
+            panel.replaceChildren(h('p', 'admin-err', `Presentation unavailable: ${err instanceof Error ? err.message : 'unknown'}`));
+          });
       };
       presentationBtn.addEventListener('click', () => {
         if (!panel.hidden) {
           closePanel();
           return;
         }
-        presentationBtn.setAttribute('aria-expanded', 'true');
-        panel.hidden = false;
-        panel.replaceChildren(h('p', 'muted', 'Loading presentation…'));
-        const url = `/api/admin/modules/${encodeURIComponent(m.author)}/${encodeURIComponent(m.name)}/presentation`;
-        void host.api.get<PresentationInfo>(url)
-          .then((info) => renderPresentationForm(panel, info, url, closePanel, onChanged))
-          .catch((err) => {
-            panel.replaceChildren(h('p', 'admin-err', `Presentation unavailable: ${err instanceof Error ? err.message : 'unknown'}`));
-          });
+        openPanel();
       });
       panel.addEventListener('keydown', (e) => {
         if ((e as KeyboardEvent).key === 'Escape') {
@@ -447,6 +563,10 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     }
     box.appendChild(actions);
     if (presentationPanel) box.appendChild(presentationPanel);
+    if (presentationPanel && panelHooks.startOpen) {
+      const openBtn = [...actions.children].find((el) => el.textContent === 'Presentation & Integration') as HTMLButtonElement | undefined;
+      openBtn?.click();
+    }
     return box;
   }
 

@@ -69,6 +69,12 @@ against the same app/command registry and deliver open/run intents
 through the in-memory `/api/shell/intents` queue polled by the connected
 window; layout and configuration mutations remain gated.
 
+Accessibility polish (0.114.0): keyboard-only paths cover Space Canvas
+move/resize and Agent chat-image open, the skip link targets the active
+main region, focus rings use the shared `--os-focus-ring`, active states
+are not color-only, `prefers-reduced-motion` disables shell transitions,
+and <=480px breakpoints stack without horizontal overflow.
+
 > Modules never touch the DOM outside their own root, never hold
 > credentials, and never call the backend except through the
 > brokered API the host hands their store. That discipline is what

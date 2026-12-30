@@ -1,18 +1,18 @@
 # <Module Name> — module notes
 
-Preset: **widget** — an application plus a Desktop widget with per-instance
-configuration.
+Preset: **widget** — a widget-only module with per-instance configuration
+and no application surface.
 
 ## Purpose
 
-A small launcher-visible app that also offers a configurable Desktop/Space
-widget. It exists to show the `widgets:` declaration, `ext/widgets/` fragment
-path, and `host.widget.config` panel store pattern.
+A module that offers a configurable Desktop/Space widget without becoming
+an app. `shell.app: false` and `shell.launcher: false` keep it out of the
+Launcher and Applications menu; there is no view or app store. It shows the
+`widgets:` declaration, `ext/widgets/` fragment path, and
+`host.widget.config` panel store pattern.
 
 ## Surfaces
 
-- View: `view.html` + `store.ts` — reports the module index and the number
-  of widgets this module declares through `host.api.modules()`.
 - Widget: `widgets` declares `card` (`spans: [1, 2]`, `multiple: true`,
   `config` fields `label` and `note`); fragment at `ext/widgets/card.html`
   carries `data-panel-store="panel.ts"`. `panel.ts` reads per-instance
@@ -20,15 +20,17 @@ path, and `host.widget.config` panel store pattern.
   module index through the brokered API.
 - Seams opened: none.
 - Contributions made: none.
+- App/view: none by default. Add a view and presentation command through
+  the module's manifest only if the module later needs one.
 
 ## Tools
 
-None — this preset is window-only (app + widget).
+None — this preset is widget-only.
 
 ## Storage
 
 No module storage. Widget configuration is per-instance context from
-`host.widget.config`; the window half keeps no state of its own.
+`host.widget.config`; the panel store keeps no module state of its own.
 
 ## Etiquette specific to this module
 

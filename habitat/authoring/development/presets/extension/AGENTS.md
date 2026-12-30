@@ -1,23 +1,25 @@
 # <Module Name> — module notes
 
-Preset: **extension** — an application that opens its own seam and contributes
-an HTML fragment into `_core/reference`'s `reference-notes` seam.
+Preset: **extension** — an extension-only shell contribution and seam
+fragment with no application surface.
 
 ## Purpose
 
-A small app that demonstrates both sides of seams: its own `my-module-footer`
-seam is rendered in the view for other modules to fill, and it contributes a
-guest fragment into another module's standing seam.
+A module that extends the shell and another module's surface without
+becoming an app. It contributes a shell command and a guest HTML fragment,
+while `shell.app: false` and `shell.launcher: false` keep it out of the
+Launcher and Applications menu; there is no view or app store.
 
 ## Surfaces
 
-- View: `view.html` + `store.ts` — reports the module index and names the open
-  seam and contribution through the brokered API.
-- Seams opened: `my-module-footer` — rendered in `view.html` via
-  `<x-extension seam="my-module-footer">`.
-- Contributions made: `ext/html/reference-notes/note.html` renders inside the
-  Reference module's `reference-notes` seam (guest fragment, static HTML).
-- Shell: launcher-visible app (`app: true`, `launcher: true`).
+- Shell command: `<name>-docs` (declared in `shell.commands`) opens the
+  Documentation app at `#/m/_core/documentation`; it appears in the shared
+  command list and Dock search.
+- Contributions made: `ext/html/reference-notes/note.html` renders inside
+  the Reference module's `reference-notes` seam (guest fragment, static
+  HTML).
+- Seams opened: none.
+- App/view: none by default.
 
 ## Tools
 
@@ -31,4 +33,5 @@ None — no module storage or KV keys.
 
 A contribution is a guest in someone else's surface: keep it small,
 self-contained, and removable so the seam closes cleanly if this module is
-deleted.
+deleted. Declare shell UI contributions (commands, menus, status entries)
+instead of adding a view unless the module truly needs its own app.

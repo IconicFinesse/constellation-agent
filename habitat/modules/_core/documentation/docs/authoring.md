@@ -9,17 +9,19 @@ followed simply, the contract is wrong, not the author.
 
 `module_scaffold` starts a new private module in `modules/brauk/<name>/`.
 It asks **What are you making?** and scaffolds one of six complete,
-pre-validated presets from `L1/authoring/development/presets/<preset>/`
-(pass `name` plus `preset`; the default is `application`). Each result is
-checked with the loader's own manifest validator, written as a versioned
-private changeset, and loaded live:
+pre-validated presets from `L1/authoring/development/presets/<preset>/`.
+Pass `name` plus `preset`; if `preset` is omitted the tool returns the
+**What are you making?** question with the six choices and writes nothing
+— call it again with the chosen `preset`. Each result is checked with the
+loader's own manifest validator, written as a versioned private changeset,
+and loaded live:
 
 | Preset | What it scaffolds |
 | --- | --- |
-| **application** | Routed app: `view.html`, `store.ts`, `server.ts`, and a safe `my_module_ping` tool |
-| **settings** | App plus a contributed Settings pane (`shell.settings`) sharing a note through `host.storage` KV |
-| **widget** | App plus a Desktop/Space widget (`widgets:`, `ext/widgets/card.html`, `panel.ts` reading per-instance `host.widget.config`) |
-| **extension** | App that opens its own seam and contributes a fragment into `_core/reference`'s `reference-notes` seam |
+| **application** | Routed app: `view.html`, `store.ts`, `server.ts`, and a safe `my_module_ping` tool (`app: true`, `launcher: true`) |
+| **settings** | Settings-only: contributed Settings pane (`shell.settings`) sharing a note through `host.storage` KV, plus an internal example view (`view.html`/`store.ts`) with `app: false`, `launcher: false` |
+| **widget** | Widget-only: Desktop/Space widget (`widgets:`, `ext/widgets/card.html`, `panel.ts` reading per-instance `host.widget.config`), no view/store, `app: false`, `launcher: false` |
+| **extension** | Extension-only: no view/store, `app: false`, `launcher: false`; declares a shell command to `#/m/_core/documentation` and contributes a fragment into `_core/reference`'s `reference-notes` seam |
 | **service** | Server-only module (no view/store, `app: false`, `launcher: false`) with one safe storage-backed tool |
 | **composite** | App + Settings pane + Desktop widget + menu command + context provider + safe tool, sharing state across surfaces |
 
@@ -45,20 +47,37 @@ module's `module.yaml`:
   addressable either way.
 - `visible` / `enabled` flags of already-declared shell commands.
 
-Saving validates the candidate manifest, writes `module.yaml` as a
-versioned private-layer commit, and rescans the module host. Source,
-declarations, tools, widgets, Settings panes, commands, and private module
-data are untouched; nothing is deleted. A module with no explicit `shell`
-block reports that its presentation is derived from its routed view and
-the first save writes explicit flags. Shipped `_core` modules are refused
-by this flow — edit them in place at `L1/modules/_core/<name>/` with a
-gated `system_edit` changeset (or routed single-file L1 write), never as a
+Module cards show capability badges derived from live module info (App,
+Settings, Widgets, Commands, Context, Service). **Add capability**
+actions generate only missing files and append declarations:
+
+- **Add Settings pane** — writes `settings-pane.html` + `settings-pane.ts`
+  and appends a `shell.settings` pane with a shared module KV note.
+- **Add widget** — writes `ext/widgets/card.html` + `panel.ts` and appends
+  a `widgets:` declaration with per-instance config.
+- **Add menu & command** — appends an `open` route command and active-app
+  menu for a module with a view (refuses clearly without a view).
+- **Add background service** — writes `server.ts` with one safe starter
+  storage tool and appends `server` + `tools`.
+
+Every add validates the complete candidate manifest before writing, uses
+new-file-only writes (`wx`) and an atomic `module.yaml` replace, refuses
+overwrites/conflicts (409) and shipped `_core` (403), versions every new
+file plus `module.yaml`, and rescans the host. Nothing is deleted; source,
+existing declarations, tools, widgets, Settings panes, commands, and
+private module data are untouched. A module with no explicit `shell` block
+reports that its presentation is derived from its routed view and the
+first save writes explicit flags. Shipped `_core` modules are refused by
+this flow — edit them in place at `L1/modules/_core/<name>/` with a gated
+`system_edit` changeset (or routed single-file L1 write), never as a
 private fork.
 
 ## The short version
 
 1. Start with `module_scaffold` and the preset matching what you are
-   making, or read the complete working `_core/reference` composite.
+   making (omitting `preset` asks **What are you making?** and writes
+   nothing until you pass one), or read the complete working
+   `_core/reference` composite.
 2. Write the manifest first; declare the versioned `shell` presentation
    contract and tools strictly (apps, Settings panes, commands, menus,
    status, context). The Dock searches declared apps, Settings pages, and

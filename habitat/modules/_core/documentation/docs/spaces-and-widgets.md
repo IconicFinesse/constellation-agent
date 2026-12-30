@@ -57,6 +57,18 @@ and a `prefers-reduced-motion` fallback. Desktop is the protected home and
 is listed in the Spaces overview without a delete action. No floating
 windows or floating-window persistence exist.
 
+### Canvas keyboard controls (0.114.0)
+
+On the Canvas, each widget card is focusable: **Ctrl+Arrow** (Cmd/Meta+Arrow
+on macOS) moves the focused card one cell, bounded and collision-checked
+against its neighbors. The resize handle is a focusable button: plain
+**ArrowLeft/Right** changes width and **ArrowUp/Down** changes height by one
+cell (clamped 1–24, collision-checked). Both paths persist through the same
+gated `POST /api/spaces/:id/layout` path as pointer drags and are
+Canvas-only; pointer behavior is unchanged. Focused cards and handles show
+the shared `--os-focus-ring`. In the Agent, attached chat images are
+focusable buttons opened with Enter or Space like a click.
+
 ## Widgets
 
 - **YAML widgets** are declarative: `title`, `body`, optional `link`.

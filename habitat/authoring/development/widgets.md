@@ -87,9 +87,10 @@ each instance keeps its own `config` and surface context.
 ## Creating one
 
 The **Widget** authoring preset (`module_scaffold` → **What are you
-making?**) scaffolds an app plus a declared Desktop/Space widget
-(`widgets:`, `ext/widgets/card.html`, and `panel.ts` reading
-`host.widget.config`). For a space-native widget, write the `.ts` or
+making?**) scaffolds a widget-only module: no app/view/store (`app: false`,
+`launcher: false`), a declared Desktop/Space widget (`widgets:`,
+`ext/widgets/card.html`, and `panel.ts` reading `host.widget.config`). For a
+space-native widget, write the `.ts` or
 `.yaml` file into the space's `widgets/` folder (through your file tools
 — the write is versioned like everything in the writable layer), add it
 to the space's layout via the spaces API or by editing `space.yaml`, and

@@ -41,21 +41,27 @@ suitable for normal branches and PRs.
 ## Presentation & Integration
 
 Private L2 modules (`modules/<author>/<name>/`, author never `_core`) can
-have their presentation flags edited non-destructively from Admin →
-Modules → **Presentation & Integration** (or the admin presentation
-routes in *Server API*). The editable fields are exactly `shell.app`
-(boolean), `shell.launcher` (boolean), and the `visible` / `enabled`
-booleans of already-declared `shell.commands[]` entries. No other field
-may change: the candidate manifest is validated with the loader's own
-validator before an atomic temp-file + rename write of `module.yaml`
-only; source files, declarations, tools, widgets, settings panes,
-commands, and private module data are never added, removed, or touched.
-Each edit is a versioned private-layer commit (`module presentation
-edited`) and triggers a module rescan. Unknown fields, unknown command
-ids, non-boolean values, invalid/traversal names, and missing manifests
-are refused. Shipped `_core` modules are product source and use the gated
-`system_edit` path (Admin → System) instead; the presentation routes
-return 403 for them.
+have their presentation edited non-destructively from Admin → Modules →
+**Presentation & Integration** (or the admin presentation routes in
+*Server API*). The flag fields are `shell.app` (boolean), `shell.launcher`
+(boolean), and the `visible` / `enabled` booleans of already-declared
+`shell.commands[]` entries. **Add capability** actions (`{ "add":
+"settings-pane" | "widget" | "command" | "background" }`) generate only
+missing files from validated presets and append their manifest
+declarations — Settings pane (`settings-pane.html`/`.ts`), widget
+(`ext/widgets/card.html` + `panel.ts`), menu & command (route `open` plus
+active-app menu, only for a module with a view), and background/server
+(`server.ts` + one safe storage tool). Existing files and declarations
+are never overwritten: conflicts, existing files, and missing views are
+refused (409/400), and shipped `_core` modules are refused (403). Every
+accepted edit or add validates the complete candidate manifest before any
+write, uses an atomic temp-file + rename `module.yaml`, versions every new
+file plus `module.yaml` as a private-layer commit, and triggers a module
+rescan. Unknown fields, unknown command ids, bad values, invalid/traversal
+names, and missing manifests are refused. Module cards show capability
+badges (App, Settings, Widgets, Commands, Context, Service). Shipped
+`_core` modules are product source and use the gated `system_edit` path
+(Admin → System) instead; the presentation routes return 403 for them.
 
 ## GitHub and host imports
 
