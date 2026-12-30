@@ -1,8 +1,82 @@
-title: Top Bar
-description: The OS-style top bar — owns the bar's markup, generated Applications menu, status cluster, and holds badge, and hosts the bar_start, frame-menu, and topbar-* seams for other modules.
+title: Menu Bar
+description: The OS menu bar — owns the bar markup, Constellation menu, active-application menus, generated Applications menu, typed status cluster, and bar seams.
 icon: "web_asset"
 seams:
   - shell-bar
 shell:
   version: 1
   app: false
+  commands:
+    - id: about
+      title: About Constellation
+      description: Version and build information
+      icon: info
+      category: Constellation
+      order: 10
+      keywords: ["about", "version", "build", "engine"]
+      action:
+        kind: system
+        system: about
+    - id: open-desktop
+      title: Desktop
+      description: Return to the protected home
+      icon: home
+      category: Constellation
+      order: 20
+      keywords: ["home", "dashboard", "desktop"]
+      action:
+        kind: route
+        route: "#/"
+    - id: open-settings
+      title: System Settings
+      description: Account, AI, system, and module preferences
+      icon: settings
+      category: Constellation
+      order: 30
+      keywords: ["settings", "preferences", "config"]
+      action:
+        kind: route
+        route: "#/m/_core/settings"
+    - id: open-spaces
+      title: Spaces
+      description: Open your working contexts
+      icon: space_dashboard
+      category: Constellation
+      order: 40
+      keywords: ["spaces", "workspaces"]
+      action:
+        kind: route
+        route: "#/m/_core/spaces"
+    - id: open-approvals
+      title: Pending approvals
+      description: Open the consent queue
+      icon: how_to_reg
+      category: System
+      order: 45
+      visible: false
+      action:
+        kind: route
+        route: "#/m/_core/approvals"
+    - id: sign-out
+      title: Sign Out
+      description: End this browser session
+      icon: logout
+      category: Constellation
+      order: 90
+      keywords: ["logout", "sign out"]
+      action:
+        kind: system
+        system: sign-out
+  menus:
+    - id: constellation
+      title: Constellation
+      order: 10
+      commands: ["about", "open-desktop", "open-settings", "open-spaces", "sign-out"]
+  status:
+    - id: holds
+      title: Approvals
+      description: Pending approvals
+      icon: how_to_reg
+      order: 10
+      visible: false
+      command: open-approvals

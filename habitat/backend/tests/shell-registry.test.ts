@@ -39,7 +39,9 @@ const PANE_STORE = `export function createStore() { return { mount() {} }; }\n`;
 test('shell manifest v1: legacy views infer apps; explicit presentation overrides; strict errors are clear', () => {
   const legacyApp = validateManifest({ title: 'Legacy', view: 'view.html' }, 'legacy');
   assert.equal(legacyApp.shellExplicit, false);
-  assert.deepEqual(legacyApp.shell, { version: 1, application: true, launcher: true, settings: [] });
+  assert.deepEqual(legacyApp.shell, {
+    version: 1, application: true, launcher: true, settings: [], commands: [], menus: [], status: [],
+  });
   assert.equal(legacyApp.shell.application, true);
 
   const toolOnly = validateManifest({ title: 'Tools', server: 'server.ts' }, 'tools');
@@ -67,8 +69,43 @@ test('shell manifest v1: legacy views infer apps; explicit presentation override
   assert.equal(pane.shell.settings.length, 1);
   assert.deepEqual(pane.shell.settings[0], {
     id: 'prefs', title: 'Preferences', description: 'P', icon: 'tune', order: 20,
-    view: 'settings-pane.html', store: 'settings-pane.ts',
+    view: 'settings-pane.html', store: 'settings-pane.ts', category: 'Modules', keywords: [],
   });
+
+  const declared = validateManifest({
+    title: 'Commands', view: 'view.html', shell: {
+      version: 1, app: true,
+      commands: [
+        { id: 'open-settings', title: 'Settings', order: 5, keywords: ['prefs'], action: { kind: 'route', route: '#/m/_core/settings' } },
+        { id: 'about', title: 'About', visible: false, action: { kind: 'system', system: 'about' } },
+        { id: 'ping', title: 'Ping', enabled: false, action: { kind: 'event', event: 'demo.ping' } },
+      ],
+      menus: [{ id: 'main', title: 'Main', commands: ['open-settings', 'about'] }],
+      status: [
+        { id: 'health', title: 'Health', command: 'open-settings' },
+        { id: 'quiet', title: 'Quiet', visible: false },
+      ],
+    },
+  }, 'commands');
+  assert.equal(declared.shell.commands.length, 3);
+  assert.equal(declared.shell.commands[0].category, 'General');
+  assert.equal(declared.shell.commands[0].shortcut, '');
+  assert.deepEqual(declared.shell.commands[0].keywords, ['prefs']);
+  assert.equal(declared.shell.commands[1].visible, false);
+  assert.equal(declared.shell.commands[2].enabled, false);
+  assert.deepEqual(declared.shell.menus[0].commands, ['open-settings', 'about']);
+  assert.equal(declared.shell.status[0].command, 'open-settings');
+  assert.equal(declared.shell.status[1].command, null);
+  assert.equal(declared.shell.status[1].visible, false);
+
+  assert.throws(() => validateManifest({ shell: { version: 1, app: false, commands: [{ id: 'x', title: 'X', action: { kind: 'route', route: '#/x', extra: 1 } }] } }, 'm'), /action: unsupported field "extra"/);
+  assert.throws(() => validateManifest({ shell: { version: 1, app: false, commands: [{ id: 'x', title: 'X', action: { kind: 'route', route: 'https://evil' } }] } }, 'm'), /safe "#\/" hash route/);
+  assert.throws(() => validateManifest({ shell: { version: 1, app: false, commands: [{ id: 'x', title: 'X', action: { kind: 'system', system: 'wipe' } }] } }, 'm'), /system must be about or sign-out/);
+  assert.throws(() => validateManifest({ shell: { version: 1, app: false, commands: [{ id: 'x', title: 'X', action: { kind: 'event', event: 'Not Valid' } }] } }, 'm'), /namespaced event/);
+  assert.throws(() => validateManifest({ shell: { version: 1, app: false, menus: [{ id: 'm', title: 'M', commands: ['missing'] }] } }, 'm'), /unknown command "missing"/);
+  assert.throws(() => validateManifest({ shell: { version: 1, app: false, status: [{ id: 's', title: 'S', command: 'missing' }] } }, 'm'), /unknown command "missing"/);
+  assert.throws(() => validateManifest({ shell: { version: 1, app: false, commands: [{ id: 'x', title: 'X', extra: 1, action: { kind: 'system', system: 'about' } }] } }, 'm'), /unsupported field "extra"/);
+  assert.throws(() => validateManifest({ shell: { version: 1, app: false, settings: [{ id: 'x', title: 'X', view: 'x.html', category: '' }] } }, 'm'), /category must be a non-empty string/);
 
   const parsed = validateManifest(parseYaml(`title: Parsed
 view: view.html
@@ -134,7 +171,9 @@ shell:
   const infos = await host.scan();
   const byId = new Map(infos.map((i) => [i.id, i]));
   assert.equal(byId.get('probe/legacy')?.status, 'loaded');
-  assert.deepEqual(byId.get('probe/legacy')?.shell, { version: 1, application: true, launcher: true, settings: [] });
+  assert.deepEqual(byId.get('probe/legacy')?.shell, {
+    version: 1, application: true, launcher: true, settings: [], commands: [], menus: [], status: [],
+  });
 
   const internal = byId.get('probe/internal');
   assert.equal(internal?.status, 'loaded');
@@ -234,8 +273,9 @@ shell:
 test('shipped _core modules declare shell explicitly; no core app anchors remain; template and reference demonstrate the contract', () => {
   const coreRoot = path.join(HABITAT, 'modules', '_core');
   const dirs = fs.readdirSync(coreRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  assert.ok(dirs.length >= 16, 'core modules present');
+  assert.ok(dirs.length >= 17, 'core modules present');
   assert.ok(!dirs.includes('menu'), 'hard-coded menu module retired');
+  assert.ok(dirs.includes('dock'), 'Dock module present');
   for (const name of dirs) {
     const manifestFile = path.join(coreRoot, name, 'module.yaml');
     const manifest = validateManifest(parseYaml(fs.readFileSync(manifestFile, 'utf8')), name);
@@ -268,13 +308,47 @@ test('shipped _core modules declare shell explicitly; no core app anchors remain
   assert.match(topbarStore, /host\.shell\.listApps\(\)/);
   assert.match(topbarStore, /host\.shell\.openApp\(/);
   assert.match(topbarStore, /host\.shell\.onActiveApp\(/);
+  assert.match(topbarStore, /host\.shell\.listMenus\(\)/);
+  assert.match(topbarStore, /host\.shell\.listActiveMenus\(\)/);
+  assert.match(topbarStore, /host\.shell\.listStatus\(\)/);
+  assert.match(topbarStore, /host\.shell\.publishStatus\(/);
+  assert.match(topbarStore, /host\.shell\.runCommand\(/);
   assert.match(topbarHtml, /topbar-apps-toggle/);
+  assert.match(topbarHtml, /topbar-constellation-toggle/);
   assert.match(topbarHtml, /role="menu"/);
+  assert.doesNotMatch(topbarHtml, /topbar-logout|Sign out<\/button>/i, 'old hardwired logout button retired');
+
+  const dockManifest = validateManifest(parseYaml(fs.readFileSync(path.join(coreRoot, 'dock', 'module.yaml'), 'utf8')), 'dock');
+  assert.equal(dockManifest.shell.application, false);
+  const dockStore = fs.readFileSync(path.join(coreRoot, 'dock', 'store.ts'), 'utf8');
+  assert.match(dockStore, /host\.shell\.listApps\(\)/);
+  assert.match(dockStore, /host\.shell\.listCommands\(\)/);
+  assert.match(dockStore, /host\.shell\.listSettings\(\)/);
+  assert.match(dockStore, /host\.shell\.onActiveApp\(/);
+  assert.match(dockStore, /version: 1/);
+  assert.match(dockStore, /unsupported or newer schema/);
+
+  const settingsManifest = validateManifest(parseYaml(fs.readFileSync(path.join(coreRoot, 'settings', 'module.yaml'), 'utf8')), 'settings');
+  assert.deepEqual(settingsManifest.shell.settings.map((p) => p.id), ['profile', 'identity-soul', 'identity-user', 'password', 'provider', 'engine']);
+  for (const pane of settingsManifest.shell.settings) {
+    assert.ok(pane.category && pane.category !== 'Modules', `${pane.id} declares a real category`);
+    assert.ok(fs.existsSync(path.join(coreRoot, 'settings', pane.view)), `${pane.id} view exists`);
+    assert.ok(pane.store && fs.existsSync(path.join(coreRoot, 'settings', pane.store)), `${pane.id} store exists`);
+  }
 
   const settingsView = fs.readFileSync(path.join(coreRoot, 'settings', 'view.html'), 'utf8');
   const settingsStore = fs.readFileSync(path.join(coreRoot, 'settings', 'store.ts'), 'utf8');
-  assert.match(settingsView, /data-role="module-settings"/);
+  assert.match(settingsView, /data-role="settings-nav"/);
+  assert.match(settingsView, /data-role="settings-pane"/);
+  assert.match(settingsView, /settings-search-input/);
   assert.match(settingsStore, /host\.shell\.mountSettingsPane\(/);
-  assert.match(settingsStore, /MountSettingsPane|mountSettingsPane/);
+  assert.match(settingsStore, /host\.shell\.listSettings\(\)/);
+
+  const citizen = fs.readFileSync(path.join(coreRoot, 'agent', 'citizen.ts'), 'utf8');
+  assert.match(citizen, /host\.shell\.chrome\(\)/);
+  assert.doesNotMatch(citizen, /querySelector\(['"]\.menu-bar/, 'citizen uses shell chrome, not bar DOM lookup');
+  const spacesHeader = fs.readFileSync(path.join(coreRoot, 'spaces', 'header.ts'), 'utf8');
+  assert.match(spacesHeader, /host\.shell\.setSpaceOpen\(/);
+  assert.doesNotMatch(spacesHeader, /closest\(['"]\.menu-bar/, 'Spaces uses shell space state, not bar DOM lookup');
   assert.match(fs.readFileSync(path.join(coreRoot, 'documentation', 'docs', 'module-contract.md'), 'utf8'), /versioned OS presentation contract/);
 });

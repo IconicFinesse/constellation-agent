@@ -227,10 +227,13 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   // stays, because edge-top hide tucks the cluster to the viewport top.
   const topLimit = (): number => {
     if (p.mode !== 'full') return 8;
-    const bar = document.querySelector('.menu-bar.topbar');
-    const bottom = bar ? bar.getBoundingClientRect().bottom : 0;
+    const bottom = host.shell.chrome().top;
     return Math.max(8, Math.round(bottom) + 8);
   };
+  // Dock-aware bottom edge (0.109.0): keep the panel/citizen clear of the
+  // Dock's reported chrome inset rather than treating the viewport bottom
+  // as free space.
+  const bottomEdge = (): number => Math.max(8, window.innerHeight - EDGE - host.shell.chrome().bottom);
   // Flipped orientation (v1's invert): the panel hangs DOWN from the
   // avatar's top edge while the avatar is in the upper half of the
   // viewport. `flipped` mirrors the .flip-y classes on the cluster
@@ -296,7 +299,7 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     // the anchor edge blends from the avatar's bottom (normal) to its top
     // (flipped).
     const availN = Math.max(0, av.bottom - topLimit());
-    const availF = Math.max(0, window.innerHeight - EDGE - av.top);
+    const availF = Math.max(0, bottomEdge() - av.top);
     const height = fitDim(p.height, Math.max(availN, availF), MIN_H);
     const top = lerp(av.bottom - height, av.top, f);
     // horizontal: size from the larger availability, the anchor side blends
@@ -349,11 +352,24 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   };
 
   const keepOnScreen = (): void => {
-    if (p.x === null || p.y === null || p.hiddenEdge) return;
+    if (p.hiddenEdge) return;
+    // Default (never-dragged) placement is CSS-anchored; still clamp its
+    // rendered box against the same chrome insets so the Dock cannot cover
+    // the compact bar, and promote it to explicit coordinates when it moves.
+    if (p.x === null || p.y === null) {
+      const cr = cluster.getBoundingClientRect();
+      let dx = 0; let dy = 0;
+      if (cr.bottom > bottomEdge()) dy = bottomEdge() - cr.bottom;
+      if (cr.top + dy < topLimit()) dy = topLimit() - cr.top;
+      if (cr.right > window.innerWidth - EDGE) dx = (window.innerWidth - EDGE) - cr.right;
+      if (cr.left + dx < EDGE) dx = EDGE - cr.left;
+      if (dx !== 0 || dy !== 0) placeCluster(cr.left + dx, cr.top + dy);
+      return;
+    }
     const cr = cluster.getBoundingClientRect();
     const minTop = topLimit();
     let dx = 0; let dy = 0;
-    if (cr.bottom > window.innerHeight - EDGE) dy = (window.innerHeight - EDGE) - cr.bottom;
+    if (cr.bottom > bottomEdge()) dy = bottomEdge() - cr.bottom;
     if (cr.top + dy < minTop) dy = minTop - cr.top;
     if (cr.right > window.innerWidth - EDGE) dx = (window.innerWidth - EDGE) - cr.right;
     if (cr.left + dx < EDGE) dx = EDGE - cr.left;

@@ -20,18 +20,22 @@ some written by the user or the agent into private L2.
 ## Seams and surfaces
 
 A module contributes fragments to named seams — the top bar's
-`bar_start`, its legacy `frame-menu` visual slot, the dashboard's
-panel stacks — or owns a routed page of its own. Routed modules with
-a view are applications by default; the manifest's versioned `shell`
-block declares launcher visibility and Settings-pane contributions,
-and the generated **Applications** menu reads that registry live.
-The top bar itself is a module (`_core/topbar`, 0.82.0): the shell
-offers it a single mount point (the `shell-bar` seam) and it owns the
-bar's markup, styling, Applications menu, and holds badge, hosting
-`bar_start`, `frame-menu`, and the general `topbar-left` /
-`topbar-center` / `topbar-right` seams for everyone else. The agent
-itself is a module with a second, special mount: the **citizen**
-surface, the floating presence that lives above every page.
+`bar_start`, its legacy `frame-menu` visual slot, the Dock's `dock-bar`,
+the dashboard's panel stacks — or owns a routed page of its own. Routed
+modules with a view are applications by default; the manifest's versioned
+`shell` block declares launcher visibility, Settings-pane contributions,
+typed commands, menus, and status entries, and the generated
+**Applications** menu reads that registry live. The top bar itself is a
+module (`_core/topbar`, 0.82.0): the shell offers it a single mount point
+(the `shell-bar` seam) and it owns the bar's markup, styling, Constellation
+menu, active-app menus, generated Applications menu, and typed status
+cluster, hosting `bar_start`, `frame-menu`, `topbar-left`,
+`topbar-center`, and `topbar-right` for everyone else. The Dock
+(`_core/dock`, 0.109.0) fills the shell's `dock-bar` seam: persistent
+applications with versioned pins/order and search over apps, Settings
+pages, and commands. The agent itself is a module with a second, special
+mount: the **citizen** surface, the floating presence that lives above
+every page.
 
 > Modules never touch the DOM outside their own root, never hold
 > credentials, and never call the backend except through the
@@ -44,10 +48,10 @@ Every store receives the host (`createStore(host)`): the brokered
 API, navigation, toasts — and, since 0.78.0, the shared services:
 `host.markdown` (the one renderer; modules carry no copies),
 `host.ui` (toast + a promise-based confirm modal), `host.storage`
-(the module's own server-persisted key-value state), `host.events`
-(coordination signals between modules), and `host.shell` (the
-application catalog/routes and typed Settings-pane host). The Module
-Contract doc carries the details and the limits.
+(the module's own server-persisted key-value state), `host.events` (coordination signals between modules), and `host.shell`
+(applications, typed commands/menus/status, Settings pages and pane
+mounting, chrome insets, and Spaces bar state). The Module Contract doc
+carries the details and the limits.
 
 ## The visual kit
 

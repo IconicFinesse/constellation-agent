@@ -1,6 +1,6 @@
 title: Settings
 icon: "settings"
-description: Profile, provider, engine, and contributed module settings panes — the settings home since Phase 3 Step 7 (admin keeps status, sessions, modules, trail).
+description: System Settings — category navigation, search, profile/identity/password/provider/engine pages, and contributed module panes.
 view: view.html
 store: store.ts
 surfaces:
@@ -8,3 +8,58 @@ surfaces:
 shell:
   version: 1
   app: true
+  settings:
+    - id: profile
+      title: Profile
+      description: Your display name, handle, and account summary.
+      icon: account_circle
+      category: Account
+      order: 10
+      keywords: ["profile", "name", "handle", "about"]
+      view: page-profile.html
+      store: page-profile.ts
+    - id: identity-soul
+      title: Agent soul
+      description: Who CA is — character, judgment, and boundaries (soul.md).
+      icon: auto_awesome
+      category: Agent
+      order: 20
+      keywords: ["agent", "soul", "identity", "prompt", "markdown"]
+      view: page-identity-soul.html
+      store: page-identity-soul.ts
+    - id: identity-user
+      title: About Brauk
+      description: Durable preferences and context about Brauk (user.md).
+      icon: person
+      category: Agent
+      order: 30
+      keywords: ["user", "about", "identity", "context", "markdown"]
+      view: page-identity-user.html
+      store: page-identity-user.ts
+    - id: password
+      title: Password
+      description: Change the account password; rotates every session out.
+      icon: password
+      category: Account
+      order: 40
+      keywords: ["password", "security", "login"]
+      view: page-password.html
+      store: page-password.ts
+    - id: provider
+      title: Provider
+      description: Model endpoint, model name, vision, context window, write-only key, and test call.
+      icon: hub
+      category: AI & Models
+      order: 50
+      keywords: ["provider", "model", "endpoint", "key", "vision", "context", "test"]
+      view: page-provider.html
+      store: page-provider.ts
+    - id: engine
+      title: Engine
+      description: Running product image, phase, and step.
+      icon: memory
+      category: System
+      order: 60
+      keywords: ["engine", "version", "build", "phase", "health"]
+      view: page-engine.html
+      store: page-engine.ts

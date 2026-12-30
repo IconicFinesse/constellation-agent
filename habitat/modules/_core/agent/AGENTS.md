@@ -52,6 +52,11 @@ sessions, and trail stay core.
   manifest store entry: it wraps the base store and positions the
   compact column.
 
+- **Chrome-aware placement (0.109.0):** `citizen.ts` reads
+  `host.shell.chrome()` for the Menu Bar top inset and Dock bottom inset
+  (panel availability and keep-on-screen clamp), replacing the direct
+  `.menu-bar` DOM lookup. Citizen still never queries other modules' DOM.
+
 ## Contracts
 
 - Tool chips read the backend's typed event fields (`tool`, `status`,

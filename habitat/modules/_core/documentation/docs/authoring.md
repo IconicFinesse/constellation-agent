@@ -12,7 +12,9 @@ The short version:
    complete working `_core/reference` module, which includes a tool, a
    view, an application manifest, and a contributed Settings pane.
 2. Write the manifest first; declare the versioned `shell` presentation
-   contract and tools strictly.
+   contract and tools strictly (apps, Settings panes, commands, menus,
+   status). The Dock searches declared apps, Settings pages, and commands;
+   its pins/order are module KV at schema version 1.
 3. Server halves import `ca:broker` and their own files only.
 4. Window stores import `ca:host`; relative imports carry the `.js`
    extension.

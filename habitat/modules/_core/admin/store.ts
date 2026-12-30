@@ -237,6 +237,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         modules = (rescan
           ? (await host.api.post<{ modules: ModInfo[] }>('/api/admin/modules/rescan', {})).modules
           : (await host.api.modules())) as unknown as ModInfo[];
+        if (rescan) window.dispatchEvent(new Event('ca:shell-registry-changed'));
         paint();
       } catch (err) {
         list.innerHTML = '';

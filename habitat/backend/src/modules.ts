@@ -54,6 +54,46 @@ export interface SettingsPaneContribution {
   order: number;
   view: string;
   store: string | null;
+  category: string;
+  keywords: string[];
+}
+
+export interface ShellCommandAction {
+  kind: 'route' | 'system' | 'event';
+  route?: string;
+  system?: string;
+  event?: string;
+}
+
+export interface ShellCommandContribution {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  category: string;
+  order: number;
+  shortcut: string;
+  keywords: string[];
+  visible: boolean;
+  enabled: boolean;
+  action: ShellCommandAction;
+}
+
+export interface ShellMenuContribution {
+  id: string;
+  title: string;
+  order: number;
+  commands: string[];
+}
+
+export interface ShellStatusContribution {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  order: number;
+  visible: boolean;
+  command: string | null;
 }
 
 /** The initial versioned shell presentation contract. `application` and
@@ -64,6 +104,9 @@ export interface ShellPresentation {
   application: boolean;
   launcher: boolean;
   settings: SettingsPaneContribution[];
+  commands: ShellCommandContribution[];
+  menus: ShellMenuContribution[];
+  status: ShellStatusContribution[];
 }
 
 export interface ModuleManifest {
@@ -87,8 +130,35 @@ export interface ModuleManifest {
 
 const REACHES = new Set(['storage', 'workspace', 'network', 'sandbox']);
 const NAME_RE = /^[a-z][a-z0-9_]*$/;
-const SHELL_KEYS = new Set(['version', 'app', 'launcher', 'settings']);
-const SETTINGS_KEYS = new Set(['id', 'title', 'description', 'icon', 'order', 'view', 'store']);
+const SHELL_KEYS = new Set(['version', 'app', 'launcher', 'settings', 'commands', 'menus', 'status']);
+const SETTINGS_KEYS = new Set(['id', 'title', 'description', 'icon', 'order', 'view', 'store', 'category', 'keywords']);
+const COMMAND_KEYS = new Set(['id', 'title', 'description', 'icon', 'category', 'order', 'shortcut', 'keywords', 'visible', 'enabled', 'action']);
+const ACTION_KEYS = new Set(['kind', 'route', 'system', 'event']);
+const MENU_KEYS = new Set(['id', 'title', 'order', 'commands']);
+const STATUS_KEYS = new Set(['id', 'title', 'description', 'icon', 'order', 'visible', 'command']);
+const SYSTEM_ACTIONS = new Set(['about', 'sign-out']);
+
+function shellOrder(value: unknown, fallback: number, label: string): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < -10000 || value > 10000) {
+    throw new Error(`${label}: order must be an integer between -10000 and 10000`);
+  }
+  return value;
+}
+
+function shellBool(value: unknown, fallback: boolean, label: string): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'boolean') throw new Error(`${label} must be true or false`);
+  return value;
+}
+
+function shellStringList(value: unknown, label: string): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.some((x) => typeof x !== 'string' || !x.trim())) {
+    throw new Error(`${label} must be a list of non-empty strings`);
+  }
+  return (value as string[]).map((x) => x.trim());
+}
 
 function safePaneFile(value: unknown, ext: '.html' | '.ts', field: string): string {
   if (typeof value !== 'string' || !value || value.includes('..') || value.includes('/') || value.includes('\\')
@@ -101,7 +171,7 @@ function safePaneFile(value: unknown, ext: '.html' | '.ts', field: string): stri
 function validateShellDeclaration(raw: Record<string, unknown>): { shell: ShellPresentation; explicit: boolean } {
   const hasView = typeof raw.view === 'string' && raw.view.trim().length > 0;
   if (raw.shell === undefined || raw.shell === null) {
-    return { shell: { version: 1, application: hasView, launcher: hasView, settings: [] }, explicit: false };
+    return { shell: { version: 1, application: hasView, launcher: hasView, settings: [], commands: [], menus: [], status: [] }, explicit: false };
   }
   if (typeof raw.shell !== 'object' || Array.isArray(raw.shell)) throw new Error('shell must be a map');
   const decl = raw.shell as Record<string, unknown>;
@@ -155,10 +225,111 @@ function validateShellDeclaration(raw: Record<string, unknown>): { shell: ShellP
       const store = pane.store === undefined || pane.store === null
         ? null
         : safePaneFile(pane.store, '.ts', `${prefix}: store`);
-      settings.push({ id, title: pane.title.trim(), description, icon, order, view, store });
+      const category = pane.category === undefined ? 'Modules' : pane.category;
+      if (typeof category !== 'string' || !category.trim()) throw new Error(`${prefix}: category must be a non-empty string`);
+      const keywords = shellStringList(pane.keywords, `${prefix}: keywords`);
+      settings.push({ id, title: pane.title.trim(), description, icon, order, view, store, category: category.trim(), keywords });
     }
   }
-  return { shell: { version: 1, application, launcher, settings }, explicit: true };
+
+  const commands: ShellCommandContribution[] = [];
+  const commandIds = new Set<string>();
+  if (decl.commands !== undefined && decl.commands !== null) {
+    if (!Array.isArray(decl.commands)) throw new Error('shell.commands must be a list');
+    for (let i = 0; i < decl.commands.length; i++) {
+      const item = decl.commands[i];
+      const prefix = `shell.commands[${i}]`;
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error(`${prefix} must be a map`);
+      const cmd = item as Record<string, unknown>;
+      for (const key of Object.keys(cmd)) if (!COMMAND_KEYS.has(key)) throw new Error(`${prefix}: unsupported field "${key}" in version 1`);
+      const id = typeof cmd.id === 'string' ? cmd.id : '';
+      if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${prefix}: id invalid: "${id}" (lowercase identifier)`);
+      if (commandIds.has(id)) throw new Error(`${prefix}: id duplicated: "${id}"`);
+      commandIds.add(id);
+      if (typeof cmd.title !== 'string' || !cmd.title.trim()) throw new Error(`${prefix}: title required`);
+      const description = typeof cmd.description === 'string' ? cmd.description : '';
+      const icon = typeof cmd.icon === 'string' ? cmd.icon : '';
+      const category = typeof cmd.category === 'string' && cmd.category.trim() ? cmd.category.trim() : 'General';
+      const order = shellOrder(cmd.order, 100, prefix);
+      const shortcut = cmd.shortcut === undefined ? '' : cmd.shortcut;
+      if (typeof shortcut !== 'string' || shortcut.length > 32) throw new Error(`${prefix}: shortcut must be a short string`);
+      const keywords = shellStringList(cmd.keywords, `${prefix}: keywords`);
+      const visible = shellBool(cmd.visible, true, `${prefix}: visible`);
+      const enabled = shellBool(cmd.enabled, true, `${prefix}: enabled`);
+      if (typeof cmd.action !== 'object' || cmd.action === null || Array.isArray(cmd.action)) throw new Error(`${prefix}: action must be a map`);
+      const act = cmd.action as Record<string, unknown>;
+      for (const key of Object.keys(act)) if (!ACTION_KEYS.has(key)) throw new Error(`${prefix}.action: unsupported field "${key}" in version 1`);
+      const kind = act.kind;
+      const action: ShellCommandAction = { kind: kind as ShellCommandAction['kind'] };
+      if (kind === 'route') {
+        if (typeof act.route !== 'string' || !act.route.startsWith('#/') || act.route.length > 2000 || /[\r\n]/.test(act.route)) throw new Error(`${prefix}.action: route must be a safe "#/" hash route`);
+        action.route = act.route;
+      } else if (kind === 'system') {
+        if (typeof act.system !== 'string' || !SYSTEM_ACTIONS.has(act.system)) throw new Error(`${prefix}.action: system must be about or sign-out`);
+        action.system = act.system;
+      } else if (kind === 'event') {
+        if (typeof act.event !== 'string' || !/^[a-z0-9][a-z0-9_.-]*\.[a-z0-9_.-]+$/.test(act.event) || act.event.length > 160) throw new Error(`${prefix}.action: event must be a namespaced event name`);
+        action.event = act.event;
+      } else throw new Error(`${prefix}.action.kind must be route, system or event`);
+      commands.push({ id, title: cmd.title.trim(), description, icon, category, order, shortcut: shortcut.trim(), keywords, visible, enabled, action });
+    }
+  }
+
+  const menus: ShellMenuContribution[] = [];
+  const menuIds = new Set<string>();
+  if (decl.menus !== undefined && decl.menus !== null) {
+    if (!Array.isArray(decl.menus)) throw new Error('shell.menus must be a list');
+    for (let i = 0; i < decl.menus.length; i++) {
+      const item = decl.menus[i];
+      const prefix = `shell.menus[${i}]`;
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error(`${prefix} must be a map`);
+      const menu = item as Record<string, unknown>;
+      for (const key of Object.keys(menu)) if (!MENU_KEYS.has(key)) throw new Error(`${prefix}: unsupported field "${key}" in version 1`);
+      const id = typeof menu.id === 'string' ? menu.id : '';
+      if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${prefix}: id invalid: "${id}" (lowercase identifier)`);
+      if (menuIds.has(id)) throw new Error(`${prefix}: id duplicated: "${id}"`);
+      menuIds.add(id);
+      if (typeof menu.title !== 'string' || !menu.title.trim()) throw new Error(`${prefix}: title required`);
+      const order = shellOrder(menu.order, 100, prefix);
+      if (!Array.isArray(menu.commands) || !menu.commands.length || menu.commands.some((x) => typeof x !== 'string')) throw new Error(`${prefix}: commands must be a non-empty list`);
+      const refs: string[] = [];
+      for (const ref of menu.commands as string[]) {
+        if (!commandIds.has(ref)) throw new Error(`${prefix}: unknown command "${ref}"`);
+        if (refs.includes(ref)) throw new Error(`${prefix}: duplicate command "${ref}"`);
+        refs.push(ref);
+      }
+      menus.push({ id, title: menu.title.trim(), order, commands: refs });
+    }
+  }
+
+  const status: ShellStatusContribution[] = [];
+  const statusIds = new Set<string>();
+  if (decl.status !== undefined && decl.status !== null) {
+    if (!Array.isArray(decl.status)) throw new Error('shell.status must be a list');
+    for (let i = 0; i < decl.status.length; i++) {
+      const item = decl.status[i];
+      const prefix = `shell.status[${i}]`;
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error(`${prefix} must be a map`);
+      const entry = item as Record<string, unknown>;
+      for (const key of Object.keys(entry)) if (!STATUS_KEYS.has(key)) throw new Error(`${prefix}: unsupported field "${key}" in version 1`);
+      const id = typeof entry.id === 'string' ? entry.id : '';
+      if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${prefix}: id invalid: "${id}" (lowercase identifier)`);
+      if (statusIds.has(id)) throw new Error(`${prefix}: id duplicated: "${id}"`);
+      statusIds.add(id);
+      if (typeof entry.title !== 'string' || !entry.title.trim()) throw new Error(`${prefix}: title required`);
+      const description = typeof entry.description === 'string' ? entry.description : '';
+      const icon = typeof entry.icon === 'string' ? entry.icon : '';
+      const order = shellOrder(entry.order, 100, prefix);
+      const visible = shellBool(entry.visible, true, `${prefix}: visible`);
+      let command: string | null = null;
+      if (entry.command !== undefined && entry.command !== null) {
+        if (typeof entry.command !== 'string' || !commandIds.has(entry.command)) throw new Error(`${prefix}: unknown command "${String(entry.command)}"`);
+        command = entry.command;
+      }
+      status.push({ id, title: entry.title.trim(), description, icon, order, visible, command });
+    }
+  }
+  return { shell: { version: 1, application, launcher, settings, commands, menus, status }, explicit: true };
 }
 
 /** Validate a parsed module.yaml. Returns the manifest, or throws with the
@@ -415,7 +586,7 @@ export class ModuleHost {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
       status: 'loaded', loadError: null, warnings: [], tools: [], tiles: [], hooks: [],
       surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null,
-      shell: { version: 1, application: false, launcher: false, settings: [] }, contributions: [],
+      shell: { version: 1, application: false, launcher: false, settings: [], commands: [], menus: [], status: [] }, contributions: [],
     };
     const hooks = new Map<HookPoint, { moduleId: string; fn: (...args: never[]) => Promise<unknown> }[]>();
     const toolManifests: ToolManifest[] = [];

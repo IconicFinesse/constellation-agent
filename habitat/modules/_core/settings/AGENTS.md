@@ -45,14 +45,24 @@ user page in this frame).
   dirty, Profile has a Reload, status lines are toned (success
   #9ce3b2, error #ff9eab), buttons are 34px / 10px radius.
 - **Engine** is read-only facts from `/health`.
-- **Module settings (0.108.0):** Settings renders the `Module settings`
-  card from loaded modules' `shell.settings` declarations in `order` then
-  module/pane title order. It owns the heading/description chrome and
-  calls `host.shell.mountSettingsPane(body, ownerId, paneId)` per pane;
-  the host mounts the pane with the CONTRIBUTOR'S view/store, CSS, and
-  brokered API. Pane unmounts are collected and run with Settings; a
+- **Module settings (0.108.0; split host pages 0.109.0):** Settings is a
+  searchable, categorized host shell (`view.html`/`store.ts`) that renders
+  every declared `shell.settings` page/contribution from
+  `host.shell.listSettings()` in a category sidebar with search. Core pages
+  are themselves declared panes in `settings/module.yaml`: Profile
+  (`page-profile.*`), Agent soul (`page-identity-soul.*`), About Brauk
+  (`page-identity-user.*`), Password (`page-password.*`), Provider
+  (`page-provider.*`), Engine (`page-engine.*`), each with its own view and
+  store (shared DOM helpers in `settings-ui.ts`). Settings owns navigation,
+  category grouping/order, search, page header, active-page mounting, and
+  failure display. Selection uses stable hash queries
+  `#/m/_core/settings?page=<owner>:<pane>`; `host.shell.openSettings()`
+  targets the same route. The host mounts every pane with the CONTRIBUTOR'S
+  view/store, CSS, and brokered API; old mounts unmount before new ones; a
   failing pane is replaced by its error line locally, never blanking the
-  page. Reference's `reference` pane is the working example.
+  page. Reference's `reference` pane is the working non-Settings example.
+  Module panes without `category` default to `Modules`; keywords feed
+  Settings search. No cross-store access: each page uses its own API.
 - Admin keeps Status / Sessions / Modules / Trail — the stable
   troubleshooting surface, per Brauk's Step 2B direction that admin
   stays lean and stable.

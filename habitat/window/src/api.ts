@@ -26,9 +26,17 @@ export interface Health { ok: boolean; authConfigured: boolean; phase: number; p
 export interface ModuleContribution { seam: string; path: string }
 export interface SettingsPaneContribution {
   id: string; title: string; description: string; icon: string; order: number; view: string; store: string | null;
+  category: string; keywords: string[];
 }
 export interface ModuleShell {
   version: 1; application: boolean; launcher: boolean; settings: SettingsPaneContribution[];
+  commands: {
+    id: string; title: string; description: string; icon: string; category: string; order: number;
+    shortcut: string; keywords: string[]; visible: boolean; enabled: boolean;
+    action: { kind: 'route' | 'system' | 'event'; route?: string; system?: string; event?: string };
+  }[];
+  menus: { id: string; title: string; order: number; commands: string[] }[];
+  status: { id: string; title: string; description: string; icon: string; order: number; visible: boolean; command: string | null }[];
 }
 export interface ModuleInfo {
   id: string; author: string; name: string; title: string; description: string; icon: string; color: string;

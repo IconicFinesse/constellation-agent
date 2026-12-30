@@ -41,6 +41,12 @@ runtime banner appears in explicit recovery), **Diagnostics** (v1's diagnostics 
   carries the context), and no Agent tab (D-F-5: Settings owns
   provider/model; there is no second chat surface).
 
+- Modules rescan (0.109.0): a successful rescan dispatches the window
+  event `ca:shell-registry-changed`, which the Dock and Settings host
+  listen to so new/removed apps, Settings pages, commands, and status
+  entries appear without reloading the page. Keep this event emission
+  when editing the rescan path.
+
 ## Rules for editors
 
 - All record content renders through `textContent`. Never innerHTML a

@@ -75,9 +75,37 @@ shell:
       title: Star Log
       description: Journal preferences
       icon: "tune"
+      category: Modules   # Account | Agent | AI & Models | System | Modules
       order: 50
+      keywords: ["journal", "star log"]
       view: settings-pane.html
       store: settings-pane.ts
+  commands:               # optional typed commands (menus, Dock search)
+    - id: open-starlog
+      title: Open Star Log
+      description: Browse the journal
+      icon: auto_stories
+      category: Star Log
+      order: 10
+      keywords: ["journal"]
+      visible: true
+      enabled: true
+      action:
+        kind: route       # route | system | event
+        route: "#/m/brauk/starlog"
+  menus:                  # optional menus for this app's Menu Bar slot
+    - id: starlog
+      title: Star Log
+      order: 10
+      commands: ["open-starlog"]
+  status:                 # optional typed status entries
+    - id: entry-count
+      title: Entries
+      description: Journal entry count
+      icon: menu_book
+      order: 10
+      visible: false      # publish live with host.shell.publishStatus
+      command: open-starlog
 tools:
   - name: starlog_add
     description: Append an entry to the star log
@@ -94,7 +122,17 @@ Rules that matter:
   view internal; `launcher: false` keeps the route addressable without an
   Applications entry. `settings[].view` / `settings[].store` are safe
   root-level files in this module and receive this module's own brokered
-  API when Settings mounts the pane.
+  API when Settings mounts the pane; `category` defaults to `Modules` and
+  `keywords` feed Settings search. `commands` take safe `route` (`#/…`),
+  allowlisted `system` (`about`/`sign-out`), or namespaced `event`
+  actions; `menus` and `status` reference local command ids. List values in
+  this YAML subset are one-line JSON arrays (`["a", "b"]`).
+- The Menu Bar (`_core/topbar`) owns the Constellation menu, active-app
+  menus, generated Applications menu, and typed status cluster; the Dock
+  (`_core/dock`, 0.109.0) is the persistent launcher/search surface over
+  apps, Settings pages, and visible commands. Its preference record is
+  versioned (`{version: 1, pins: [...]}`); never overwrite an unsupported
+  future schema.
 - Tool names match `^[a-z][a-z0-9_]*$` and must not collide with core tools
   (the core wins collisions; yours is refused and the refusal is recorded).
 - `gate: gated` means the call **holds for the admin's decision** before it
