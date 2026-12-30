@@ -1,11 +1,13 @@
 <div class="os-dock" data-panel-store="store.ts">
   <div class="os-dock-search">
     <x-icon class="os-dock-search-icon">search</x-icon>
-    <input class="os-dock-search-input" type="search" placeholder="Search apps, settings, commands" aria-label="Search apps, Settings, and commands" autocomplete="off" spellcheck="false">
+    <input class="os-dock-search-input" type="search" placeholder="Search apps, settings…" aria-label="Search apps, Settings, and commands" autocomplete="off" spellcheck="false">
     <button type="button" class="os-dock-search-clear" aria-label="Clear search" hidden><x-icon>close</x-icon></button>
   </div>
   <div class="os-dock-results" role="listbox" aria-label="Search results" hidden></div>
   <nav class="os-dock-items" aria-label="Applications"></nav>
+  <button type="button" class="os-dock-more-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="os-dock-more-panel" aria-label="More applications" hidden><x-icon>apps</x-icon><span>More</span></button>
+  <div class="os-dock-more-panel" id="os-dock-more-panel" role="dialog" aria-label="More applications" hidden></div>
   <button type="button" class="os-dock-customize-toggle" aria-haspopup="dialog" aria-expanded="false"><x-icon>tune</x-icon><span>Customize</span></button>
   <div class="os-dock-customize-panel" role="dialog" aria-label="Customize Dock" hidden></div>
 </div>

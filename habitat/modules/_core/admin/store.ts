@@ -110,7 +110,13 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let tabsEl: El | null = null;
 
   function show(tab: Tab): void {
-    if (tabsEl) for (const b of [...tabsEl.children] as El[]) b.classList.toggle('active', b.dataset.tab === tab);
+    if (tabsEl) for (const b of [...tabsEl.children] as El[]) {
+      const active = b.dataset.tab === tab;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+      b.tabIndex = active ? 0 : -1;
+    }
+    if (body) body.setAttribute('aria-labelledby', `admin-tab-${tab.toLowerCase()}`);
     if (!body) return;
     body.innerHTML = '';
     if (tab === 'Dashboard') renderDashboard(body);
@@ -863,11 +869,33 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       body = el.querySelector('#admin-body');
       tabsEl = el.querySelector('#admin-tabs');
       if (tabsEl) {
+        tabsEl.setAttribute('role', 'tablist');
+        tabsEl.setAttribute('aria-label', 'Admin sections');
         for (const t of TABS) {
           const b = h('button', 'admin-tab') as HTMLButtonElement;
           b.dataset.tab = t.id;
+          b.id = `admin-tab-${t.id.toLowerCase()}`;
+          b.setAttribute('role', 'tab');
+          b.setAttribute('aria-label', t.id);
+          b.setAttribute('aria-controls', 'admin-body');
+          b.setAttribute('aria-selected', 'false');
+          b.tabIndex = -1;
+          b.title = t.id;
           b.append(icon(t.icon), h('span', 'tab-label', t.id));
           b.addEventListener('click', () => show(t.id));
+          b.addEventListener('keydown', (ev: KeyboardEvent) => {
+            const idx = TABS.findIndex((x) => x.id === t.id);
+            let next = idx;
+            if (ev.key === 'ArrowRight') next = (idx + 1) % TABS.length;
+            else if (ev.key === 'ArrowLeft') next = (idx - 1 + TABS.length) % TABS.length;
+            else if (ev.key === 'Home') next = 0;
+            else if (ev.key === 'End') next = TABS.length - 1;
+            else return;
+            ev.preventDefault();
+            const target = TABS[next];
+            show(target.id);
+            tabsEl?.querySelector<HTMLButtonElement>(`#admin-tab-${target.id.toLowerCase()}`)?.focus();
+          });
           tabsEl.appendChild(b);
         }
       }

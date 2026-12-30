@@ -33,7 +33,11 @@ menu, and typed status cluster, and hosts `bar_start`, the legacy
 `frame-menu` visual slot, `topbar-left`, `topbar-center`, and
 `topbar-right` for everyone else. The Dock is persistent outside the
 router stage and searches declared applications, Settings pages, and
-commands; its versioned pins/order record lives in module KV.
+commands; its versioned pins/order record lives in module KV. Since
+0.115.0 the Dock opens with seven pinned apps (Spaces, Agent, Files,
+Documentation, Time Travel, Approvals, Settings) plus a **More**
+popover for every other launcher app, so no launcher app is hidden;
+Dock prefs migrate v1 → v2 without dropping pins.
 
 The Desktop does not use panel seams: modules offer widget types through
 `module.yaml`'s `widgets:` and `ext/widgets/<id>.html` fragments, and
@@ -74,6 +78,16 @@ move/resize and Agent chat-image open, the skip link targets the active
 main region, focus rings use the shared `--os-focus-ring`, active states
 are not color-only, `prefers-reduced-motion` disables shell transitions,
 and <=480px breakpoints stack without horizontal overflow.
+
+Shell polish (0.115.0): the shell measures the real Dock height with a
+ResizeObserver and writes `--os-dock-height` / `--os-dock-clearance`,
+reserving room for the Dock plus the compact Agent composer
+(`--os-citizen-clearance`) so wrapped or More-capable layouts never clip
+page endings. Admin tabs carry names, tooltips, tab semantics, and
+arrow/Home/End keys; Settings navigation wraps at <=800px instead of
+clipping; topbar frame-menu links get `aria-current="page"` on their
+active route; Browser defaults to `launcher: false` on the web (its route
+stays addressable until a native desktop shell exists).
 
 > Modules never touch the DOM outside their own root, never hold
 > credentials, and never call the backend except through the

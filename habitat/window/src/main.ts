@@ -103,11 +103,18 @@ function startTrails(): void {
    furniture (the module index, the engine line) lives in the Admin
    module, not the shell (D-F-7). */
 
+let dockObserver: ResizeObserver | null = null;
+let dockResizeHandler: (() => void) | null = null;
+
 async function renderShell(): Promise<void> {
   // Learn the running build before any module compiles are requested,
   // so their URLs are cache-busted to this build (see api.ts).
   const h = await getHealth().catch(() => null);
   if (h?.image) setBuildVersion(h.image);
+  dockObserver?.disconnect();
+  dockObserver = null;
+  if (dockResizeHandler) window.removeEventListener('resize', dockResizeHandler);
+  dockResizeHandler = null;
   app.innerHTML = '';
   startTrails();
 
@@ -121,6 +128,27 @@ async function renderShell(): Promise<void> {
   const dockHost = el('footer', 'onscreen-dock');
   dockHost.innerHTML = '<x-extension seam="dock-bar"></x-extension>';
   app.appendChild(dockHost);
+
+  // OS-5 (0.115.0): measure the real Dock (wrapping/More-capable) and
+  // publish the clearance tokens the stage, dashboard, agent and toasts use.
+  dockResizeHandler = () => {
+    const rect = dockHost.getBoundingClientRect();
+    const dockInset = Math.max(0, Math.ceil(window.innerHeight - rect.top));
+    const rootStyle = document.documentElement.style;
+    if (!dockInset || rect.height <= 0) {
+      rootStyle.removeProperty('--os-dock-height');
+      rootStyle.removeProperty('--os-dock-clearance');
+      return;
+    }
+    const citizen = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--os-citizen-clearance')) || 64;
+    rootStyle.setProperty('--os-dock-height', `${Math.ceil(rect.height)}px`);
+    rootStyle.setProperty('--os-dock-clearance', `${dockInset + 10 + Math.ceil(citizen)}px`);
+  };
+  dockResizeHandler();
+  dockObserver = new ResizeObserver(dockResizeHandler);
+  dockObserver.observe(dockHost);
+  window.addEventListener('resize', dockResizeHandler);
+  window.requestAnimationFrame(() => dockResizeHandler?.());
 
   // Sign-out is the shell's one retained bar duty: the token and the
   // sign-in screen live here, so the topbar module asks via event.
@@ -152,7 +180,12 @@ async function renderShell(): Promise<void> {
   moduleHost.setChromeElements(header as HTMLElement, dockHost as HTMLElement);
   moduleHost.startShellIntents();
   void moduleHost.composeInto(header as HTMLElement);
-  void moduleHost.composeInto(dockHost as HTMLElement);
+  void moduleHost.composeInto(dockHost as HTMLElement).then(() => {
+    dockResizeHandler?.();
+    window.requestAnimationFrame(() => dockResizeHandler?.());
+    window.setTimeout(() => dockResizeHandler?.(), 250);
+    void document.fonts?.ready.then(() => dockResizeHandler?.());
+  });
 
   // The citizen (the agent) is simply PRESENT, as in v1 — it mounts
   // with the shell and rests on every page; there is no launcher step.
@@ -202,6 +235,7 @@ async function renderShell(): Promise<void> {
 
   window.addEventListener('hashchange', () => { void renderRoute(); });
   await renderRoute();
+  dockResizeHandler?.();
 }
 
 async function boot(): Promise<void> {

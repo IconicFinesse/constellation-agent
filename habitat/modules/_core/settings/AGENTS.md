@@ -69,3 +69,8 @@ user page in this frame).
 - v1's LLM-dialog extras (max tokens, prompt-budget ratios, params
   YAML) are deliberately absent: the 2.0 engine has no such knobs,
   and a control without machinery behind it is fabrication.
+- Narrow layout (0.115.0, OS-6): at ≤800px `.settings-nav` wraps
+  (`flex-wrap: wrap; overflow: visible`) and items stay
+  `flex: 0 0 auto; max-width: 100%`, so every pane title (including
+  "Reference pane") stays fully legible without a clipped horizontal
+  scroller. Keep the wrap when changing the sidebar.

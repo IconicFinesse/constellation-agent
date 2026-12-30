@@ -94,9 +94,9 @@
 @media (max-width: 800px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
   .settings-sidebar { position: static; min-width: 0; }
-  .settings-nav { flex-direction: row; max-height: none; overflow-x: auto; padding-bottom: 2px; }
+  .settings-nav { flex-direction: row; flex-wrap: wrap; max-height: none; overflow: visible; padding-bottom: 0; gap: 4px; }
   .settings-nav-category { display: none; }
-  .settings-nav-item { flex: none; width: auto; min-height: 34px; }
+  .settings-nav-item { flex: 0 0 auto; width: auto; max-width: 100%; min-height: 34px; }
   .settings-nav-owner { display: none; }
   .settings-module-body > .settings-grid { grid-template-columns: minmax(0, 1fr); }
   .settings-grid { grid-template-columns: minmax(0, 1fr); }

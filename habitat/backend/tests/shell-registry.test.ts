@@ -325,8 +325,10 @@ test('shipped _core modules declare shell explicitly; no core app anchors remain
   assert.match(dockStore, /host\.shell\.listCommands\(\)/);
   assert.match(dockStore, /host\.shell\.listSettings\(\)/);
   assert.match(dockStore, /host\.shell\.onActiveApp\(/);
-  assert.match(dockStore, /version: 1/);
+  assert.match(dockStore, /version: 2/);
   assert.match(dockStore, /unsupported or newer schema/);
+  assert.match(dockStore, /DEFAULT_DOCK_PINS/);
+  assert.match(dockStore, /os-dock-more-toggle/);
 
   const settingsManifest = validateManifest(parseYaml(fs.readFileSync(path.join(coreRoot, 'settings', 'module.yaml'), 'utf8')), 'settings');
   assert.deepEqual(settingsManifest.shell.settings.map((p) => p.id), ['profile', 'identity-soul', 'identity-user', 'password', 'provider', 'engine']);
