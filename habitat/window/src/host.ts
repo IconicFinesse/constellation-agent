@@ -45,6 +45,13 @@ export interface ShellSettingsInfo extends SettingsPaneContribution {
   fullId: string; ownerId: string; ownerTitle: string; ownerIcon: string; route: string;
 }
 export interface ShellChrome { top: number; bottom: number }
+export interface ShellAppOpenOptions { mode?: 'focused' | 'beside' }
+export interface ShellContextValue { summary: string; actions?: string[] }
+export interface ShellContextProvenance { ownerId: string; ownerTitle: string; contextId: string; providerTitle: string }
+export interface ShellContextInfo {
+  id: string; contextId: string; ownerId: string; ownerTitle: string; title: string; description: string;
+  summary: string; actions: ShellCommandInfo[]; provenance: ShellContextProvenance;
+}
 
 /** Explicit typed Space context (Constellation OS Item 4): replaces the
  *  browser-local-only `localStorage['ca2-space']` coordination. The Shell
@@ -90,8 +97,13 @@ export interface SurfaceMount {
 export interface ShellService {
   /** Launcher-visible, loaded applications in stable alphabetical order. */
   listApps(): Promise<ShellAppInfo[]>;
-  /** Open a declared application through its stable module route. */
-  openApp(id: string): Promise<boolean>;
+  /** Open a declared application focused (default) or docked beside the
+   *  current app in the shell-owned beside pane. */
+  openApp(id: string, options?: ShellAppOpenOptions): Promise<boolean>;
+  /** Close the shell-owned beside pane, if open. */
+  closeBeside(): void;
+  /** The app currently shown in the beside pane, if any. */
+  besideApp(): ShellAppInfo | null;
   /** Application identity for the currently mounted route, if it is an app. */
   activeApp(): ShellAppInfo | null;
   /** Subscribe to route application identity; returns an unsubscribe function. */
@@ -105,6 +117,14 @@ export interface ShellService {
   listStatus(): Promise<ShellStatusInfo[]>;
   publishStatus(statusId: string, value: ShellStatusValue): void;
   onStatus(handler: () => void): () => void;
+  /** Live context summaries with explicit provenance; unpublished providers disappear. */
+  listContexts(): Promise<ShellContextInfo[]>;
+  /** Publish/refresh this module's declared context summary and permitted actions. */
+  publishContext(contextId: string, value: ShellContextValue): Promise<boolean>;
+  /** Clear this module's published context summary (provider unavailable). */
+  clearContext(contextId: string): void;
+  /** Subscribe to context summary changes; returns the unsubscribe function. */
+  onContexts(handler: () => void): () => void;
   listSettings(): Promise<ShellSettingsInfo[]>;
   openSettings(ownerId: string, paneId: string): Promise<boolean>;
   chrome(): ShellChrome;
@@ -275,6 +295,15 @@ export class WindowHost {
   private activeAppListeners = new Set<(app: ShellAppInfo | null) => void>();
   private statusValues = new Map<string, ShellStatusValue>();
   private statusListeners = new Set<() => void>();
+  private contextValues = new Map<string, { summary: string; actions: string[] }>();
+  private contextListeners = new Set<() => void>();
+  private besideEl: HTMLElement | null = null;
+  private besideHandle: { store: ModuleStore | null; styleEl: HTMLStyleElement | null; id: string; info: ModuleInfo } | null = null;
+  private besideInfo: ShellAppInfo | null = null;
+  private besideListeners = new Set<(app: ShellAppInfo | null) => void>();
+  private besideOpenSeq = 0;
+  private shellIntentTimer: number | null = null;
+  private shellIntentSince = 0;
   private spaceOpenState = false;
   private spaceOpenListeners = new Set<(open: boolean) => void>();
   private spaceContext: ShellSpaceContext | null = null;
@@ -305,8 +334,10 @@ export class WindowHost {
       }
       return true;
     });
+    const leaving = this.mountedId;
     this.store = null;
     this.mountedId = null;
+    if (leaving) this.clearContextsForOwner(leaving);
     this.setActiveApp(null);
     this.styleEl?.remove();
     this.styleEl = null;
@@ -349,16 +380,116 @@ export class WindowHost {
       .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
   }
 
-  async openApp(id: string): Promise<boolean> {
+  async openApp(id: string, options: ShellAppOpenOptions = {}): Promise<boolean> {
     const { modules } = await getModules();
     const info = modules.find((m) => m.id === id && m.status === 'loaded' && m.shell?.application);
     if (!info) return false;
+    if (options.mode === 'beside') return this.openBeside(info);
     const route = moduleRoute(info.author, info.name);
     if (location.hash !== route) location.hash = route;
     return true;
   }
 
   activeApp(): ShellAppInfo | null { return this.activeAppInfo; }
+
+  besideApp(): ShellAppInfo | null { return this.besideInfo ? { ...this.besideInfo } : null; }
+
+  /** Shell-owned docked beside pane (Item 5). It mounts the app's normal
+   *  view with its own store/API but never mutates the route or layout and
+   *  never reaches into the neighboring app's DOM or state. */
+  private async openBeside(info: ModuleInfo): Promise<boolean> {
+    this.closeBeside();
+    const seq = this.besideOpenSeq;
+    const wrap = document.createElement('aside');
+    wrap.className = 'shell-beside';
+    wrap.setAttribute('role', 'complementary');
+    const head = document.createElement('div');
+    head.className = 'shell-beside-head';
+    const title = document.createElement('span');
+    title.textContent = info.title;
+    const close = document.createElement('button');
+    close.className = 'shell-beside-close';
+    close.type = 'button';
+    close.textContent = '✕';
+    close.setAttribute('aria-label', 'Close beside pane');
+    close.addEventListener('click', () => this.closeBeside());
+    head.append(title, close);
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'shell-beside-body';
+    wrap.append(head, bodyEl);
+    document.body.appendChild(wrap);
+    try {
+      const handle = await this.mountInto(bodyEl, info.author, info.name, 'view.html', {
+        globalCss: true,
+        composeSeams: false,
+      });
+      if (!handle) { wrap.remove(); return false; }
+      if (seq !== this.besideOpenSeq) {
+        try { handle.store?.unmount?.(); } catch { /* isolated */ }
+        handle.styleEl?.remove();
+        wrap.remove();
+        return false;
+      }
+      this.besideEl = wrap;
+      this.besideHandle = handle;
+      this.besideInfo = this.appFromInfo(info);
+      title.textContent = info.title;
+      for (const handler of [...this.besideListeners]) {
+        try { handler(this.besideInfo); } catch { /* isolated */ }
+      }
+      return true;
+    } catch (err) {
+      try { this.retirePanelStores(bodyEl); } catch { /* isolated */ }
+      wrap.remove();
+      if (seq !== this.besideOpenSeq) return false;
+      showToast(`Could not open ${info.title} beside the current app: ${err instanceof Error ? err.message.split('\n')[0] : 'error'}`, 'error');
+      return false;
+    }
+  }
+
+  closeBeside(): void {
+    this.besideOpenSeq += 1;
+    if (!this.besideEl && !this.besideHandle) return;
+    const owner = this.besideInfo?.id ?? null;
+    try { this.besideHandle?.store?.unmount?.(); } catch { /* isolated */ }
+    this.besideHandle?.styleEl?.remove();
+    this.besideHandle = null;
+    this.besideEl?.remove();
+    this.besideEl = null;
+    this.besideInfo = null;
+    if (owner && owner !== this.mountedId) this.clearContextsForOwner(owner);
+    for (const handler of [...this.besideListeners]) {
+      try { handler(null); } catch { /* isolated */ }
+    }
+  }
+
+  onBesideApp(handler: (app: ShellAppInfo | null) => void): () => void {
+    this.besideListeners.add(handler);
+    return () => { this.besideListeners.delete(handler); };
+  }
+
+  /** Poll the backend's in-memory shell intent queue (Item 5): Agent tool
+   *  open/run-command requests land in the connected window through the same
+   *  validated openApp/runCommand paths pointer actions use. */
+  startShellIntents(): void {
+    if (this.shellIntentTimer !== null) return;
+    const poll = async (): Promise<void> => {
+      if (!getToken()) return;
+      try {
+        const res = await api<{ ok: true; seq: number; intents: { seq: number; kind: string; app?: string; mode?: string; commandId?: string }[] }>(`/api/shell/intents?since=${this.shellIntentSince}`);
+        for (const intent of res.intents) {
+          this.shellIntentSince = Math.max(this.shellIntentSince, intent.seq);
+          if (intent.kind === 'open-app' && intent.app) {
+            await this.openApp(intent.app, { mode: intent.mode === 'beside' ? 'beside' : 'focused' });
+          } else if (intent.kind === 'run-command' && intent.commandId) {
+            await this.runCommand(intent.commandId);
+          }
+        }
+      } catch { /* signed out/offline */ }
+    };
+    this.shellIntentTimer = window.setInterval(() => { void poll(); }, 1500);
+    void poll();
+  }
 
   onActiveApp(handler: (app: ShellAppInfo | null) => void): () => void {
     this.activeAppListeners.add(handler);
@@ -470,6 +601,69 @@ export class WindowHost {
   onStatus(handler: () => void): () => void {
     this.statusListeners.add(handler);
     return () => { this.statusListeners.delete(handler); };
+  }
+
+  private notifyContexts(): void {
+    for (const handler of [...this.contextListeners]) {
+      try { handler(); } catch { /* isolated */ }
+    }
+  }
+
+  async listContexts(): Promise<ShellContextInfo[]> {
+    const { modules } = await getModules();
+    const out: ShellContextInfo[] = [];
+    for (const m of modules) {
+      if (m.status !== 'loaded' || !m.shell) continue;
+      const commands = this.commandsFor([m]);
+      const byLocal = new Map(commands.map((c) => [c.localId, c]));
+      for (const ctx of m.shell.context ?? []) {
+        const key = `${m.id}:${ctx.id}`;
+        const live = this.contextValues.get(key);
+        if (!live || !live.summary) continue;
+        const allowed = new Set(ctx.commands);
+        const actions = live.actions.filter((ref) => allowed.has(ref)).map((ref) => byLocal.get(ref)).filter((c): c is ShellCommandInfo => !!c);
+        out.push({
+          id: key, contextId: ctx.id, ownerId: m.id, ownerTitle: m.title,
+          title: ctx.title, description: ctx.description, summary: live.summary, actions,
+          provenance: { ownerId: m.id, ownerTitle: m.title, contextId: ctx.id, providerTitle: ctx.title },
+        });
+      }
+    }
+    return out.sort((a, b) => a.ownerTitle.localeCompare(b.ownerTitle, undefined, { sensitivity: 'base' }) || a.contextId.localeCompare(b.contextId));
+  }
+
+  async publishContext(ownerId: string, contextId: string, value: ShellContextValue): Promise<boolean> {
+    if (!value || typeof value.summary !== 'string') return false;
+    const summary = value.summary.trim().slice(0, 500);
+    if (!summary) return false;
+    const { modules } = await getModules().catch(() => ({ modules: [] as ModuleInfo[] }));
+    const owner = modules.find((m) => m.id === ownerId && m.status === 'loaded' && m.shell);
+    const declared = owner?.shell?.context?.find((c) => c.id === contextId);
+    if (!owner || !declared) return false;
+    const allowed = new Set(declared.commands);
+    const actions = value.actions === undefined ? [] : Array.isArray(value.actions) ? value.actions.filter((x): x is string => typeof x === 'string') : null;
+    if (actions === null || actions.some((ref) => !allowed.has(ref))) return false;
+    this.contextValues.set(`${ownerId}:${contextId}`, { summary, actions: [...new Set(actions)] });
+    this.notifyContexts();
+    return true;
+  }
+
+  clearContext(ownerId: string, contextId: string): void {
+    const key = `${ownerId}:${contextId}`;
+    if (this.contextValues.delete(key)) this.notifyContexts();
+  }
+
+  private clearContextsForOwner(ownerId: string): void {
+    let changed = false;
+    for (const key of [...this.contextValues.keys()]) {
+      if (key.startsWith(`${ownerId}:`)) { this.contextValues.delete(key); changed = true; }
+    }
+    if (changed) this.notifyContexts();
+  }
+
+  onContexts(handler: () => void): () => void {
+    this.contextListeners.add(handler);
+    return () => { this.contextListeners.delete(handler); };
   }
 
   async listSettings(): Promise<ShellSettingsInfo[]> {
@@ -1083,7 +1277,9 @@ export class WindowHost {
       },
       shell: {
         listApps: () => this.listApps(),
-        openApp: (id: string) => this.openApp(id),
+        openApp: (id: string, options?: ShellAppOpenOptions) => this.openApp(id, options),
+        closeBeside: () => this.closeBeside(),
+        besideApp: () => this.besideApp(),
         activeApp: () => this.activeApp(),
         onActiveApp: (handler) => this.onActiveApp(handler),
         mountSettingsPane: (target, ownerId, paneId) => this.mountSettingsPane(target, ownerId, paneId),
@@ -1094,6 +1290,10 @@ export class WindowHost {
         listStatus: () => this.listStatus(),
         publishStatus: (statusId, value) => this.publishStatus(info.id, statusId, value),
         onStatus: (handler) => this.onStatus(handler),
+        listContexts: () => this.listContexts(),
+        publishContext: (contextId, value) => this.publishContext(info.id, contextId, value),
+        clearContext: (contextId) => this.clearContext(info.id, contextId),
+        onContexts: (handler) => this.onContexts(handler),
         listSettings: () => this.listSettings(),
         openSettings: (ownerId, paneId) => this.openSettings(ownerId, paneId),
         chrome: () => this.chrome(),

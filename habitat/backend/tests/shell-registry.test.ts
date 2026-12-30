@@ -40,7 +40,7 @@ test('shell manifest v1: legacy views infer apps; explicit presentation override
   const legacyApp = validateManifest({ title: 'Legacy', view: 'view.html' }, 'legacy');
   assert.equal(legacyApp.shellExplicit, false);
   assert.deepEqual(legacyApp.shell, {
-    version: 1, application: true, launcher: true, settings: [], commands: [], menus: [], status: [],
+    version: 1, application: true, launcher: true, settings: [], commands: [], menus: [], status: [], context: [],
   });
   assert.equal(legacyApp.shell.application, true);
 
@@ -172,7 +172,7 @@ shell:
   const byId = new Map(infos.map((i) => [i.id, i]));
   assert.equal(byId.get('probe/legacy')?.status, 'loaded');
   assert.deepEqual(byId.get('probe/legacy')?.shell, {
-    version: 1, application: true, launcher: true, settings: [], commands: [], menus: [], status: [],
+    version: 1, application: true, launcher: true, settings: [], commands: [], menus: [], status: [], context: [],
   });
 
   const internal = byId.get('probe/internal');

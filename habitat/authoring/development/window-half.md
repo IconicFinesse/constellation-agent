@@ -161,6 +161,15 @@ active-app switching, and search across apps, Settings pages, and visible
 commands. Everything rides the typed `host.shell` contract — no module
 reaches into the Menu Bar's DOM.
 
+On the same contract, an app can declare `shell.context` and publish a
+concise summary for the Agent's context strip with
+`host.shell.publishContext(id, { summary, actions? })` (declared command
+ids only); the host adds provenance and the summary disappears on
+`clearContext(id)` or unmount. `host.shell.openApp(id, { mode: 'focused'
+| 'beside' })` opens an app normally or in the shell-owned beside pane;
+`besideApp()`/`closeBeside()` track it. These are the same registry calls
+used by Menu Bar, Dock search, and Agent shell tools.
+
 ## Seams — composing with other modules
 
 To contribute into another module's seam, place fragments in YOUR module:

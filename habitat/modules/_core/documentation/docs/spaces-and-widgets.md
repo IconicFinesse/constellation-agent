@@ -73,3 +73,18 @@ step, exactly once per turn. The Agent prefers the explicit shell Space
 context (`host.shell.activeSpace()`); `localStorage ca2-space` remains
 only a compatibility fallback. Instructions never enter the stable
 prefix, so the prompt cache digest never moves for space content.
+
+## Agent as a Space-aware partner (Item 5)
+
+The full Agent app and the citizen share `ca2-agent-session` and the
+settle events, so a Space opened from quick presence continues in the
+same conversation. Space ownership stays with the Spaces module and the
+shell's typed Space context: the Agent reads `host.shell.activeSpace()`
+and never calls `setActiveSpace`; active-Space instructions stay on the
+single engine path above. Opening the Agent beside the current app uses
+the shell's beside pane (`openApp(id, { mode: 'beside' })`), not a
+floating window and not any knowledge of the neighboring app. Context
+summaries in the Agent strip come only from modules declaring
+`shell.context` and publishing `host.shell.publishContext`; they carry
+provenance and vanish when the provider clears or unmounts. Neighbor
+private data is never exposed without that provider's own contract.

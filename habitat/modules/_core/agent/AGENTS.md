@@ -439,6 +439,24 @@ updated once the pointer was released.
   drop transition includes the bubble's `top` (180ms). No `flip-y`
   class is toggled on the compact column.
 
+- **Constellation OS Item 5 (0.112.0):** the Agent is a first-class
+  application (`app: true`, `launcher: true`, route `#/m/_core/agent`)
+  and keeps the draggable citizen overlay. Both mounts share one
+  conversation through `ca2-agent-session` and the `_core.agent.session`
+  / `_core.agent.settled` events; citizen position/mode persists
+  independently in `ca2-agent-presence`. Quick-presence expand opens the
+  full app at the live session (`?s=<id>`), and the citizen head plus the
+  Menu Bar command `_core/topbar:open-agent-beside` open the Agent in the
+  shell-owned beside pane via `host.shell.openApp('_core/agent', { mode:
+  'beside' })` (no neighbor DOM/state coupling). When mounted as a Space
+  app surface the Agent uses `host.surface.spaceId`; otherwise
+  `host.shell.activeSpace()` then `ca2-space` — the Agent never claims
+  active-Space state and Space instructions remain on the engine path
+  exactly once. A context strip reads declared providers from
+  `host.shell.listContexts()` (provenance + permitted actions only; no
+  neighbor private data) and re-renders on `onContexts`. `store.ts`
+  subscribes to `agent.open-beside`.
+
 ## L1 fork — edge-hide refinements (2026-12-29d)
 
 The drag-off-the-screen-edge mechanism was improved end to end, and the

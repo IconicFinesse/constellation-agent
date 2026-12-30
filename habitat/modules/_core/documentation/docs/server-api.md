@@ -47,7 +47,8 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/api/modules` | GET | The module index (status, layers, tools, widgets, hooks) |
+| `/api/modules` | GET | The module index (status, layers, tools, widgets, hooks, shell presentation including `context` providers) |
+| `/api/shell/intents` | GET | Connected window polls `?since=` for queued Agent shell list/open/run intents (in-memory; never a data write) |
 | `/api/admin/modules/rescan` | POST | Re-discover modules |
 | `/api/modules/:author/:name/kv/:key` | GET / PUT / DELETE | A module's own key-value state (0.78.0; behind `host.storage` — keys `^[a-z0-9][a-z0-9._-]*$` ≤128 chars, values JSON ≤64 KB; GET of a missing key is 404) |
 | `/api/dashboard/layout` | GET / PUT | The Desktop layout record (v2; legacy v1 migrates on first read) + the widget registry (PUT validates against registry/config/app registries; there is no DELETE — the Desktop is not disposable) |

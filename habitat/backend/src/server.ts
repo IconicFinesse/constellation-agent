@@ -11,6 +11,7 @@ import { TrailStore } from './trail';
 import { buildPrefix, assembleMessages, IDENTITY_V1, ChatMessage } from './prefix';
 import { TrailRecord, TurnEvent, ModelCallFacts, TrailStep } from './types';
 import { runTurn, compactHistory, fixedPromptEstimate } from './engine';
+import type { ShellIntent } from './tools';
 import { CORE_COMMANDS, commandForChat } from './commands';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace, validateSpaceYamlSchema } from './spaces';
 import { readLayout, writeLayout, tileRegistry, applicationRegistry, starterLayout, setTileRegistrySource, setApplicationRegistrySource } from './dashboard';
@@ -188,6 +189,14 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
   // rail, seeded once when absent and never overwritten (dox.ts).
   try { seedLayerRail(dataDir); } catch { /* the chain injection reports a missing rail honestly */ }
   const cfg = applyProviderOverride(loadConfig(dataDir), dataDir);
+  // Shell intent queue (Item 5): in-memory only, polled by the window. Holds
+  // validated open/run-command requests; never private state, never a data write.
+  const SHELL_INTENTS: (ShellIntent & { seq: number; ts: number })[] = [];
+  let shellIntentSeq = 0;
+  const pushShellIntent = (intent: ShellIntent): void => {
+    SHELL_INTENTS.push({ ...intent, seq: ++shellIntentSeq, ts: Date.now() });
+    if (SHELL_INTENTS.length > 100) SHELL_INTENTS.splice(0, SHELL_INTENTS.length - 100);
+  };
   const SPACES = new SpacesStore(dataDir, { modules: () => host.listModules() });
   const MEMORY = new MemoryStore(dataDir);
   const IDENTITY = new IdentityStore(dataDir);
@@ -293,6 +302,10 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
         if (url.pathname === '/api/me') return json(200, { ok: true, service: 'constellation-agent-2', phase: 5, phaseLabel: '5', step: 8, model: cfg.model });
         if (url.pathname === '/api/modules' && req.method === 'GET') {
           return json(200, { ok: true, modules: host.listModules() });
+        }
+        if (url.pathname === '/api/shell/intents' && req.method === 'GET') {
+          const since = Math.max(0, Math.floor(Number(url.searchParams.get('since') ?? 0) || 0));
+          return json(200, { ok: true, seq: shellIntentSeq, intents: SHELL_INTENTS.filter((i) => i.seq > since) });
         }
         if (url.pathname === '/api/admin/modules/rescan' && req.method === 'POST') {
           const modules = await host.scan();
@@ -1191,7 +1204,7 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
           if (lockKey) ACTIVE_TURNS.set(lockKey, Date.now().toString(36));
           try {
             const result = await runTurn(
-            { cfg: { ...cfg, ...readDedicatedVisionConfig(dataDir) }, dataDir, system: system ?? undefined, gate: GATE, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), identityFiles: () => IDENTITY.all('prompt'), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
+            { cfg: { ...cfg, ...readDedicatedVisionConfig(dataDir) }, dataDir, system: system ?? undefined, gate: GATE, shellIntent: pushShellIntent, spaceInstructions: (id) => SPACES.instructionsFor(id), spacesRoster: () => SPACES.list().map((s) => ({ id: s.id, title: s.title, icon: s.icon, widgetCount: s.widgetCount })), spaceWidgets: (id) => { const sp = SPACES.read(id); return sp ? sp.widgets.map((w) => ({ id: w.id, kind: w.kind, title: (typeof w.meta.name === 'string' && w.meta.name) || (typeof w.meta.title === 'string' && w.meta.title) || w.id })) : []; }, homeSketch: () => homeSketch(dataDir), memoryFiles: () => MEMORY.allContent(), identityFiles: () => IDENTITY.all('prompt'), skillCatalog: () => SKILLS.catalog(), benchPriming: (id) => BENCHES.priming(id), doxChain: (s) => buildDoxContext({ dataDir, spaceId: s.spaceId, benchId: s.benchId }) },
             { sessionId, userText: body.message, signal: ctl.signal, emit, spaceId: body.spaceId, benchId: body.benchId, attachments, ...(commandName ? { command: commandName } : {}) },
           );
           if (bench && result.sessionId) BENCHES.setSession(bench.id, result.sessionId);

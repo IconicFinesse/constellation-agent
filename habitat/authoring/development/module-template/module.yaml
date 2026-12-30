@@ -14,7 +14,8 @@ shell:
   app: true
   launcher: true
   # Optional in shell (see ../SKILL.md): settings[] with category/keywords,
-  # commands[] (route|system|event), menus[] for this app, status[] entries.
+  # commands[] (route|system|event), menus[] for this app, status[] entries,
+  # context[] concise summaries for the Agent (publishContext/clearContext).
 # Optional Desktop widget representation (see ../../../_core/documentation/docs/dashboard.md):
 # widgets:
 #   - id: card

@@ -329,3 +329,14 @@
 .command-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }
 .command-preview { padding: 6px 9px 2px; border-top: 1px solid var(--color-border-soft); margin-top: 2px; font-size: 0.78rem; color: var(--color-text-secondary); }
 .command-note { align-self: flex-start; max-width: 100%; white-space: pre-wrap; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); border-radius: 10px; padding: 8px 12px; font-size: 0.84rem; color: var(--color-text-secondary); }
+
+/* OS Item 5: context-provider summary strip (explicit provenance + permitted actions). */
+.agent-context { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--color-border-soft); }
+.agent-context.hidden { display: none; }
+.agent-context-card { flex: 1 1 220px; min-width: 200px; padding: 8px 10px; border: 1px solid var(--color-border-strong); border-radius: 10px; background: var(--color-surface-glass); }
+.agent-context-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.agent-context-title { font-weight: 600; font-size: 12px; }
+.agent-context-provenance { font-size: 10px; color: var(--color-text-secondary); }
+.agent-context-summary { margin-top: 4px; font-size: 12px; line-height: 1.4; }
+.agent-context-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.agent-context-action { font-size: 11px; padding: 3px 8px; border-radius: 999px; }

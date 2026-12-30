@@ -61,6 +61,11 @@ shell:
       title: Reference
       order: 10
       commands: ["open", "settings"]
+  context:
+    - id: reference
+      title: Reference app
+      description: Concise summary of the worked-example app and its permitted actions.
+      commands: ["open", "settings"]
   settings:
     - id: reference
       title: Reference pane

@@ -46,7 +46,11 @@ behavior/data).
   `.spaces-header-cluster` shows in bar_start while a space is open)
   lives in this module's stylesheet. Menu Bar space/overview commands
   are declared in `module.yaml` (`open-spaces`,
-  `open-spaces-overview`), not hard-coded in the fragment.
+  `open-spaces-overview`), not hard-coded in the fragment. From 0.112.0
+  the Constellation menu also carries the shared Agent vocabulary
+  `open-agent` (route `#/m/_core/agent`) and `open-agent-beside` (event
+  `agent.open-beside`, delivered to the mounted Agent store which calls
+  `host.shell.openApp(..., { mode: 'beside' })`).
 - `--router-shell-start-clearance` is defined in the SHELL
   stylesheet, not here — the L1 dashboard fork's layout math reads
   it. If the bar's height changes, update the variable's value there;

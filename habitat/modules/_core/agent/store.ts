@@ -402,6 +402,7 @@ interface SurfaceEls {
   attachrow: HTMLElement;
   fileInput: HTMLInputElement;
   footer: HTMLElement | null;
+  agentContext: HTMLElement | null;
 }
 
 class ChatSurface {
@@ -420,6 +421,8 @@ class ChatSurface {
   private lastHistory: ChatMsg[] = [];
   private contextOpen = false;
   private contextCleanup: (() => void) | null = null;
+  private contextsCleanup: (() => void) | null = null;
+  private onRegistryChange = (): void => { void this.renderContexts(); };
   onSettled: (() => void) | null = null;
   onBusy: ((busy: boolean) => void) | null = null;
   instanceId = '';
@@ -468,12 +471,52 @@ class ChatSurface {
     this.onSettled?.();
   }
 
+  /** Context-provider contract (OS Item 5): concise summaries published by
+   *  other apps through host.shell, shown with explicit provenance and only
+   *  their permitted actions. Providers that are unavailable or unpublished
+   *  vanish — no neighbor DOM or private state is ever read. */
+  async renderContexts(): Promise<void> {
+    const box = this.els.agentContext;
+    if (!box) return;
+    let contexts: Awaited<ReturnType<ModuleHostApi['shell']['listContexts']>> = [];
+    try { contexts = await this.host.shell.listContexts(); } catch { contexts = []; }
+    box.innerHTML = '';
+    if (!contexts.length) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    for (const ctx of contexts) {
+      const card = el('div', 'agent-context-card');
+      card.dataset.contextId = ctx.id;
+      card.dataset.contextOwner = ctx.ownerId;
+      card.dataset.contextProvider = ctx.contextId;
+      const head = el('div', 'agent-context-head');
+      head.appendChild(el('span', 'agent-context-title', ctx.title));
+      head.appendChild(el('span', 'agent-context-provenance', `Provided by ${ctx.provenance.ownerTitle} (${ctx.provenance.ownerId})`));
+      card.appendChild(head);
+      card.appendChild(el('div', 'agent-context-summary', ctx.summary));
+      if (ctx.actions.length) {
+        const row = el('div', 'agent-context-actions');
+        for (const action of ctx.actions) {
+          const b = el('button', 'agent-context-action', action.title) as HTMLButtonElement;
+          b.type = 'button';
+          b.dataset.command = action.id;
+          b.addEventListener('click', () => { void this.host.shell.runCommand(action.id); });
+          row.appendChild(b);
+        }
+        card.appendChild(row);
+      }
+      box.appendChild(card);
+    }
+  }
+
   async init(): Promise<void> {
     const { input, sendBtn, select, fileInput } = this.els;
     // Slash commands (0.101.0): catalog + composer palette. The palette's
     // key listener attaches BEFORE the Enter-to-send listener below so
     // Enter accepts a palette row instead of sending a half-typed command.
     void this.loadCommands();
+    this.contextsCleanup = this.host.shell.onContexts(() => { void this.renderContexts(); });
+    window.addEventListener('ca:shell-registry-changed', this.onRegistryChange);
+    void this.renderContexts();
     attachCommandPalette(this, input);
     sendBtn.addEventListener('click', () => {
       if (this.sending) { this.abortCtl?.abort(); return; }
@@ -1073,8 +1116,12 @@ class ChatSurface {
       // Explicit shell Space context (OS Item 4) first; localStorage stays a
       // compatibility fallback for older windows/deep links. The Space id is
       // sent once per turn; the engine injects its instructions exactly once.
-      let spaceId: string | null = null;
-      try { spaceId = this.host.shell.activeSpace()?.id ?? null; } catch { /* older host */ }
+      // Active-Space coordination (OS Item 5): a Space-mounted Agent uses its
+      // own surface Space; route/citizen mounts read the one typed shell
+      // active-Space snapshot, then the localStorage compatibility fallback.
+      // The Agent never calls setActiveSpace — Spaces owns that claim.
+      let spaceId: string | null = this.host.surface?.spaceId ?? null;
+      if (!spaceId) { try { spaceId = this.host.shell.activeSpace()?.id ?? null; } catch { /* older host */ } }
       if (!spaceId) { try { spaceId = localStorage.getItem('ca2-space'); } catch { /* private mode */ } }
       let benchId: string | null = null;
       try { benchId = localStorage.getItem('ca2-bench'); } catch { /* private mode */ }
@@ -1228,6 +1275,9 @@ class ChatSurface {
 
   dispose(): void {
     this.unbindContextOutside();
+    this.contextsCleanup?.();
+    this.contextsCleanup = null;
+    window.removeEventListener('ca:shell-registry-changed', this.onRegistryChange);
     this.abortCtl?.abort();
   }
 }
@@ -1248,6 +1298,7 @@ function surfaceEls(root: HTMLElement): SurfaceEls | null {
     holdbar: holdbar as HTMLElement, attachrow: attachrow as HTMLElement,
     fileInput: fileInput as HTMLInputElement,
     footer: root.querySelector('#agent-footer') as HTMLElement | null,
+    agentContext: root.querySelector('#agent-context') as HTMLElement | null,
   };
 }
 
@@ -1280,6 +1331,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
           if (surface.busy) return;
           if (d?.sessionId) surface.adoptSession(d.sessionId);
           void surface.resync();
+        }),
+        host.events.on('agent.open-beside', () => {
+          void host.shell.openApp(host.moduleId, { mode: 'beside' });
         }),
       ];
       await surface.init();
