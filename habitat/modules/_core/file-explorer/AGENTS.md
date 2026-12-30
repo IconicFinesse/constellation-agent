@@ -24,7 +24,8 @@ Brauk's explicit call).
   Single product file saves/deletes route through validated
   product changesets; create/rename/cut/paste are private L2 operations.
   In L0 the editor is read-only with a marker; copy out to L2 is allowed.
-  The Files dashboard tile previews L2 (`panel.ts`).
+  The Files Desktop widget previews L2 (`panel.ts`; declared under
+  `widgets:` with fragment `ext/widgets/files.html`).
 - Previews cap at 200 KB with a truncation note; binary files are
   named, never rendered. Downloads ride the broker's `api.download`.
 - **Parity form (visual-parity campaign Batch 10, 2026-12-17):** v1's

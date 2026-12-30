@@ -37,9 +37,9 @@
   },
   {
     "path": "docs/dashboard.md",
-    "title": "The Dashboard",
+    "title": "The Desktop",
     "group": "Building",
-    "description": "The homepage: tiles, the layout record, edit mode, and the gated agent tools \u2014 and why it is not a space"
+    "description": "The protected home: widgets with multiple instances and config, pinned app shortcuts, the version-2 layout record, edit mode, and the gated agent tools — and why it is not a space"
   },
   {
     "path": "docs/skills.md",

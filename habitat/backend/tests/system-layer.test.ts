@@ -26,7 +26,7 @@ function productRepo(root: string): void {
   writeProduct(root, 'modules/_core/demo/style.css', '.one{}\n');
   writeProduct(root, 'authoring/development/SKILL.md', '# authoring one\n');
   writeProduct(root, 'root/AGENTS.md', '# product rail one\n');
-  writeProduct(root, 'starter/dashboard/layout.json', '{"version":1,"tiles":[]}\n');
+  writeProduct(root, 'starter/dashboard/layout.json', '{"version":2,"widgets":[],"shortcuts":[]}\n');
   writeProduct(root, 'README.md', '# public source repository, outside the runtime product paths\n');
   git(root, ['add', '-A']);
   git(root, ['commit', '-q', '-m', 'release one']);

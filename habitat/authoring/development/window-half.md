@@ -187,6 +187,16 @@ store entry and mounts it against the fragment root with your module's
 brokered API (the approvals panel and this kit's reference module both
 work this way). A fragment without the attribute is static HTML.
 
+**Desktop widgets (0.110.0)** use the same `data-panel-store` rule, but
+declare themselves in `module.yaml` under `widgets:` (id, title,
+description, icon, spans, `multiple`, `companion`, optional `config`
+fields) and keep the fragment at `ext/widgets/<id>.html`. The host passes
+`host.widget = { kind, instanceId, config, ownerApp }` to the panel store,
+so two differently configured placements of one widget render and persist
+independently while still receiving only the owner's brokered API. A
+broken widget becomes a named failure surface; it never breaks its
+siblings. See `_core/documentation/docs/dashboard.md`.
+
 **Standing seams** (the ones the shipped modules open): the top bar
 is a module (`_core/topbar`) and hosts the bar's seams — `frame-menu`
 — a legacy visual fragment slot (the generated **Applications** menu

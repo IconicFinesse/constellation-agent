@@ -10,42 +10,61 @@
 > app: true, launcher: false}` keeps Dashboard as the protected home and
 > active application identity without listing it in the generated
 > Applications menu. Its landing behavior is unchanged.
+>
+> **Desktop + version-2 layout (0.110.0):** the module's visible title is
+> **Desktop** (`_core/dashboard` route and `dashboard/layout.json` record
+> unchanged). The manifest declares no widgets itself; it hosts the
+> version-2 layout (widget placements with stable instance ids, per-instance
+> config, responsive spans, pinned app shortcuts), migrates legacy v1
+> records explicitly on first read (preserving order/spans/hidden; Time
+> Travel keeps the old state), and presents the widget library/picker plus
+> companion-app navigation and named failure surfaces.
 
 ## Purpose
 
-The home surface: the **homepage**. Since the Dashboard Makeover
-(2026-12-17) it is a grid of tiles placed by the user's layout
-record — not a composition of seams, and **not a space**: it is
-built over time, changed deliberately, and has no delete verb
-anywhere. The design package and build plan live in the goal files
+The protected **Desktop** (formerly the homepage / Dashboard). Since the
+Dashboard Makeover (2026-12-17) it is a grid driven by the user's layout
+record — not a composition of seams, and **not a space**: it is built over
+time, changed deliberately, and has no delete verb anywhere. Since 0.110.0
+the record is version-2 Desktop layout: widgets (multiple instances, stable
+ids, per-instance config, companion apps), responsive spans, and pinned
+application shortcuts. The design package and build plan live in the goal files
 (`ca-2.0-dashboard-makeover-design-2026-12-17.md`,
 `ca-2.0-dashboard-makeover-build-plan-2026-12-17.md`); the in-app
 document is the documentation module's *The Dashboard*.
 
 ## How it works now (Makeover Steps 3+5)
 
-- `store.ts` fetches `GET /api/dashboard/layout` (the record +
-  the tile registry) and renders one `.dash-tile` cell per
+- `store.ts` fetches `GET /api/dashboard/layout` (the v2 record +
+  the widget registry) and renders one `.dash-tile` cell per
   placement; the fragment composes into an inner `.dash-tile-body`
-  element carrying `data-tile="<author>/<name>:<tileId>"`, and
-  `host.composeTiles` fills it from the owner's `ext/tiles/<id>.html`
-  (panel stores mount as usual). Composition NEVER targets the cell
-  itself — edit mode's tools bar lives on the cell and would be
-  wiped by `replaceChildren`.
-- The grid is 4 columns, dense flow, spans 1/2/4. Hidden placements
-  are skipped in view mode; an unregistered type renders a named
-  placeholder (the placement stays in the record).
+  element carrying `data-tile="<author>/<name>:<widgetId>"`,
+  `data-widget-instance`, per-instance config, title and companion-app
+  attrs, and `host.composeTiles` fills it from the owner's
+  `ext/widgets/<id>.html` (legacy `ext/tiles/<id>.html` fallback;
+  panel stores mount with `host.widget` context). Composition NEVER
+  targets the cell itself — edit mode's tools bar lives on the cell and
+  would be wiped by `replaceChildren`.
+- The grid is 4 columns, dense flow, spans 1/2/4 (responsive: 2 at
+  ≤900px, 1 at ≤560px). Hidden placements are skipped in view mode; an
+  unregistered type renders a named placeholder (the placement stays in
+  the record); a failed fragment/store renders a named failure surface.
 - **Edit mode** (Customize): a working copy of the layout; drag
-  reorder (HTML5 DnD armed by the handle), span cycle (only when
-  the type declares more than one span), hide/show, remove, and an
-  add-tile picker (registered types not yet placed — one placement
-  per type, enforced server-side too). Save PUTs the record (one
-  versioning commit); Cancel discards. Restore starter is a
-  confirmed POST to `/api/dashboard/layout/restore-starter` —
-  itself a commit Time Travel can undo.
-- The welcome tile's dismiss/restore speaks `ca2-welcome-changed`;
-  the store re-reads the layout and re-renders on it (view mode
-  only).
+  reorder (HTML5 DnD armed by the handle), duplicate (when `multiple !==
+  false`), per-instance config panel, span cycle (only when the type
+  declares more than one span), hide/show, remove, and a widget/app
+  library picker (source, description, sizes, config count, failure
+  reporting; multiple instances allowed when declared, single-instance
+  types refused once placed — enforced server-side too). Save PUTs the
+  record (one versioning commit); Cancel discards. Restore starter is a
+  confirmed POST to `/api/dashboard/layout/restore-starter` — itself a
+  commit Time Travel can undo. Pinned app shortcuts open through
+  `host.shell.openApp`; companion widgets show Open app.
+- A legacy v1 record is migrated explicitly on first read
+  (`desktop migrate v1 -> v2` versioned write); future versions are
+  refused and left untouched.
+- The welcome widget's dismiss/restore speaks `ca2-welcome-changed`;
+  the store re-reads the layout and re-renders on it.
 - Chrome visibility uses the `hidden` attribute — the sheet carries
   explicit `[hidden]` display guards (an author `display: flex`
   silently overrides the UA rule; the 0.72.0 round caught that).
@@ -66,8 +85,9 @@ survived — the last tile still never sits flush under the citizen.
   module counts live in Admin (D-F-7); a landing that reports on
   itself is developer furniture, not home. (Tile content is the
   contributing modules' business, as before.)
-- The layout record's rules (registry validation, one-per-type,
-  seed-once starter, versioned writes) live server-side in
+- The layout record's rules (registry/config/app validation,
+  single-instance enforcement, seed-once starter, explicit v1→v2
+  migration, versioned writes) live server-side in
   `backend/src/dashboard.ts` — this module renders and edits, it
   does not adjudicate.
 
@@ -96,6 +116,11 @@ interfering with the top bar. Changes are CSS + view only
 - **Overscroll tail retired.** `.dashboard-end-overscroll` (the 15em
   spacer) is removed from `view.html` and its CSS rule deleted. It was
   the main source of the page scroll.
+- **Dock clearance (0.110.0).** `.dashboard-root` height is
+  `100dvh − --router-shell-start-clearance − --os-dock-clearance` and it no
+  longer uses the old `margin-bottom: -48px`; `.router-stage-inner` reserves
+  `--os-dock-clearance` at the bottom, so the Desktop ends above the Dock and
+  the document stays one viewport tall.
 - **Edit-mode grid padding.** `.dash-grid` carries `padding: 4px` so the
   4px `outline-offset` edit outlines aren't clipped by the grid's new
   `overflow-y: auto`.

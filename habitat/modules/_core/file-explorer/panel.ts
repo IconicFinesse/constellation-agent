@@ -1,6 +1,6 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
 
-// Files dashboard tile: what's in the private layer (L2), at a glance.
+// Files Desktop widget: what's in the private layer (L2), at a glance.
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   return {

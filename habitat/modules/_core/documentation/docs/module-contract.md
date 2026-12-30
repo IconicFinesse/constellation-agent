@@ -17,10 +17,15 @@ tool without running module code), which are strict.
 - `tools` — declared tools: `name` (`^[a-z][a-z0-9_]*$`), `reach`
   (`storage` | `workspace` | `network` | `sandbox`), `gate`
   (`safe` | `gated`), optional `timeoutMs`.
-- `tiles` — dashboard tile types offered to the homepage: `id`
-  (`^[a-z][a-z0-9_-]*$`), `title`, optional `icon`, optional `spans`
-  (⊆ {1, 2, 4}, default [1]). The fragment lives at
-  `ext/tiles/<id>.html`; see *The Dashboard*.
+- `widgets` — Desktop widget types offered to the protected home (0.110.0):
+  `id` (`^[a-z][a-z0-9_-]*$`), `title`, optional `description`, optional
+  `icon`, optional `spans` (⊆ {1, 2, 4}, default [1]), `multiple` (default
+  true), optional `companion` (defaults to whether the module is an
+  application), and optional `config` fields (`key`, `label`, `type`:
+  `text|textarea|toggle|select|number`, optional `default`, `options` for
+  select, `placeholder`, `description`). The fragment lives at
+  `ext/widgets/<id>.html`; see *The Desktop*. Legacy `tiles:` declarations
+  remain readable and normalize to widgets; declaring both is an error.
 - `shell` — versioned OS presentation contract (currently version 1):
   ```yaml
   shell:

@@ -5,10 +5,13 @@ view: view.html
 store: store.ts
 surfaces:
   - main
-tiles:
+widgets:
   - id: files
     title: Files
+    description: Quick access to the Files application and layers.
+    icon: "folder_open"
     spans: [1, 2]
+    multiple: true
 shell:
   version: 1
   app: true

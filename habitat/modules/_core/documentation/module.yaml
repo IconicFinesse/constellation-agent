@@ -5,10 +5,13 @@ view: view.html
 store: store.ts
 surfaces:
   - main
-tiles:
+widgets:
   - id: documentation
     title: Documentation
+    description: Read the module contract, engine, and safety docs.
+    icon: "menu_book"
     spans: [1, 2]
+    multiple: true
 shell:
   version: 1
   app: true

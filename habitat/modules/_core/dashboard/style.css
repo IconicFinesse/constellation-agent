@@ -12,10 +12,10 @@
      centered column + side padding). */
   width: 100vw;
   margin-left: calc(50% - 50vw);
-  /* Cancel .router-stage-inner's 48px bottom padding so the document
-     is exactly one viewport tall — no page scroll. */
-  margin-bottom: -48px;
-  height: calc(100dvh - var(--router-shell-start-clearance));
+  /* Fill the viewport between the floating top bar and the Dock: the
+     router's bottom padding already reserves --os-dock-clearance, so it
+     does not need the old -48px cancel margin. No page scroll. */
+  height: calc(100dvh - var(--router-shell-start-clearance) - var(--os-dock-clearance, 0px));
   /* Small gutter only: the usable space reaches nearly edge to edge.
      The top padding keeps the first row clear of the floating bar,
      which sits above the root's top edge at the start clearance. */
@@ -64,6 +64,12 @@
   .dash-span-2 { grid-column: span 2; }
   .dash-span-1 { grid-column: span 1; }
 }
+@media (max-width: 560px) {
+  .dash-grid { grid-template-columns: minmax(0, 1fr); }
+  .dash-span-1, .dash-span-2, .dash-span-4 { grid-column: 1 / -1; }
+  .dash-toolbar, .dash-editbar { align-items: flex-start; }
+  .dash-desktop-sub { display: none; }
+}
 .dash-tile-loading {
   margin: 0; padding: 1rem 1.1rem;
   color: var(--color-text-muted, #8a8f98);
@@ -83,14 +89,20 @@
   font-size: 0.9rem;
 }
 
-/* Toolbar + edit bar (Step 5) */
+/* Toolbar + edit bar (Step 5; Desktop title 0.110.0) */
 .dash-toolbar, .dash-editbar {
   display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
 }
+.dash-desktop-title {
+  display: inline-flex; align-items: center; gap: 0.45rem; margin-right: auto; min-width: 0;
+}
+.dash-desktop-title h2 { margin: 0; font-size: 1rem; letter-spacing: 0.01em; }
+.dash-desktop-title .material-symbols-outlined { font-size: 20px; color: var(--color-accent, #2dd4bf); }
+.dash-desktop-sub { font-size: 0.74rem; color: var(--color-text-muted, #8a8f98); }
 /* The bars toggle via the hidden attribute; an author display rule
    would otherwise override the UA's [hidden] rule and show both bars
    permanently (the 0.72.0 verification round caught exactly that). */
-.dash-toolbar[hidden], .dash-editbar[hidden], .dash-picker[hidden], .dash-note[hidden] { display: none; }
+.dash-toolbar[hidden], .dash-editbar[hidden], .dash-picker[hidden], .dash-note[hidden], .dash-shortcuts[hidden] { display: none; }
 .dash-editbar {
   border: 1px solid var(--color-border, #3a3f47);
   border-radius: 14px;
@@ -117,10 +129,15 @@
   border: 1px solid var(--color-border, #3a3f47);
   border-radius: 14px; padding: 0.8rem;
   background: var(--color-surface, #17191d);
-  display: grid; gap: 0.5rem;
+  display: grid; gap: 0.75rem;
+  max-height: 42vh; overflow-y: auto;
 }
+.dash-picker-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+.dash-picker-head .muted { font-size: 0.78rem; }
+.dash-picker-section h3 { margin: 0 0 0.4rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-text-muted, #8a8f98); }
+.dash-picker-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0.5rem; }
 .dash-picker-item {
-  display: flex; align-items: center; gap: 0.6rem;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem;
   text-align: left; width: 100%;
   border: 1px solid var(--color-border, #3a3f47);
   background: var(--color-surface-raised, #1f2228);
@@ -129,10 +146,15 @@
   font-size: 0.88rem;
 }
 .dash-picker-item:hover { border-color: var(--color-accent, #2dd4bf); }
+.dash-picker-item:disabled { opacity: 0.55; cursor: default; }
 .dash-picker-item .material-symbols-outlined { font-size: 19px; }
+.dash-picker-top { display: inline-flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.dash-picker-desc { font-size: 0.78rem; color: var(--color-text-muted, #8a8f98); line-height: 1.4; }
+.dash-picker-meta { font-size: 0.7rem; color: var(--color-text-muted, #8a8f98); }
+.dash-picker-badge { font-size: 0.66rem; border: 1px solid var(--color-border, #3a3f47); border-radius: 999px; padding: 0.08rem 0.4rem; color: var(--color-text-muted, #8a8f98); }
 .dash-picker-empty { margin: 0; color: var(--color-text-muted, #8a8f98); font-size: 0.88rem; }
 
-/* Edit-mode tile chrome (Step 5) */
+/* Edit-mode tile chrome (Step 5; Desktop instances 0.110.0) */
 .dash-editing .dash-tile {
   outline: 1px dashed var(--color-border, #3a3f47);
   outline-offset: 4px;
@@ -141,10 +163,84 @@
 }
 .dash-editing .dash-tile-hidden { opacity: 0.45; }
 .dash-tile-tools {
-  display: flex; align-items: center; gap: 0.3rem;
+  display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;
   margin-bottom: 0.45rem;
 }
 .dash-tile-tools .dash-tool-btn { padding: 0.22rem 0.55rem; font-size: 0.76rem; }
-.dash-tile-name { font-size: 0.78rem; color: var(--color-text-muted, #8a8f98); margin-right: auto; font-weight: 600; }
+.dash-tile-handle {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--color-border, #3a3f47); background: var(--color-surface-raised, #1f2228);
+  color: var(--color-text-muted, #8a8f98); border-radius: 8px; padding: 0.15rem 0.3rem;
+  cursor: grab; touch-action: none;
+}
+.dash-tile-handle .material-symbols-outlined { font-size: 18px; }
+.dash-tile-tool {
+  border: 1px solid var(--color-border, #3a3f47); background: var(--color-surface-raised, #1f2228);
+  color: var(--color-text, #e8eaed); border-radius: 999px; padding: 0.18rem 0.5rem;
+  font-size: 0.7rem; cursor: pointer;
+}
+.dash-tile-tool:hover { border-color: var(--color-accent, #2dd4bf); }
+.dash-tile-remove { color: var(--color-danger, #ff8d98); }
+.dash-tile-name { font-size: 0.78rem; color: var(--color-text-muted, #8a8f98); margin-right: auto; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dash-tile-drag { cursor: grab; touch-action: none; }
 .dash-tile-drop-before { outline: 2px solid var(--color-accent, #2dd4bf) !important; outline-offset: -2px; }
+.dash-dragging { opacity: 0.45; }
+.dash-drag-over { outline: 2px solid var(--color-accent, #2dd4bf) !important; outline-offset: -2px; }
+.dash-open-app {
+  position: absolute; top: 0.4rem; right: 0.4rem; z-index: 2;
+  display: inline-flex; align-items: center; gap: 0.25rem;
+  border: 1px solid var(--color-border, #3a3f47);
+  background: color-mix(in srgb, var(--color-surface, #17191d) 86%, transparent);
+  color: var(--color-text, #e8eaed); border-radius: 999px;
+  padding: 0.16rem 0.5rem; font-size: 0.7rem; cursor: pointer; opacity: 0.86;
+}
+.dash-open-app:hover, .dash-open-app:focus-visible { opacity: 1; border-color: var(--color-accent, #2dd4bf); }
+.dash-open-app .material-symbols-outlined { font-size: 14px; }
+.dash-config-panel {
+  border: 1px solid var(--color-accent, #2dd4bf); border-radius: 12px;
+  background: var(--color-surface, #17191d); padding: 0.6rem; margin-bottom: 0.45rem;
+  display: grid; gap: 0.45rem;
+}
+.dash-config-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; }
+.dash-config-head .muted { font-size: 0.7rem; }
+.dash-config-field { display: grid; gap: 0.2rem; font-size: 0.78rem; }
+.dash-config-label { font-weight: 600; }
+.dash-config-field input[type="text"], .dash-config-field input[type="number"], .dash-config-field textarea, .dash-config-field select {
+  width: 100%; border: 1px solid var(--color-border, #3a3f47); border-radius: 8px;
+  background: var(--color-surface-raised, #1f2228); color: var(--color-text, #e8eaed);
+  padding: 0.35rem 0.5rem; font: inherit;
+}
+.dash-config-field small { font-size: 0.68rem; }
+
+/* Pinned application shortcuts */
+.dash-shortcuts { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+.dash-shortcut {
+  display: inline-flex; align-items: center; gap: 0.25rem;
+  border: 1px solid var(--color-border, #3a3f47); border-radius: 999px;
+  background: var(--color-surface-raised, #1f2228); padding: 0.15rem 0.25rem;
+}
+.dash-shortcut-btn {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  border: 0; background: transparent; color: var(--color-text, #e8eaed);
+  padding: 0.25rem 0.55rem; font-size: 0.8rem; cursor: pointer; border-radius: 999px;
+}
+.dash-shortcut-btn:hover { color: var(--color-accent, #2dd4bf); }
+.dash-shortcut-btn .material-symbols-outlined { font-size: 17px; }
+.dash-shortcut-missing { border-style: dashed; }
+.dash-shortcut-tool {
+  border: 0; background: transparent; color: var(--color-text-muted, #8a8f98);
+  font-size: 0.68rem; cursor: pointer; padding: 0.16rem 0.35rem;
+}
+.dash-shortcut-tool:hover { color: var(--color-accent, #2dd4bf); }
+
+/* Named widget failure + missing placeholders */
+.dash-widget-failure, .dash-placeholder, .dash-empty {
+  display: grid; gap: 0.25rem; border: 1px dashed var(--color-danger, #b3261e);
+  border-radius: 14px; padding: 0.9rem 1rem; font-size: 0.82rem;
+  color: var(--color-text, #e8eaed);
+}
+.dash-widget-failure strong { color: var(--color-danger, #ff8d98); }
+.dash-widget-failure span { color: var(--color-text-muted, #8a8f98); font-size: 0.78rem; }
+.dash-placeholder { border-color: var(--color-border, #3a3f47); }
+.dash-empty { border-color: var(--color-border, #3a3f47); grid-column: 1 / -1; }
+.widget-failed { min-height: 0; }
