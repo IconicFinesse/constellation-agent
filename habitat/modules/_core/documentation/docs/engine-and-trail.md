@@ -396,12 +396,21 @@ or a click elsewhere closes, a click runs. While a turn runs, `/stop`
 still acts, `/nudge` and `/compact` answer with a notice, and `/retry`
 waits.
 
-## Vision (0.83.0)
+## Vision (0.83.0; dedicated routing 0.107.0)
 
 The engine is text-only until the provider config says otherwise:
 `vision` (Settings → Provider, or the provider override) declares
-that the configured model accepts images. The flag is explicit —
-nothing probes the provider's catalog.
+that the main model accepts images. The flag is explicit — nothing
+probes the provider's catalog.
+
+When the main model is text-only, the four private Model Manager keys
+(`visionEnabled`, `visionProviderUrl`, `visionModel`, `visionContextWindow`)
+can route whole image-bearing calls to a dedicated model. Main vision wins;
+text-only calls stay main; middle-of-turn tool images route the next call.
+The four keys are fresh-read each turn. See
+[Dedicated Vision Routing](docs/vision-routing.md) for precedence,
+tool retention, the 128k default, failure semantics and the
+`/api/admin/vision` status route.
 
 Storage stays reference-only. History holds attachment records and
 image references, never bytes. At call time, materialization widens

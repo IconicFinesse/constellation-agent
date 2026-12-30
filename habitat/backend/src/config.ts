@@ -15,6 +15,13 @@ export interface CaConfig {
    *  the model Brauk picks. Off = the pipeline is text-only, exactly
    *  as before. */
   vision: boolean;
+  /** Dedicated vision routing (0.107.0): the private Model Manager's four
+   *  config.json keys. Read fresh for each new turn by the server so a
+   *  Model Manager save applies without a restart. */
+  visionEnabled: boolean;
+  visionProviderUrl: string;
+  visionModel: string;
+  visionContextWindow: number;
   /** Trail retention: the v1 product default (P1-D4, settled 2026-12-15). */
   trailRingSize: number;
   /** Compaction (0.86.0, D-C-1): the configured model's true context
@@ -82,6 +89,10 @@ export const CONFIG_DEFAULTS: CaConfig = {
   providerHost: 'api.synthetic.new',
   model: 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214',
   vision: false,
+  visionEnabled: false,
+  visionProviderUrl: '',
+  visionModel: '',
+  visionContextWindow: 0,
   trailRingSize: 500,
   contextWindow: 512000,
   runnerUrl: 'http://runner:3300',
@@ -120,6 +131,12 @@ export function loadConfig(dataDir: string): CaConfig {
   }
   if (typeof raw.model === 'string' && raw.model.length > 0) cfg.model = raw.model;
   if (typeof raw.vision === 'boolean') cfg.vision = raw.vision;
+  if (typeof raw.visionEnabled === 'boolean') cfg.visionEnabled = raw.visionEnabled;
+  if (typeof raw.visionProviderUrl === 'string') cfg.visionProviderUrl = raw.visionProviderUrl.trim();
+  if (typeof raw.visionModel === 'string') cfg.visionModel = raw.visionModel.trim();
+  if (typeof raw.visionContextWindow === 'number' && Number.isFinite(raw.visionContextWindow)) {
+    cfg.visionContextWindow = Math.min(10_000_000, Math.max(0, Math.floor(raw.visionContextWindow)));
+  }
   if (typeof raw.trailRingSize === 'number' && raw.trailRingSize > 0) cfg.trailRingSize = Math.floor(raw.trailRingSize);
   if (typeof raw.contextWindow === 'number' && raw.contextWindow >= 0) cfg.contextWindow = Math.floor(raw.contextWindow);
   if (typeof raw.toolParallelMax === 'number' && raw.toolParallelMax > 0) cfg.toolParallelMax = Math.min(16, Math.max(1, Math.floor(raw.toolParallelMax)));
@@ -137,6 +154,36 @@ export function loadConfig(dataDir: string): CaConfig {
   if (typeof raw.memoryInjectMaxChars === 'number' && raw.memoryInjectMaxChars >= 0) cfg.memoryInjectMaxChars = Math.floor(raw.memoryInjectMaxChars);
   if (typeof raw.visionMaxAgeMessages === 'number' && raw.visionMaxAgeMessages >= 0) cfg.visionMaxAgeMessages = Math.floor(raw.visionMaxAgeMessages);
   return cfg;
+}
+
+export interface DedicatedVisionConfig {
+  visionEnabled: boolean;
+  visionProviderUrl: string;
+  visionModel: string;
+  visionContextWindow: number;
+}
+
+/** Fresh next-turn read of ONLY the four dedicated-vision keys from
+ *  config.json (0.107.0). The rest of config stays boot-loaded as today;
+ *  Model Manager's merge-only writer lands here without a restart. Missing,
+ *  malformed or wrong-typed values degrade to disabled defaults, never throw. */
+export function readDedicatedVisionConfig(dataDir: string): DedicatedVisionConfig {
+  const out: DedicatedVisionConfig = {
+    visionEnabled: CONFIG_DEFAULTS.visionEnabled,
+    visionProviderUrl: CONFIG_DEFAULTS.visionProviderUrl,
+    visionModel: CONFIG_DEFAULTS.visionModel,
+    visionContextWindow: CONFIG_DEFAULTS.visionContextWindow,
+  };
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8')) as Record<string, unknown>;
+    if (typeof raw.visionEnabled === 'boolean') out.visionEnabled = raw.visionEnabled;
+    if (typeof raw.visionProviderUrl === 'string') out.visionProviderUrl = raw.visionProviderUrl.trim();
+    if (typeof raw.visionModel === 'string') out.visionModel = raw.visionModel.trim();
+    if (typeof raw.visionContextWindow === 'number' && Number.isFinite(raw.visionContextWindow)) {
+      out.visionContextWindow = Math.min(10_000_000, Math.max(0, Math.floor(raw.visionContextWindow)));
+    }
+  } catch { /* absent or invalid config: disabled defaults */ }
+  return out;
 }
 
 /** Provider overrides live in the service corner (Fidelity Step 8):

@@ -24,6 +24,7 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 | --- | --- | --- |
 | `/api/image/<path>` | GET | A layered image file (PNG/JPEG/WebP) with its content type — the chat's picture route; the login cookie authenticates the browser's `<img>` |
 | `/api/admin/provider` | GET | `{ configured, host, model, providerUrl, vision }` |
+| `/api/admin/vision` | GET | Effective dedicated-vision view (`{ ok, mainVision, dedicated: { enabled, configured, model, providerHost, contextWindow, defaultContextWindow }, active }`; 0.107.0) |
 | `/api/admin/provider-key` | POST | Replace the provider key (write-only) |
 | `/api/admin/provider-config` | POST | Set endpoint URL, model, the vision flag, and/or the context window in tokens (service-corner override) |
 | `/api/test/call` | POST | One small real model call with timing |
