@@ -12,10 +12,26 @@ tools:
     reach: storage
     gate: safe
     parameters: {"type":"object","properties":{}}
-tiles:
+widgets:
   - id: reference
     title: Reference
+    description: A small index widget; per-instance label and note.
+    icon: "library_books"
     spans: [1, 2]
+    multiple: true
+    config:
+      - key: label
+        label: Label
+        type: text
+        default: Reference
+        placeholder: "Widget heading"
+        description: Shown as the widget heading.
+      - key: note
+        label: Note
+        type: textarea
+        default: A quick reference shown on your Desktop.
+        placeholder: "Your note"
+        description: Shown beneath the heading.
 shell:
   version: 1
   app: true

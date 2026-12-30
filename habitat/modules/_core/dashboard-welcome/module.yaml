@@ -1,10 +1,13 @@
 title: Dashboard Welcome
 description: The welcome card at the head of the dashboard
 icon: "✦"
-tiles:
+widgets:
   - id: welcome
     title: Welcome
+    description: First-run welcome and Desktop guidance.
+    icon: "✦"
     spans: [1, 2, 4]
+    multiple: false
 shell:
   version: 1
   app: false

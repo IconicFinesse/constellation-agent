@@ -47,10 +47,10 @@ unless noted. Errors are `{ ok: false, error }` with a 4xx status.
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/api/modules` | GET | The module index (status, layers, tools, tiles, hooks) |
+| `/api/modules` | GET | The module index (status, layers, tools, widgets, hooks) |
 | `/api/admin/modules/rescan` | POST | Re-discover modules |
 | `/api/modules/:author/:name/kv/:key` | GET / PUT / DELETE | A module's own key-value state (0.78.0; behind `host.storage` — keys `^[a-z0-9][a-z0-9._-]*$` ≤128 chars, values JSON ≤64 KB; GET of a missing key is 404) |
-| `/api/dashboard/layout` | GET / PUT | The homepage layout record + the tile registry (PUT validates against the registry; there is no DELETE — the homepage is not disposable) |
+| `/api/dashboard/layout` | GET / PUT | The Desktop layout record (v2; legacy v1 migrates on first read) + the widget registry (PUT validates against registry/config/app registries; there is no DELETE — the Desktop is not disposable) |
 | `/api/dashboard/layout/restore-starter` | POST | Write the starter layout (itself a versioned write) |
 | `/api/admin/modules/:author/:name` | DELETE | Remove a writable-layer module |
 | `/api/spaces` | GET / POST | List / create spaces |

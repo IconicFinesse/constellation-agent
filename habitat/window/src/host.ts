@@ -87,15 +87,27 @@ export interface BrokeredApi {
   stream(path: string, body: unknown, onText: (chunk: string) => void, signal?: AbortSignal): Promise<void>;
 }
 
+export interface WidgetSurfaceContext {
+  kind: 'desktop-widget' | 'space-widget';
+  instanceId: string;
+  config: Record<string, unknown>;
+  ownerApp: string | null;
+}
+
 export interface ModuleHostApi {
   moduleId: string;
   api: BrokeredApi;
   navigate(route: string): void;
   toast(message: string, kind?: 'info' | 'success' | 'error'): void;
-  /** Dashboard tiles (Makeover Step 3): fill every [data-tile]
-   *  placeholder under root with its owner's ext/tiles/<id>.html
-   *  fragment and mount any panel stores the fragments carry. */
+  /** Desktop/Space widget instances (0.110.0): fill every [data-tile]
+   *  placeholder under root with its owner's ext/widgets/<id>.html
+   *  fragment (legacy ext/tiles/<id>.html fallback) and mount any panel
+   *  stores the fragments carry. Stale disconnected panel stores are
+   *  unmounted first; a failed widget becomes a named failed surface and
+   *  never breaks siblings. */
   composeTiles(root: HTMLElement): Promise<void>;
+  /** Context for the currently mounted widget instance, when present. */
+  widget?: WidgetSurfaceContext;
   /** The one markdown renderer (0.78.0): sentinel-discipline, returns
    *  an element to appendChild — never innerHTML its output yourself.
    *  'widget' is the YAML-widget-body CSS family; default 'message'. */
@@ -692,36 +704,74 @@ export class WindowHost {
     await this.mountPanelStores(root, modules);
   }
 
-  /** Dashboard tiles (Makeover Step 3): a placeholder element carrying
-   *  data-tile="<author>/<name>:<tileId>" gets the owning module's
-   *  ext/tiles/<tileId>.html fragment imported into it (data-module set
-   *  on the fragment root, the contributor's CSS ensured), then panel
-   *  stores mount over the result — the seam machinery, driven
-   *  dynamically by the dashboard canvas instead of static slots. A
-   *  tile whose fragment can't be fetched keeps its placeholder
-   *  content (the canvas renders a named placeholder, never a hole). */
+  /** Desktop/Space widgets (0.110.0; formerly dashboard tiles): a
+   *  placeholder element carrying data-tile="<author>/<name>:<widgetId>"
+   *  gets the owning module's ext/widgets/<widgetId>.html fragment
+   *  imported into it (legacy ext/tiles fallback for older private
+   *  modules; data-module set on the fragment root, the contributor's CSS
+   *  ensured), then panel stores mount over the result with the widget
+   *  instance context. Stale disconnected stores are unmounted first so
+   *  re-rendering never duplicates polling/listeners/stores; a failed
+   *  widget becomes a named failed surface and cannot break its siblings. */
   async composeTiles(root: HTMLElement): Promise<void> {
+    if (!root.isConnected) return;
+    // Retire stores whose host element left the DOM (Desktop re-render,
+    // instance removal, or a replaced widget body). This is what keeps
+    // repeated move/resize/open/close/configure cycles leak-free.
+    this.panelStores = this.panelStores.filter(({ root: panelRoot, store }) => {
+      if (!panelRoot.isConnected) {
+        try { store.unmount?.(); } catch { /* isolated */ }
+        return false;
+      }
+      return true;
+    });
     const { modules } = await getModules().catch(() => ({ modules: [] as ModuleInfo[] }));
     const slots = [...root.querySelectorAll('[data-tile]')].filter((s) => !s.hasAttribute('data-tile-composed'));
     for (const slot of slots) {
       slot.setAttribute('data-tile-composed', '1');
       const type = slot.getAttribute('data-tile') ?? '';
+      const label = slot.getAttribute('data-widget-title') || type;
       const m = /^([a-z0-9_-]+)\/([a-z0-9_-]+):([a-z][a-z0-9_-]*)$/.exec(type);
-      if (!m) continue;
-      const owner = modules.find((x) => x.author === m[1] && x.name === m[2]);
-      if (!owner) continue;
-      await this.ensureModuleCss(owner);
-      const html = await moduleFileText(owner.author, owner.name, `ext/tiles/${m[3]}.html`).catch(() => '');
-      if (!html) continue;
-      const doc = new DOMParser().parseFromString(html, 'text/html');
-      const nodes = [...doc.body.childNodes].map((n) => document.importNode(n, true));
-      slot.replaceChildren();
-      for (const n of nodes) {
-        if (n instanceof HTMLElement && !n.hasAttribute('data-module')) n.setAttribute('data-module', owner.id);
-        slot.appendChild(n);
+      if (!m) { this.markWidgetFailure(slot as HTMLElement, label, 'invalid widget type'); continue; }
+      const owner = modules.find((x) => x.author === m[1] && x.name === m[2] && x.status === 'loaded');
+      if (!owner) { this.markWidgetFailure(slot as HTMLElement, label, `module ${m[1]}/${m[2]} is not loaded`); continue; }
+      try {
+        await this.ensureModuleCss(owner);
+        let html = await moduleFileText(owner.author, owner.name, `ext/widgets/${m[3]}.html`).catch(() => '');
+        if (!html) html = await moduleFileText(owner.author, owner.name, `ext/tiles/${m[3]}.html`).catch(() => '');
+        if (!html) { this.markWidgetFailure(slot as HTMLElement, label, `widget view not found: ext/widgets/${m[3]}.html`); continue; }
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const nodes = [...doc.body.childNodes].map((n) => document.importNode(n, true));
+        slot.replaceChildren();
+        for (const n of nodes) {
+          if (n instanceof HTMLElement && !n.hasAttribute('data-module')) n.setAttribute('data-module', owner.id);
+          slot.appendChild(n);
+        }
+      } catch (err) {
+        this.markWidgetFailure(slot as HTMLElement, label, err instanceof Error ? err.message.split('\n')[0] : 'widget failed to compose');
       }
     }
+    if (!root.isConnected) return;
     await this.mountPanelStores(root, modules);
+  }
+
+  /** Replace a failed widget surface with a named, readable failure card.
+   *  The surface stays part of the layout; its siblings keep working. */
+  private markWidgetFailure(target: HTMLElement, label: string, message: string): void {
+    target.classList.add('widget-failed');
+    target.setAttribute('data-widget-failed', '1');
+    const box = document.createElement('div');
+    box.className = 'dash-widget-failure';
+    box.setAttribute('role', 'status');
+    const title = document.createElement('strong');
+    title.textContent = `Widget failed: ${label}`;
+    const detail = document.createElement('span');
+    detail.textContent = message.slice(0, 180);
+    box.append(title, detail);
+    target.replaceChildren(box);
+    // A failed panel inside a widget marks its enclosing widget too.
+    const closest = target.closest('[data-tile]');
+    if (closest && closest !== target) closest.setAttribute('data-widget-failed', '1');
   }
 
   /** A module's stylesheet is global once loaded (v1's rule, the same
@@ -749,22 +799,54 @@ export class WindowHost {
       panelEl.setAttribute('data-panel-mounted', '1');
       const ownerId = panelEl.getAttribute('data-module');
       const storeFile = panelEl.getAttribute('data-panel-store');
-      const owner = modules.find((m) => m.id === ownerId);
+      const owner = modules.find((m) => m.id === ownerId && m.status === 'loaded');
       if (!owner || !storeFile) continue;
+      const panelRoot = panelEl as HTMLElement;
+      const label = panelEl.closest('[data-widget-title]')?.getAttribute('data-widget-title') || owner.title || owner.id;
       try {
         const compiledName = storeFile.replace(/\.ts$/, '.js');
         const mod = (await import(/* @vite-ignore */ compiledModuleUrl(owner.author, owner.name, compiledName))) as { createStore?: (h: ModuleHostApi) => ModuleStore };
-        if (typeof mod.createStore !== 'function') continue;
-        const store = mod.createStore(this.makeHostApi(owner));
-        this.panelStores.push({ root, store });
-        await store.mount(panelEl as HTMLElement);
-      } catch { /* a broken panel never breaks the composition */ }
+        if (typeof mod.createStore !== 'function') {
+          this.markWidgetFailure(panelRoot, label, `widget store ${storeFile} has no createStore export`);
+          continue;
+        }
+        const surfaceEl = panelEl.closest('[data-widget-instance]') as HTMLElement | null;
+        let widget: WidgetSurfaceContext | undefined;
+        if (surfaceEl) {
+          let config: Record<string, unknown> = {};
+          const raw = surfaceEl.getAttribute('data-widget-config');
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw) as unknown;
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed as Record<string, unknown>;
+            } catch { /* malformed config is treated as empty */ }
+          }
+          widget = {
+            kind: surfaceEl.getAttribute('data-widget-surface') === 'space-widget' ? 'space-widget' : 'desktop-widget',
+            instanceId: surfaceEl.getAttribute('data-widget-instance') ?? '',
+            config,
+            ownerApp: surfaceEl.getAttribute('data-widget-app') || null,
+          };
+        }
+        const store = mod.createStore(this.makeHostApi(owner, widget));
+        this.panelStores.push({ root: panelRoot, store });
+        try {
+          await store.mount(panelRoot);
+        } catch (err) {
+          this.panelStores = this.panelStores.filter((entry) => entry.store !== store);
+          try { store.unmount?.(); } catch { /* isolated */ }
+          this.markWidgetFailure(panelRoot, label, err instanceof Error ? err.message.split('\n')[0] : 'widget store failed');
+        }
+      } catch (err) {
+        this.markWidgetFailure(panelRoot, label, err instanceof Error ? err.message.split('\n')[0] : 'widget store failed to load');
+      }
     }
   }
 
-  private makeHostApi(info: ModuleInfo): ModuleHostApi {
+  private makeHostApi(info: ModuleInfo, widget?: WidgetSurfaceContext): ModuleHostApi {
     return {
       moduleId: info.id,
+      ...(widget ? { widget } : {}),
       api: {
         get: <T = unknown>(path: string) => api<T>(path),
         post: <T = unknown>(path: string, body?: unknown) => api<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),

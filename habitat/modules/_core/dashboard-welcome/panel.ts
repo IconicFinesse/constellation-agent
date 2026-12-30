@@ -25,22 +25,36 @@ interface Example {
   widgets: ExampleWidget[];
 }
 
-interface TilePlacement { instance: string; type: string; span: number; hidden?: boolean }
-interface LayoutResponse { ok: boolean; layout: { version: 1; tiles: TilePlacement[] } }
+interface WidgetPlacement { instance: string; type: string; span: number; hidden?: boolean; config?: Record<string, unknown> }
+interface Shortcut { id: string; app: string; title?: string; pinned?: boolean }
+interface LayoutResponse { ok: boolean; layout: { version: 2; widgets: WidgetPlacement[]; shortcuts: Shortcut[] } }
 
 export const WELCOME_EVENT = 'ca2-welcome-changed';
 export const WELCOME_TYPE = '_core/dashboard-welcome:welcome';
 
-/** Set the welcome tile's hidden flag in the layout (adding the
+/** Set the welcome widget's hidden flag in the Desktop layout (adding the
  *  placement back at the head when it was removed entirely). */
 export async function setWelcomeHidden(host: ModuleHostApi, hidden: boolean): Promise<void> {
   const res = await host.api.get('/api/dashboard/layout') as LayoutResponse;
-  const tiles = res.layout.tiles.map((t) => ({ ...t }));
-  const at = tiles.findIndex((t) => t.type === WELCOME_TYPE);
-  if (at >= 0) tiles[at].hidden = hidden;
-  else if (!hidden) tiles.unshift({ instance: 'welcome', type: WELCOME_TYPE, span: 2, hidden: false });
-  else return;
-  await host.api.put('/api/dashboard/layout', { layout: { version: 1, tiles } });
+  const widgets: WidgetPlacement[] = res.layout.widgets.map((t) => {
+    const w: WidgetPlacement = { instance: t.instance, type: t.type, span: t.span };
+    if (t.hidden !== undefined) w.hidden = t.hidden;
+    if (t.config) w.config = { ...t.config };
+    return w;
+  });
+  const at = widgets.findIndex((t) => t.type === WELCOME_TYPE);
+  if (at >= 0) widgets[at].hidden = hidden;
+  else if (!hidden) {
+    widgets.unshift({ instance: 'welcome', type: WELCOME_TYPE, span: 2, hidden: false });
+    // Re-adding must not collide with another layout entry id.
+    const used = new Set([...widgets.map((w) => w.instance), ...res.layout.shortcuts.map((s) => s.id)]);
+    if (used.size !== widgets.length + res.layout.shortcuts.length) {
+      let instance = 'welcome';
+      for (let n = 2; used.has(instance); n++) instance = `welcome-${n}`;
+      widgets[0].instance = instance;
+    }
+  } else return;
+  await host.api.put('/api/dashboard/layout', { layout: { version: 2, widgets, shortcuts: res.layout.shortcuts } });
 }
 
 export function createStore(host: ModuleHostApi): ModuleStore {

@@ -1,6 +1,6 @@
-title: Dashboard
-description: "The homepage — a grid of tiles placed by the user's layout record (Dashboard Makeover), composed from module tile contributions. Not a space: its own surface, its own record, no delete verb."
-icon: "space_dashboard"
+title: Desktop
+description: "The protected Desktop (homepage) — a responsive grid of widgets and pinned app shortcuts placed by the user's version-2 desktop layout record. Not a space: its own route, its own record, no delete verb."
+icon: "desktop_windows"
 view: view.html
 store: store.ts
 shell:

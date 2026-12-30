@@ -74,15 +74,38 @@ test('manifest validation is strict where the declaration touches the gate', () 
   assert.throws(() => validateManifest({ tools: [{ name: 'Bad Name', description: 'd', reach: 'storage', gate: 'safe' }] }, 'm'), /tool name invalid/);
   assert.throws(() => validateManifest({ tools: [{ name: 'x', reach: 'storage', gate: 'safe' }] }, 'm'), /description required/);
   const ok = validateManifest({ tools: [{ name: 'x', description: 'd', reach: 'network', gate: 'gated' }] }, 'm');
-  // Dashboard tiles (Makeover Step 1): strict ids, titles, spans.
-  const tiled = validateManifest({ tiles: [{ id: 'status', title: 'Status', spans: [2, 1] }] }, 'm');
-  assert.deepEqual(tiled.tiles, [{ id: 'status', title: 'Status', icon: '', spans: [1, 2] }]);
-  const defaulted = validateManifest({ tiles: [{ id: 'plain', title: 'Plain' }] }, 'm');
-  assert.deepEqual(defaulted.tiles[0].spans, [1]);
-  assert.throws(() => validateManifest({ tiles: [{ id: 'Bad Id', title: 'X' }] }, 'm'), /tile id invalid/);
-  assert.throws(() => validateManifest({ tiles: [{ id: 'x' }] }, 'm'), /title required/);
-  assert.throws(() => validateManifest({ tiles: [{ id: 'x', title: 'X', spans: [3] }] }, 'm'), /spans must be 1, 2 or 4/);
-  assert.throws(() => validateManifest({ tiles: [{ id: 'x', title: 'X' }, { id: 'x', title: 'Y' }] }, 'm'), /duplicated/);
+  // Desktop widgets (0.110.0): strict ids, titles, spans, multi-instance, config schema.
+  const widgetManifest = validateManifest({
+    widgets: [
+      { id: 'status', title: 'Status', description: 'Status widget', spans: [2, 1] },
+      { id: 'ref', title: 'Reference', spans: [1, 2], multiple: true, config: [
+        { key: 'label', label: 'Label', type: 'text', default: 'Ref' },
+        { key: 'mode', label: 'Mode', type: 'select', options: ['a', 'b'], default: 'a' },
+        { key: 'show', label: 'Show', type: 'toggle' },
+      ] },
+    ],
+  }, 'm');
+  assert.deepEqual(widgetManifest.widgets[0], { id: 'status', title: 'Status', description: 'Status widget', icon: '', spans: [1, 2], multiple: true, config: [], companion: false });
+  assert.equal(widgetManifest.widgets[1].multiple, true);
+  assert.deepEqual(widgetManifest.widgets[1].config.map((f) => [f.key, f.type, f.default]), [['label', 'text', 'Ref'], ['mode', 'select', 'a'], ['show', 'toggle', false]]);
+  const defaulted = validateManifest({ widgets: [{ id: 'plain', title: 'Plain' }] }, 'm');
+  assert.deepEqual(defaulted.widgets[0].spans, [1]);
+  assert.equal(defaulted.widgets[0].multiple, true);
+  const appCompanion = validateManifest({ view: 'view.html', widgets: [{ id: 'w', title: 'W' }], shell: { version: 1, app: true } }, 'm');
+  assert.equal(appCompanion.widgets[0].companion, true);
+  const appOptOut = validateManifest({ view: 'view.html', widgets: [{ id: 'w', title: 'W', companion: false }], shell: { version: 1, app: true } }, 'm');
+  assert.equal(appOptOut.widgets[0].companion, false);
+  // Legacy private tiles declarations remain readable and normalize to widgets.
+  const legacy = validateManifest({ tiles: [{ id: 'old', title: 'Old', spans: [2] }] }, 'm');
+  assert.deepEqual(legacy.widgets, [{ id: 'old', title: 'Old', description: '', icon: '', spans: [2], multiple: true, config: [], companion: false }]);
+  assert.throws(() => validateManifest({ widgets: [{ id: 'Bad Id', title: 'X' }] }, 'm'), /widget id invalid/);
+  assert.throws(() => validateManifest({ widgets: [{ id: 'x' }] }, 'm'), /title required/);
+  assert.throws(() => validateManifest({ widgets: [{ id: 'x', title: 'X', spans: [3] }] }, 'm'), /spans must be 1, 2 or 4/);
+  assert.throws(() => validateManifest({ widgets: [{ id: 'x', title: 'X' }, { id: 'x', title: 'Y' }] }, 'm'), /duplicated/);
+  assert.throws(() => validateManifest({ widgets: [{ id: 'x', title: 'X', multiple: 'yes' }] }, 'm'), /multiple must be/);
+  assert.throws(() => validateManifest({ widgets: [{ id: 'x', title: 'X', config: [{ key: 'k', label: 'K', type: 'select', options: ['a'], default: 'b' }] }] }, 'm'), /default must be one of the options/);
+  assert.throws(() => validateManifest({ widgets: [{ id: 'x', title: 'X', config: [{ key: 'k', label: 'K', type: 'number', default: 'nope' }] }] }, 'm'), /default does not match number/);
+  assert.throws(() => validateManifest({ widgets: [{ id: 'x', title: 'X' }], tiles: [{ id: 'y', title: 'Y' }] }, 'm'), /not both/);
   assert.equal(ok.tools[0].timeoutMs, 30_000);
 });
 

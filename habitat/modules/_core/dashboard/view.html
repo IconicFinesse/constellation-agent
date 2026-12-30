@@ -1,14 +1,19 @@
 <section class="dashboard-root">
   <div class="dashboard-shell">
-    <div class="dash-toolbar" data-role="toolbar" hidden>
+    <div class="dash-toolbar" data-role="toolbar">
+      <div class="dash-desktop-title">
+        <span class="material-symbols-outlined">desktop_windows</span>
+        <h2>Desktop</h2>
+        <span class="dash-desktop-sub">Protected home</span>
+      </div>
       <button type="button" class="dash-tool-btn" data-action="customize">
         <span class="material-symbols-outlined">tune</span>Customize
       </button>
     </div>
     <div class="dash-editbar" data-role="editbar" hidden>
-      <span class="dash-editbar-label"><span class="material-symbols-outlined">tune</span>Editing your homepage</span>
+      <span class="dash-editbar-label"><span class="material-symbols-outlined">tune</span>Editing your Desktop</span>
       <button type="button" class="dash-tool-btn" data-action="add-tile">
-        <span class="material-symbols-outlined">add_box</span>Add tile
+        <span class="material-symbols-outlined">add_box</span>Add widget / app
       </button>
       <button type="button" class="dash-tool-btn" data-action="restore-starter">
         <span class="material-symbols-outlined">restart_alt</span>Restore starter
@@ -20,6 +25,7 @@
       </button>
     </div>
     <div class="dash-picker" data-role="picker" hidden></div>
+    <div class="dash-shortcuts" data-role="shortcuts" hidden></div>
     <div class="dash-grid" data-role="grid"></div>
     <p class="dash-note" data-role="note" hidden></p>
   </div>

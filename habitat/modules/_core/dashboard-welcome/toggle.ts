@@ -10,8 +10,9 @@ import { WELCOME_EVENT, WELCOME_TYPE, setWelcomeHidden } from './panel.js';
 // the event so an already-mounted dashboard re-renders, then the
 // dashboard route).
 
-interface TilePlacement { instance: string; type: string; span: number; hidden?: boolean }
-interface LayoutResponse { ok: boolean; layout: { version: 1; tiles: TilePlacement[] } }
+interface WidgetPlacement { instance: string; type: string; span: number; hidden?: boolean; config?: Record<string, unknown> }
+interface Shortcut { id: string; app: string; title?: string; pinned?: boolean }
+interface LayoutResponse { ok: boolean; layout: { version: 2; widgets: WidgetPlacement[]; shortcuts: Shortcut[] } }
 
 export function createStore(host: ModuleHostApi): ModuleStore {
   let btn: HTMLButtonElement | null = null;
@@ -22,7 +23,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     let restorable = false;
     try {
       const res = await host.api.get('/api/dashboard/layout') as LayoutResponse;
-      const t = res.layout.tiles.find((x) => x.type === WELCOME_TYPE);
+      const t = res.layout.widgets.find((x) => x.type === WELCOME_TYPE);
       restorable = !t || t.hidden === true;
     } catch { /* unreachable layout: no toggle */ }
     if (!disposed && btn) btn.hidden = !restorable;

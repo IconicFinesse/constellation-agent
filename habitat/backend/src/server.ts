@@ -13,7 +13,7 @@ import { TrailRecord, TurnEvent, ModelCallFacts, TrailStep } from './types';
 import { runTurn, compactHistory, fixedPromptEstimate } from './engine';
 import { CORE_COMMANDS, commandForChat } from './commands';
 import { SpacesStore, SPACE_ID_RE, ensureStarterSpace } from './spaces';
-import { readLayout, writeLayout, tileRegistry, starterLayout, setTileRegistrySource } from './dashboard';
+import { readLayout, writeLayout, tileRegistry, applicationRegistry, starterLayout, setTileRegistrySource, setApplicationRegistrySource } from './dashboard';
 import { setScaffoldHost } from './scaffold';
 import { seedLayerRail, buildDoxContext } from './dox';
 import { listFiles, readFileText, listDirConfined, readTextConfined, writeTextConfined, deleteConfined, homeSketch, writeFileText, createFolder, renamePath, copyPaths, deletePaths, readFileForEdit, collectZipEntries, resolveDownload, EDIT_MAX, setL0Root, readBinaryLayered, getL0Root } from './files';
@@ -213,6 +213,7 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
   });
   setActiveHost(host);
   setTileRegistrySource(() => tileRegistry(host.listModules()));
+  setApplicationRegistrySource(() => applicationRegistry(host.listModules()));
   setScaffoldHost(host);
   void host.scan().catch((e) => console.error('module scan failed:', e));
   let watcher: fs.FSWatcher | null = null;
@@ -904,20 +905,31 @@ export function createServer(dataDir = DATA_DIR, options: ServerOptions = {}): h
         // DELETE here, by design.
         if (url.pathname === '/api/dashboard/layout' && req.method === 'GET') {
           try {
-            const registry = tileRegistry(host.listModules());
-            return json(200, { ok: true, layout: readLayout(dataDir), registry: [...registry.entries()].map(([type, d]) => ({ type, title: d.title, icon: d.icon, spans: d.spans })) });
+            const infos = host.listModules();
+            const registry = tileRegistry(infos);
+            return json(200, {
+              ok: true,
+              layout: readLayout(dataDir),
+              registry: [...registry.entries()].map(([type, d]) => ({
+                type, title: d.title, description: d.description, icon: d.icon, spans: d.spans,
+                multiple: d.multiple, config: d.config, companion: d.companion,
+                app: d.companion ? type.slice(0, type.indexOf(':')) : null,
+              })),
+            });
           } catch (err) { return json(500, { ok: false, error: err instanceof Error ? err.message : 'layout read failed' }); }
         }
         if (url.pathname === '/api/dashboard/layout/restore-starter' && req.method === 'POST') {
           try {
-            const saved = writeLayout(dataDir, structuredClone(starterLayout(dataDir)), tileRegistry(host.listModules()));
+            const infos = host.listModules();
+            const saved = writeLayout(dataDir, structuredClone(starterLayout(dataDir)), tileRegistry(infos), applicationRegistry(infos));
             return json(200, { ok: true, layout: saved });
           } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'restore failed' }); }
         }
         if (url.pathname === '/api/dashboard/layout' && req.method === 'PUT') {
           const body = JSON.parse(await readBody(req)) as { layout?: unknown };
           try {
-            const saved = writeLayout(dataDir, body.layout as never, tileRegistry(host.listModules()));
+            const infos = host.listModules();
+            const saved = writeLayout(dataDir, body.layout as never, tileRegistry(infos), applicationRegistry(infos));
             return json(200, { ok: true, layout: saved });
           } catch (err) { return json(400, { ok: false, error: err instanceof Error ? err.message : 'layout write failed' }); }
         }

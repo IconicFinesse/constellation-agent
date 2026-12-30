@@ -30,16 +30,33 @@ export interface DeclaredTool {
   timeoutMs: number;
 }
 
-/** A dashboard tile type (Dashboard Makeover Step 1): a fragment the
- *  module offers to the homepage canvas. The fragment lives at
- *  ext/tiles/<id>.html in the module; its root may carry
- *  data-panel-store like a seam fragment. Spans are grid columns the
- *  tile may occupy (1, 2, or 4 = full row). */
-export interface DeclaredTile {
+/** A configurable field offered by a Desktop widget instance. */
+export interface DeclaredWidgetConfigField {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'toggle' | 'select' | 'number';
+  default?: string | number | boolean;
+  options?: string[];
+  placeholder?: string;
+  description?: string;
+}
+
+/** A Desktop/Space widget representation (0.110.0): a fragment the module
+ *  offers to the protected Desktop canvas and the widget library. The
+ *  fragment lives at ext/widgets/<id>.html (legacy ext/tiles/<id>.html
+ *  remains readable for older private modules); its root may carry
+ *  data-panel-store like a seam fragment. `multiple` allows more than one
+ *  placement; `config` declares per-instance fields; `companion` marks a
+ *  widget owned by an application that can open its full app. */
+export interface DeclaredWidget {
   id: string;
   title: string;
+  description: string;
   icon: string;
   spans: number[];
+  multiple: boolean;
+  config: DeclaredWidgetConfigField[];
+  companion: boolean;
 }
 
 /** One Settings pane contributed by a module (OS shell v1). Settings owns
@@ -121,7 +138,7 @@ export interface ModuleManifest {
   surfaces: string[];
   seams: string[];
   tools: DeclaredTool[];
-  tiles: DeclaredTile[];
+  widgets: DeclaredWidget[];
   shell: ShellPresentation;
   /** Internal: distinguishes a legacy inferred declaration from an explicit
    *  `shell:` map so explicit app declarations can reject missing files. */
@@ -359,38 +376,116 @@ export function validateManifest(raw: Record<string, unknown>, folderName: strin
       });
     }
   }
-  const tiles: DeclaredTile[] = [];
-  if (raw.tiles !== undefined && raw.tiles !== null) {
-    if (!Array.isArray(raw.tiles)) throw new Error('tiles must be a list');
-    const seenTiles = new Set<string>();
-    for (const t of raw.tiles as Record<string, unknown>[]) {
-      if (typeof t !== 'object' || t === null) throw new Error('each tile must be a map');
-      const id = str(t.id);
-      if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error(`tile id invalid: "${id}" (lowercase identifier)`);
-      if (seenTiles.has(id)) throw new Error(`tile id duplicated: "${id}"`);
-      seenTiles.add(id);
-      if (typeof t.title !== 'string' || !t.title) throw new Error(`tile ${id}: title required`);
+  if (raw.widgets !== undefined && raw.widgets !== null && raw.tiles !== undefined && raw.tiles !== null) {
+    throw new Error('declare widgets or legacy tiles, not both');
+  }
+  const widgetsRaw = raw.widgets !== undefined && raw.widgets !== null ? raw.widgets : raw.tiles;
+  const widgets: DeclaredWidget[] = [];
+  const widgetCompanionFlags: (boolean | undefined)[] = [];
+  if (widgetsRaw !== undefined && widgetsRaw !== null) {
+    if (!Array.isArray(widgetsRaw)) throw new Error('widgets must be a list');
+    const seenWidgets = new Set<string>();
+    for (const w of widgetsRaw as Record<string, unknown>[]) {
+      if (typeof w !== 'object' || w === null) throw new Error('each widget must be a map');
+      const id = str(w.id);
+      if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error(`widget id invalid: "${id}" (lowercase identifier)`);
+      if (seenWidgets.has(id)) throw new Error(`widget id duplicated: "${id}"`);
+      seenWidgets.add(id);
+      if (typeof w.title !== 'string' || !w.title) throw new Error(`widget ${id}: title required`);
       let spans = [1];
-      if (t.spans !== undefined && t.spans !== null) {
-        if (!Array.isArray(t.spans) || !t.spans.length) throw new Error(`tile ${id}: spans must be a non-empty list`);
+      if (w.spans !== undefined && w.spans !== null) {
+        if (!Array.isArray(w.spans) || !w.spans.length) throw new Error(`widget ${id}: spans must be a non-empty list`);
         spans = [];
-        for (const s of t.spans as unknown[]) {
-          if (s !== 1 && s !== 2 && s !== 4) throw new Error(`tile ${id}: spans must be 1, 2 or 4`);
+        for (const s of w.spans as unknown[]) {
+          if (s !== 1 && s !== 2 && s !== 4) throw new Error(`widget ${id}: spans must be 1, 2 or 4`);
           if (!spans.includes(s)) spans.push(s);
         }
         spans.sort((a, b) => a - b);
       }
-      tiles.push({ id, title: t.title as string, icon: str(t.icon), spans });
+      let multiple = true;
+      if (w.multiple !== undefined) {
+        if (typeof w.multiple !== 'boolean') throw new Error(`widget ${id}: multiple must be true or false`);
+        multiple = w.multiple;
+      }
+      let companionFlag: boolean | undefined;
+      if (w.companion !== undefined) {
+        if (typeof w.companion !== 'boolean') throw new Error(`widget ${id}: companion must be true or false`);
+        companionFlag = w.companion;
+      }
+      const config: DeclaredWidgetConfigField[] = [];
+      if (w.config !== undefined && w.config !== null) {
+        if (!Array.isArray(w.config)) throw new Error(`widget ${id}: config must be a list`);
+        const seenConfig = new Set<string>();
+        const CONFIG_TYPES = new Set(['text', 'textarea', 'toggle', 'select', 'number']);
+        for (const c of w.config as Record<string, unknown>[]) {
+          if (typeof c !== 'object' || c === null) throw new Error(`widget ${id}: each config field must be a map`);
+          const key = str(c.key);
+          if (!/^[a-z][a-z0-9_]*$/.test(key)) throw new Error(`widget ${id}: config key invalid: "${key}"`);
+          if (seenConfig.has(key)) throw new Error(`widget ${id}: config key duplicated: "${key}"`);
+          seenConfig.add(key);
+          if (typeof c.label !== 'string' || !c.label) throw new Error(`widget ${id} config ${key}: label required`);
+          const type = str(c.type, 'text');
+          if (!CONFIG_TYPES.has(type)) throw new Error(`widget ${id} config ${key}: type must be text|textarea|toggle|select|number`);
+          const options: string[] = [];
+          if (c.options !== undefined && c.options !== null) {
+            if (type !== 'select') throw new Error(`widget ${id} config ${key}: options only allowed for select`);
+            if (!Array.isArray(c.options)) throw new Error(`widget ${id} config ${key}: options must be a list`);
+            for (const opt of c.options as unknown[]) {
+              if (typeof opt !== 'string' || !opt) throw new Error(`widget ${id} config ${key}: options must be non-empty strings`);
+              if (!options.includes(opt)) options.push(opt);
+            }
+            if (!options.length) throw new Error(`widget ${id} config ${key}: select requires options`);
+          }
+          if (type === 'select' && !options.length) throw new Error(`widget ${id} config ${key}: select requires options`);
+          const field: DeclaredWidgetConfigField = { key, label: c.label as string, type: type as DeclaredWidgetConfigField['type'] };
+          if (options.length) field.options = options;
+          if (c.placeholder !== undefined) {
+            if (typeof c.placeholder !== 'string') throw new Error(`widget ${id} config ${key}: placeholder must be a string`);
+            field.placeholder = c.placeholder;
+          }
+          if (c.description !== undefined) {
+            if (typeof c.description !== 'string') throw new Error(`widget ${id} config ${key}: description must be a string`);
+            field.description = c.description;
+          }
+          if (c.default !== undefined) {
+            const def = c.default;
+            const ok = type === 'toggle' ? typeof def === 'boolean'
+              : type === 'number' ? typeof def === 'number' && Number.isFinite(def)
+              : typeof def === 'string';
+            if (!ok) throw new Error(`widget ${id} config ${key}: default does not match ${type}`);
+            if (type === 'select' && !options.includes(def as string)) throw new Error(`widget ${id} config ${key}: default must be one of the options`);
+            field.default = def as string | number | boolean;
+          } else if (type === 'toggle') {
+            field.default = false;
+          } else if (type === 'number') {
+            field.default = 0;
+          } else if (type === 'select') {
+            field.default = options[0];
+          } else {
+            field.default = '';
+          }
+          config.push(field);
+        }
+      }
+      widgets.push({
+        id, title: w.title as string,
+        description: str(w.description),
+        icon: str(w.icon), spans, multiple, config, companion: false,
+      });
+      widgetCompanionFlags.push(companionFlag);
     }
   }
   const validatedShell = validateShellDeclaration(raw);
+  widgets.forEach((w, i) => {
+    w.companion = widgetCompanionFlags[i] ?? validatedShell.shell.application;
+  });
   return {
     title: str(raw.title, folderName), description: str(raw.description), icon: str(raw.icon), color: str(raw.color),
     view: typeof raw.view === 'string' ? raw.view : null,
     citizenView: typeof raw.citizenView === 'string' ? raw.citizenView : null,
     store: typeof raw.store === 'string' ? raw.store : null,
     server: typeof raw.server === 'string' ? raw.server : null,
-    surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools, tiles,
+    surfaces: strList(raw.surfaces), seams: strList(raw.seams), tools, widgets,
     shell: validatedShell.shell, shellExplicit: validatedShell.explicit,
   };
 }
@@ -442,7 +537,7 @@ export interface ModuleInfo {
   loadError: string | null;
   warnings: string[];
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
-  tiles: DeclaredTile[];
+  widgets: DeclaredWidget[];
   hooks: string[];
   surfaces: string[];
   seams: string[];
@@ -584,7 +679,7 @@ export class ModuleHost {
     const id = `${author}/${name}`;
     const info: ModuleInfo = {
       id, author, name, title: name, description: '', icon: '', color: '', layers,
-      status: 'loaded', loadError: null, warnings: [], tools: [], tiles: [], hooks: [],
+      status: 'loaded', loadError: null, warnings: [], tools: [], widgets: [], hooks: [],
       surfaces: [], seams: [], hasView: false, citizenView: null, hasServer: false, hasStore: false, storeFile: null,
       shell: { version: 1, application: false, launcher: false, settings: [], commands: [], menus: [], status: [] }, contributions: [],
     };
@@ -605,7 +700,7 @@ export class ModuleHost {
     info.title = manifest.title; info.description = manifest.description;
     info.icon = manifest.icon; info.color = manifest.color;
     info.surfaces = manifest.surfaces; info.seams = manifest.seams;
-    info.tiles = manifest.tiles;
+    info.widgets = manifest.widgets;
     info.hasView = manifest.view ? !!this.resolveFile(author, name, manifest.view) : false;
     info.citizenView = manifest.citizenView && this.resolveFile(author, name, manifest.citizenView) ? path.basename(manifest.citizenView) : null;
     info.hasStore = manifest.store ? !!this.resolveFile(author, name, manifest.store) : false;

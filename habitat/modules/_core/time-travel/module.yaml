@@ -5,10 +5,13 @@ view: view.html
 store: store.ts
 surfaces:
   - main
-tiles:
+widgets:
   - id: time-travel
     title: Time Travel
+    description: Recent layer history and restore entry points.
+    icon: "history"
     spans: [1, 2]
+    multiple: true
 shell:
   version: 1
   app: true

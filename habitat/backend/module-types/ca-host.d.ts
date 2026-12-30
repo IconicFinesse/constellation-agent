@@ -18,7 +18,13 @@ export interface ModuleInfo {
   forkedFrom?: string | null;
   status: string;
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
-  tiles: { id: string; title: string; icon: string; spans: number[] }[];
+  widgets: {
+    id: string; title: string; description: string; icon: string; spans: number[];
+    multiple: boolean; config: {
+      key: string; label: string; type: 'text' | 'textarea' | 'toggle' | 'select' | 'number';
+      default?: string | number | boolean; options?: string[]; placeholder?: string; description?: string;
+    }[]; companion: boolean;
+  }[];
   hooks: string[];
   surfaces: string[];
   seams: string[];
@@ -214,16 +220,34 @@ declare module 'marked' {
   export const marked: { parse(src: string): string };
 }
 
+/** Instance context for a Desktop/Space widget store mount (0.110.0):
+ *  present when the store is mounted from a [data-widget-instance]
+ *  surface, so one module can serve two differently configured placements
+ *  without sharing state. The store still receives only its owner's
+ *  brokered API. */
+export interface WidgetSurfaceContext {
+  kind: 'desktop-widget' | 'space-widget';
+  instanceId: string;
+  config: Record<string, unknown>;
+  /** Owning application module id when the widget is a companion. */
+  ownerApp: string | null;
+}
+
 export interface ModuleHostApi {
   moduleId: string;
   api: BrokeredApi;
   navigate(route: string): void;
   /** Show a transient toast (the window's notification voice). */
   toast(message: string, kind?: 'info' | 'success' | 'error'): void;
-  /** Dashboard tiles (Makeover Step 3): fill every [data-tile]
-   *  placeholder under root with its owner's tile fragment and mount
-   *  the panel stores the fragments carry. */
+  /** Desktop/Space widget instances (0.110.0): fill every [data-tile]
+   *  placeholder under root with its owner's widget fragment and mount
+   *  the panel stores the fragments carry. Stale/disconnected panel
+   *  stores are unmounted first; a failed widget becomes a named failed
+   *  surface and never breaks its siblings. */
   composeTiles(root: HTMLElement): Promise<void>;
+  /** Context for the currently mounted widget instance, when this store
+   *  was mounted from a widget surface; undefined for page/seam mounts. */
+  widget?: WidgetSurfaceContext;
   /** The one markdown renderer (0.78.0): sentinel-discipline, returns
    *  an element to appendChild — never innerHTML its output yourself.
    *  'widget' is the YAML-widget-body CSS family; default 'message'. */

@@ -38,11 +38,19 @@ export interface ModuleShell {
   menus: { id: string; title: string; order: number; commands: string[] }[];
   status: { id: string; title: string; description: string; icon: string; order: number; visible: boolean; command: string | null }[];
 }
+export interface WidgetConfigField {
+  key: string; label: string; type: 'text' | 'textarea' | 'toggle' | 'select' | 'number';
+  default?: string | number | boolean; options?: string[]; placeholder?: string; description?: string;
+}
+export interface WidgetInfo {
+  id: string; title: string; description: string; icon: string; spans: number[];
+  multiple: boolean; config: WidgetConfigField[]; companion: boolean;
+}
 export interface ModuleInfo {
   id: string; author: string; name: string; title: string; description: string; icon: string; color: string;
   layers: string[]; forkedFrom: string | null; status: string; loadError: string | null; warnings: string[];
   tools: { name: string; gate: string; reach: string; handled: boolean }[];
-  tiles: { id: string; title: string; icon: string; spans: number[] }[];
+  widgets: WidgetInfo[];
   hooks: string[]; surfaces: string[]; seams: string[];
   hasView: boolean; citizenView: string | null; hasServer: boolean; hasStore: boolean; storeFile: string | null;
   shell: ModuleShell;

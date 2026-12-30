@@ -3,10 +3,13 @@ description: The consent queue — gated tool calls wait here for a decision
 icon: "pending_actions"
 view: view.html
 store: store.ts
-tiles:
+widgets:
   - id: approvals
     title: Approvals
+    description: Pending gated tool calls waiting for your decision.
+    icon: "pending_actions"
     spans: [1, 2]
+    multiple: true
 shell:
   version: 1
   app: true

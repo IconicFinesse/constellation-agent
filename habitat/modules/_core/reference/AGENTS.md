@@ -17,6 +17,12 @@ deliberately quiet: no hooks, nothing gated, no prompt presence.
   `settings` route commands; `shell.menus` attaches a `Reference` menu
   that appears in the Menu Bar only while Reference is the active app.
   Both commands surface in Dock search.
+- Desktop widget (0.110.0): `widgets: reference` (spans 1/2, multiple,
+  companion) at `ext/widgets/reference.html` + `panel.ts` reads
+  per-instance `label` and `note` config through `host.widget.config`
+  and reports its instance id — two placements demonstrate independent
+  configuration. It offers an Open app control because the module is an
+  application.
 - Settings pane: `shell.settings` declares the `reference` pane; Settings
   owns the frame, while the host mounts `settings-pane.html` +
   `settings-pane.ts` with this module's own API. It saves a note through

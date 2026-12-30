@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "tiles": [
+  "version": 2,
+  "widgets": [
     { "instance": "welcome", "type": "_core/dashboard-welcome:welcome", "span": 4 },
     { "instance": "spaces", "type": "_core/spaces:spaces", "span": 4 },
     { "instance": "launchpad", "type": "_core/panels:launchpad", "span": 4 },
@@ -13,5 +13,6 @@
     { "instance": "time-travel", "type": "_core/time-travel:time-travel", "span": 2 },
     { "instance": "documentation", "type": "_core/documentation:documentation", "span": 2 },
     { "instance": "skills", "type": "_core/skills:skills", "span": 2 }
-  ]
+  ],
+  "shortcuts": []
 }

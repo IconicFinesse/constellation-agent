@@ -8,7 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { readLayout, writeLayout, currentTileRegistry, starterLayout, type TilePlacement } from './dashboard';
+import { readLayout, writeLayout, currentTileRegistry, currentApplicationRegistry, type TilePlacement, type DesktopShortcut } from './dashboard';
 import { scaffoldModule } from './scaffold';
 import { readFileText, readFileTextLines, listFiles, readBinaryLayered, L0_READONLY_ERROR, isPrivateReserved } from './files';
 import type { SystemLayer } from './system-layer';
@@ -467,11 +467,12 @@ export const TOOLS: ToolManifest[] = [
       return { text: parts.join('\n'), sandboxTaskId: taskId, sandboxExitCode: typeof data.exitCode === 'number' ? data.exitCode : -1 } as ToolResult;
     },
   },
-  // ---- The Dashboard tools (Makeover Step 6) -------------------------
-  // The homepage is not a disposable space: reads are safe, every
-  // mutation is GATED, and there is no delete-dashboard verb. Writes
-  // validate against the live tile registry (unknown types and
-  // undeclared spans are refused) and version like every layout write.
+  // ---- The Desktop tools (Constellation OS Item 3; formerly Dashboard) ----
+  // Desktop is the protected homepage: reads are safe, every mutation is
+  // GATED, and there is no delete-desktop verb. Writes validate against the
+  // live widget registry, the application registry for shortcuts, and every
+  // per-instance config against its declaration; they version like every
+  // layout write. Existing dashboard_* names remain the migrated equivalents.
   {
     name: 'module_scaffold',
     description: 'Create a NEW user module in private L2 from the authoring kit\u2019s module template: modules/brauk/<name>/ with a working view, store, server half, and a starter tool, manifest pre-validated, versioned as a private commit, and loaded live. To change a shipped module, edit L1/_core in place with system_edit instead. Use this as the first step when building a new module — never hand-copy the template. Refuses if the name is invalid or the module already exists. GATED: creating a module changes the user\u2019s system.',
@@ -489,25 +490,32 @@ export const TOOLS: ToolManifest[] = [
   },
   {
     name: 'dashboard_get',
-    description: 'Read the homepage (dashboard) layout and the registry of tile types that modules offer. The dashboard is the user\'s homepage — built over time, changed deliberately.',
+    description: 'Read the protected Desktop (homepage) layout — version-2 widgets with stable instance ids and per-instance config, plus app shortcuts — and the registry of widget types and loaded applications modules offer. Desktop is built over time, changed deliberately. Safe.',
     parameters: { type: 'object', properties: {} },
     risk: 'safe',
     timeoutMs: 10_000,
     execute: async (_args, ctx) => {
       const layout = readLayout(ctx.dataDir);
-      const registry = [...currentTileRegistry().entries()].map(([type, d]) => ({ type, title: d.title, spans: d.spans }));
-      return JSON.stringify({ layout, registry }, null, 2);
+      const registry = [...currentTileRegistry().entries()].map(([type, d]) => ({
+        type, title: d.title, description: d.description, icon: d.icon, spans: d.spans,
+        multiple: d.multiple, config: d.config, companion: d.companion,
+        app: d.companion ? type.slice(0, type.indexOf(':')) : null,
+      }));
+      const applications = [...currentApplicationRegistry().entries()].map(([id, a]) => ({ id, title: a.title, icon: a.icon }));
+      return JSON.stringify({ layout, registry, applications }, null, 2);
     },
   },
   {
     name: 'dashboard_add_tile',
-    description: 'Add a tile to the homepage layout (optionally before an existing instance; otherwise appended). The type must be a registered tile type from dashboard_get\'s registry, the span one of its declared spans. One placement per type. GATED: the user approves homepage changes.',
+    description: 'Add a widget placement to the Desktop layout (optionally before an existing instance; otherwise appended). The type must be a registered widget type from dashboard_get\'s registry, the span one of its declared spans, and config validated against its declared config fields. Multiple instances are allowed when the widget declares multiple: true; single-instance widgets are refused if already placed. Optionally provide instance (stable id) and config. GATED: the user approves Desktop changes.',
     parameters: {
       type: 'object',
       properties: {
-        type: { type: 'string', description: 'Tile type, e.g. "_core/skills:skills"' },
-        span: { type: 'number', description: 'Grid columns (1, 2 or 4); must be declared for the type. Defaults to its smallest declared span.' },
+        type: { type: 'string', description: 'Widget type, e.g. "_core/skills:skills"' },
+        span: { type: 'number', description: 'Grid columns (1, 2 or 4); must be declared for the type. Defaults to the smallest declared span.' },
         before: { type: 'string', description: 'Instance id to insert before (optional)' },
+        instance: { type: 'string', description: 'Stable instance id (optional; generated from the widget id when omitted)' },
+        config: { type: 'object', description: 'Per-instance config values matching the widget declaration (optional)' },
       },
       required: ['type'],
     },
@@ -515,40 +523,52 @@ export const TOOLS: ToolManifest[] = [
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
       const type = str(args.type);
-      const decl = currentTileRegistry().get(type);
-      if (!decl) throw new Error(`tile type not registered: "${type}" (see dashboard_get for the registry)`);
+      const registry = currentTileRegistry();
+      const apps = currentApplicationRegistry();
+      const decl = registry.get(type);
+      if (!decl) throw new Error(`widget type not registered: "${type}" (see dashboard_get for the registry)`);
       const layout = readLayout(ctx.dataDir);
-      if (layout.tiles.some((t) => t.type === type)) throw new Error(`tile type already placed: "${type}" (one placement per type)`);
+      if (decl.multiple === false && layout.widgets.some((w) => w.type === type)) throw new Error(`widget type is single-instance and already placed: "${type}"`);
       const span = typeof args.span === 'number' ? args.span : decl.spans[0];
-      const tileId = type.split(':')[1] ?? 'tile';
-      let instance = tileId;
-      for (let n = 2; layout.tiles.some((t) => t.instance === instance); n++) instance = `${tileId}-${n}`;
+      const widgetId = type.split(':')[1] ?? 'widget';
+      let instance = str(args.instance);
+      if (instance) {
+        if (!/^[a-z][a-z0-9-]*$/.test(instance)) throw new Error(`widget instance id invalid: "${instance}"`);
+        if (layout.widgets.some((w) => w.instance === instance) || layout.shortcuts.some((s) => s.id === instance)) throw new Error(`instance id already in use: "${instance}"`);
+      } else {
+        instance = widgetId;
+        for (let n = 2; layout.widgets.some((w) => w.instance === instance) || layout.shortcuts.some((s) => s.id === instance); n++) instance = `${widgetId}-${n}`;
+      }
       const placement: TilePlacement = { instance, type, span };
+      if (args.config !== undefined && args.config !== null) {
+        if (typeof args.config !== 'object' || Array.isArray(args.config)) throw new Error('config must be an object');
+        placement.config = args.config as Record<string, unknown>;
+      }
       const before = str(args.before);
-      const at = before ? layout.tiles.findIndex((t) => t.instance === before) : -1;
-      if (at >= 0) layout.tiles.splice(at, 0, placement); else layout.tiles.push(placement);
-      writeLayout(ctx.dataDir, layout, currentTileRegistry());
-      return `added tile ${instance} (${type}, span ${span})${at >= 0 ? ` before ${before}` : ''}. The homepage now has ${layout.tiles.length} tiles.`;
+      const at = before ? layout.widgets.findIndex((w) => w.instance === before) : -1;
+      if (at >= 0) layout.widgets.splice(at, 0, placement); else layout.widgets.push(placement);
+      writeLayout(ctx.dataDir, layout, registry, apps);
+      return `added widget ${instance} (${type}, span ${span})${at >= 0 ? ` before ${before}` : ''}. The Desktop now has ${layout.widgets.length} widgets.`;
     },
   },
   {
     name: 'dashboard_remove_tile',
-    description: 'Remove one tile placement from the homepage layout by instance id. The tile type stays registered; the user can re-add it. GATED.',
+    description: 'Remove one widget placement from the Desktop layout by instance id. The widget type stays registered; the user can re-add it. Sibling instances are untouched. GATED.',
     parameters: { type: 'object', properties: { instance: { type: 'string' } }, required: ['instance'] },
     risk: 'gated',
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
       const layout = readLayout(ctx.dataDir);
-      const at = layout.tiles.findIndex((t) => t.instance === str(args.instance));
-      if (at < 0) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
-      const [removed] = layout.tiles.splice(at, 1);
-      writeLayout(ctx.dataDir, layout, currentTileRegistry());
-      return `removed tile ${removed.instance} (${removed.type}). The homepage now has ${layout.tiles.length} tiles.`;
+      const at = layout.widgets.findIndex((w) => w.instance === str(args.instance));
+      if (at < 0) throw new Error(`no widget placement with instance "${str(args.instance)}"`);
+      const [removed] = layout.widgets.splice(at, 1);
+      writeLayout(ctx.dataDir, layout, currentTileRegistry(), currentApplicationRegistry());
+      return `removed widget ${removed.instance} (${removed.type}). The Desktop now has ${layout.widgets.length} widgets.`;
     },
   },
   {
     name: 'dashboard_move_tile',
-    description: 'Move a tile placement before another instance (or to the end when "before" is omitted). GATED.',
+    description: 'Move a Desktop widget placement before another instance (or to the end when "before" is omitted). GATED.',
     parameters: {
       type: 'object',
       properties: { instance: { type: 'string' }, before: { type: 'string', description: 'Instance to move before; omit to move to the end' } },
@@ -558,19 +578,19 @@ export const TOOLS: ToolManifest[] = [
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
       const layout = readLayout(ctx.dataDir);
-      const from = layout.tiles.findIndex((t) => t.instance === str(args.instance));
-      if (from < 0) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
-      const [moved] = layout.tiles.splice(from, 1);
+      const from = layout.widgets.findIndex((w) => w.instance === str(args.instance));
+      if (from < 0) throw new Error(`no widget placement with instance "${str(args.instance)}"`);
+      const [moved] = layout.widgets.splice(from, 1);
       const before = str(args.before);
-      const to = before ? layout.tiles.findIndex((t) => t.instance === before) : -1;
-      if (to >= 0) layout.tiles.splice(to, 0, moved); else layout.tiles.push(moved);
-      writeLayout(ctx.dataDir, layout, currentTileRegistry());
-      return `moved tile ${moved.instance} to position ${to >= 0 ? to + 1 : layout.tiles.length} of ${layout.tiles.length}.`;
+      const to = before ? layout.widgets.findIndex((w) => w.instance === before) : -1;
+      if (to >= 0) layout.widgets.splice(to, 0, moved); else layout.widgets.push(moved);
+      writeLayout(ctx.dataDir, layout, currentTileRegistry(), currentApplicationRegistry());
+      return `moved widget ${moved.instance} to position ${to >= 0 ? to + 1 : layout.widgets.length} of ${layout.widgets.length}.`;
     },
   },
   {
     name: 'dashboard_set_span',
-    description: 'Change a tile placement\'s span (grid columns: 1, 2 or 4 — must be one of the type\'s declared spans). GATED.',
+    description: 'Change a Desktop widget placement\'s span (grid columns: 1, 2 or 4 — must be one of the type\'s declared spans). GATED.',
     parameters: {
       type: 'object',
       properties: { instance: { type: 'string' }, span: { type: 'number' } },
@@ -580,11 +600,103 @@ export const TOOLS: ToolManifest[] = [
     timeoutMs: 10_000,
     execute: async (args, ctx) => {
       const layout = readLayout(ctx.dataDir);
-      const tile = layout.tiles.find((t) => t.instance === str(args.instance));
-      if (!tile) throw new Error(`no tile placement with instance "${str(args.instance)}"`);
-      tile.span = typeof args.span === 'number' ? args.span : tile.span;
-      writeLayout(ctx.dataDir, layout, currentTileRegistry());
-      return `tile ${tile.instance} (${tile.type}) now spans ${tile.span}.`;
+      const widget = layout.widgets.find((w) => w.instance === str(args.instance));
+      if (!widget) throw new Error(`no widget placement with instance "${str(args.instance)}"`);
+      widget.span = typeof args.span === 'number' ? args.span : widget.span;
+      writeLayout(ctx.dataDir, layout, currentTileRegistry(), currentApplicationRegistry());
+      return `widget ${widget.instance} (${widget.type}) now spans ${widget.span}.`;
+    },
+  },
+  {
+    name: 'dashboard_configure_tile',
+    description: 'Set the per-instance config of one Desktop widget placement (replaces the config object; validated against the widget\'s declared config fields and types). Other instances are untouched. GATED.',
+    parameters: {
+      type: 'object',
+      properties: {
+        instance: { type: 'string' },
+        config: { type: 'object', description: 'Config values matching the widget declaration; use {} to clear overrides' },
+      },
+      required: ['instance', 'config'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const layout = readLayout(ctx.dataDir);
+      const widget = layout.widgets.find((w) => w.instance === str(args.instance));
+      if (!widget) throw new Error(`no widget placement with instance "${str(args.instance)}"`);
+      if (typeof args.config !== 'object' || args.config === null || Array.isArray(args.config)) throw new Error('config must be an object');
+      widget.config = args.config as Record<string, unknown>;
+      writeLayout(ctx.dataDir, layout, currentTileRegistry(), currentApplicationRegistry());
+      return `configured widget ${widget.instance} (${widget.type}).`;
+    },
+  },
+  {
+    name: 'dashboard_add_shortcut',
+    description: 'Add an application shortcut to the Desktop (pinned by default). The app must be a loaded application module from dashboard_get\'s applications list; one shortcut per app. GATED: the user approves Desktop changes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        app: { type: 'string', description: 'Application module id, e.g. "_core/settings"' },
+        id: { type: 'string', description: 'Stable shortcut id (optional; generated from the app id when omitted)' },
+        title: { type: 'string', description: 'Optional display title override' },
+        pinned: { type: 'boolean', description: 'Pin on the Desktop surface (default true)' },
+      },
+      required: ['app'],
+    },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const app = str(args.app);
+      const apps = currentApplicationRegistry();
+      if (!apps.has(app)) throw new Error(`shortcut app is not a loaded application: "${app}" (see dashboard_get for the applications list)`);
+      const layout = readLayout(ctx.dataDir);
+      const existing = layout.shortcuts.find((s) => s.app === app);
+      if (existing) throw new Error(`shortcut for app already exists: "${existing.id}" (${app})`);
+      let id = str(args.id);
+      if (id) {
+        if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`shortcut id invalid: "${id}"`);
+        if (layout.widgets.some((w) => w.instance === id) || layout.shortcuts.some((s) => s.id === id)) throw new Error(`shortcut id already in use: "${id}"`);
+      } else {
+        const base = app.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
+        id = base;
+        for (let n = 2; layout.widgets.some((w) => w.instance === id) || layout.shortcuts.some((s) => s.id === id); n++) id = `${base}-${n}`;
+      }
+      const shortcut: DesktopShortcut = { id, app, pinned: typeof args.pinned === 'boolean' ? args.pinned : true };
+      if (typeof args.title === 'string' && args.title) shortcut.title = args.title;
+      layout.shortcuts.push(shortcut);
+      writeLayout(ctx.dataDir, layout, currentTileRegistry(), apps);
+      return `added shortcut ${shortcut.id} (${app}, ${shortcut.pinned ? 'pinned' : 'unpinned'}). The Desktop now has ${layout.shortcuts.length} shortcuts.`;
+    },
+  },
+  {
+    name: 'dashboard_remove_shortcut',
+    description: 'Remove one application shortcut from the Desktop by shortcut id. GATED.',
+    parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const layout = readLayout(ctx.dataDir);
+      const at = layout.shortcuts.findIndex((s) => s.id === str(args.id));
+      if (at < 0) throw new Error(`no shortcut with id "${str(args.id)}"`);
+      const [removed] = layout.shortcuts.splice(at, 1);
+      writeLayout(ctx.dataDir, layout, currentTileRegistry(), currentApplicationRegistry());
+      return `removed shortcut ${removed.id} (${removed.app}). The Desktop now has ${layout.shortcuts.length} shortcuts.`;
+    },
+  },
+  {
+    name: 'dashboard_set_shortcut_pinned',
+    description: 'Pin or unpin an application shortcut on the Desktop by shortcut id. GATED.',
+    parameters: { type: 'object', properties: { id: { type: 'string' }, pinned: { type: 'boolean' } }, required: ['id', 'pinned'] },
+    risk: 'gated',
+    timeoutMs: 10_000,
+    execute: async (args, ctx) => {
+      const layout = readLayout(ctx.dataDir);
+      const shortcut = layout.shortcuts.find((s) => s.id === str(args.id));
+      if (!shortcut) throw new Error(`no shortcut with id "${str(args.id)}"`);
+      if (typeof args.pinned !== 'boolean') throw new Error('pinned must be true or false');
+      shortcut.pinned = args.pinned;
+      writeLayout(ctx.dataDir, layout, currentTileRegistry(), currentApplicationRegistry());
+      return `shortcut ${shortcut.id} (${shortcut.app}) is now ${shortcut.pinned ? 'pinned' : 'unpinned'}.`;
     },
   },
 ];
