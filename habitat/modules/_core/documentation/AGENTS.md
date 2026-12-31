@@ -9,7 +9,7 @@ index, a reader.
 
 - Docs live in `docs/` with `docs/index.json` as the table of
   contents (path, title, group, description). Add a document = add
-  the file and one index line. The library stands at 19 documents in
+  the file and one index line. The library stands at 20 documents in
   four groups (Start here / Building / How it works / Reference) —
   Dashboard rode the makeover (0.74.0), DOX rode its integration
   (0.76.0), Identity rode the identity layer (0.106.0), Dedicated
@@ -43,3 +43,9 @@ index, a reader.
   the tree (`.docs-link.is-active` + `aria-current="page"`), the frame is
   capped at 1120px with a 78ch prose measure, the grid uses
   `minmax(0, 1fr)` columns, and links/body padding tighten at narrow widths.
+- Constellation OS guide (0.121.0): added `docs/constellation-os.md` as
+  the front door for the OS layer — surfaces, `shell` contract,
+  `host.shell`, worked example and code map; indexed under Building and
+  linked from Overview, Authoring Modules, Module Contract, the authoring
+  kit (`SKILL.md`, `window-half.md`), the `skills-seed/development`
+  router, and L1 root AGENTS.

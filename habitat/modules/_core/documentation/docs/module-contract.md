@@ -32,7 +32,10 @@ tool without running module code), which are strict.
   refuses a second app placement in the same Space. Any other value is a
   manifest validation error. A module widget with `multiple: false`
   likewise allows one instance per Space.
-- `shell` — versioned OS presentation contract (currently version 1):
+- `shell` — versioned OS presentation contract (currently version 1);
+  the feature map and authoring walkthrough are in
+  [Constellation OS](docs/constellation-os.md). See below for the exact
+  schema:
   ```yaml
   shell:
     version: 1

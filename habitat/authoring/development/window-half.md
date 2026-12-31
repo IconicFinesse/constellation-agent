@@ -6,6 +6,10 @@ A module's window half is a **view** (`view.html`, an HTML fragment) and a
 truth: every read re-derives from the backend's records through the brokered
 API, exactly like the shell itself.
 
+For the Constellation OS map — surfaces, the full `shell` contract,
+`host.shell`, and the `composite` worked example — read
+`L1/modules/_core/documentation/docs/constellation-os.md`.
+
 ## The view
 
 Plain HTML, no wrapper — the fragment IS the surface:

@@ -7,19 +7,32 @@ Use this skill when the work is building or changing Constellation Agent
 itself: a new module, a widget, a space, another skill, or a fix to one
 that exists.
 
-The authoring kit lives in `authoring/` in your home layer. Read its
-router first — `authoring/development/SKILL.md` — then the chapter the
-work belongs to:
+The authoring kit lives in L1 product source at
+`L1/authoring/development/`. Read its router first —
+`L1/authoring/development/SKILL.md` — then the chapter the work belongs
+to:
 
-- `authoring/development/server-half.md` — module server halves, tools,
+- `L1/authoring/development/server-half.md` — module server halves, tools,
   hooks, the broker.
-- `authoring/development/window-half.md` — views, stores, panels, seams,
+- `L1/authoring/development/window-half.md` — views, stores, panels, seams,
   the citizen contract.
-- `authoring/development/widgets.md` — code widgets on the spaces canvas.
-- `authoring/development/skills.md` — how skills (like this one) are
+- `L1/authoring/development/widgets.md` — code widgets on the spaces canvas.
+- `L1/authoring/development/skills.md` — how skills (like this one) are
   written and placed.
-- `authoring/development/module-template/` — the starting skeleton for
+- `L1/authoring/development/module-template/` — the starting skeleton for
   a new module.
+- `L1/modules/_core/documentation/docs/constellation-os.md` — Constellation
+  OS: the OS layer and `shell` contract, and how modules plug into Menu
+  Bar, Dock, Desktop, Spaces, Settings, and Agent.
+
+**Making a module part of Constellation OS:** declare `shell:` in
+`module.yaml` (`app`, `launcher`, `settings[]`, `commands[]`, `menus[]`,
+`status[]`, `context[]`) and `widgets:` for Desktop/Space cards; publish
+live OS state with `host.shell` (`publishStatus`, `publishContext`, etc.).
+`module_scaffold` with `preset: "composite"` is the complete worked
+example; the shipped `_core/reference` module is the product example.
+Never reach into the Menu Bar, Dock, or Settings DOM. Shell-surface
+changes themselves are L1 `_core` product work.
 
 The rules that matter most:
 

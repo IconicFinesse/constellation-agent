@@ -5,6 +5,12 @@ The full authoring kit lives in editable product source at
 a module. It is the contract's usability test: if the kit cannot be
 followed simply, the contract is wrong, not the author.
 
+Constellation OS is the operating-system layer modules plug into — Menu
+Bar, Dock, Desktop, Spaces, Settings, and Agent. Read
+[Constellation OS](docs/constellation-os.md) for its surfaces, the
+`shell` contract, the runtime `host.shell` services, and the worked
+example before declaring OS contributions.
+
 ## What are you making? — authoring presets
 
 `module_scaffold` starts a new private module in `modules/brauk/<name>/`.

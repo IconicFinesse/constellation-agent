@@ -71,6 +71,12 @@ you can edit from a live baseline.
 | `service` | Server-only module: no view/store, `shell.app: false`/`launcher: false`, one safe starter tool (`my_module_ping`) backed by broker storage. | You only need tools/hooks/background capability, not a UI. |
 | `composite` | App + Settings pane + Desktop widget + menu command + context provider + safe tool, all sharing state: the Settings note lives in module KV `settings-note` (read by app + pane + widget) and the tool increments module storage `pings` (read via `host.api.moduleStorage('pings')`). | You want the full worked example of a module sharing state across every contract surface. |
 
+**The OS layer is Constellation OS.** Before adding or changing shell
+contributions, read `L1/modules/_core/documentation/docs/constellation-os.md`
+for the surfaces, the full `shell` contract, the runtime `host.shell`
+services, and the `composite` worked example; this kit and
+`window-half.md` carry the field-level rules.
+
 **Shell-surface authoring is reserved for core product work.** There is no
 preset for the window host, shell chrome, Settings frame, Dock, Menu Bar, or
 other core shell surfaces — modules compose through the brokered API and
