@@ -8,7 +8,9 @@ import { openCreateSpaceDialog } from './space-dialog.js';
 export function createStore(host: ModuleHostApi): ModuleStore {
   return {
     mount(el: HTMLElement): void {
-      const btn = el.querySelector('button') as HTMLButtonElement | null;
+      // The host mounts bar contributions on the <button> element itself, so
+      // querySelector('button') alone misses it; accept either shape.
+      const btn = (el.matches('button') ? el : el.querySelector('button')) as HTMLButtonElement | null;
       if (!btn) return;
       btn.addEventListener('click', () => {
         openCreateSpaceDialog(host, (space) => {

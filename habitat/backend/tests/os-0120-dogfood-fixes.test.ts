@@ -27,6 +27,7 @@ test('0.120.0 Spaces primary actions use the shared in-app dialogs', () => {
   assert.match(panel, /openCreateSpaceDialog/);
   assert.match(panel, /openImportSpaceDialog/);
   assert.match(newSpace, /openCreateSpaceDialog/);
+  assert.match(newSpace, /el\.matches\('button'\) \? el : el\.querySelector\('button'\)/);
   assert.match(store, /openNoteWidgetDialog/);
   assert.doesNotMatch(panel, /type="file"/);
   assert.doesNotMatch(panel, /fileInput\.click\s*\(/);
