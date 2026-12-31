@@ -55,10 +55,11 @@ test('Desktop fills the window width and spans bar bottom to dock top', () => {
   assert.match(grid, /overflow-y: auto/);
 });
 
-test('Files fills its content box vertically and scrolls inside the list', () => {
+test('Files fills down to the Dock top and scrolls inside the list', () => {
   const css = read('modules/_core/file-explorer/style.css');
   const root = ruleBody(css, '.files-root');
-  assert.match(root, /height: calc\(100dvh - var\(--router-shell-start-clearance\) - var\(--os-dock-clearance, 0px\)\)/);
+  assert.match(root, /height: calc\(100dvh - var\(--router-shell-start-clearance\) - var\(--os-dock-inset, var\(--os-dock-clearance, 0px\)\)\)/);
+  assert.match(root, /margin-bottom: calc\(var\(--os-dock-inset, var\(--os-dock-clearance, 0px\)\) - var\(--os-dock-clearance, 0px\)\)/);
   assert.match(root, /min-height: 0/);
   const list = ruleBody(css, '.files-list');
   assert.match(list, /flex: 1 1 auto/);
