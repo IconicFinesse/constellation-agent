@@ -156,6 +156,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const page = pages.find((p) => p.fullId === fullId) ?? null;
     selected = page?.fullId ?? null;
     if (!paneHost) return;
+    // Each Settings page opens at its top: a scrolled pane must never carry
+    // its scroll position into the next page (content slid under the menu bar).
+    try { window.scrollTo(0, 0); } catch { /* non-browser test */ }
     unmountActive();
     const seq = ++mountSeq;
     paneHost.replaceChildren();

@@ -2,10 +2,10 @@
    (house rule). v1's user page: the two-column shell (76rem), the
    sticky identity card with its amber/teal glows and chip sections,
    compact 34px buttons, toned status lines. */
-.settings-root { max-width: 76rem; margin: 0 auto; min-width: 0; }
+.settings-root { max-width: 76rem; margin: 0 auto; min-width: 0; padding-bottom: 1rem; }
 .settings-grid { display: grid; grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
 @media (max-width: 860px) { .settings-grid { grid-template-columns: minmax(0, 1fr); } }
-.settings-identity { position: sticky; top: 1rem; border: 1px solid var(--color-border-soft); border-radius: 16px; padding: 20px; background:
+.settings-identity { position: sticky; top: calc(var(--os-bar-height, 38px) + 0.75rem); border: 1px solid var(--color-border-soft); border-radius: 16px; padding: 20px; background:
   radial-gradient(circle at 18% 16%, rgba(255, 199, 111, 0.16), transparent 55%),
   radial-gradient(circle at 84% 18%, rgba(125, 227, 201, 0.14), transparent 55%),
   linear-gradient(180deg, rgba(18, 31, 49, 0.96), rgba(13, 23, 39, 0.98)); }
@@ -57,7 +57,7 @@
 .settings-header h2 { margin: 4px 0 4px; font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -0.02em; }
 .settings-header-note { margin: 0; color: var(--color-text-secondary); font-size: 13px; line-height: 1.5; }
 .settings-layout { display: grid; grid-template-columns: minmax(13rem, 17rem) minmax(0, 1fr); gap: var(--os-space-4); align-items: start; }
-.settings-sidebar { position: sticky; top: 1rem; min-width: 0; border: 1px solid var(--os-border); border-radius: var(--os-radius-md); background: rgba(12, 21, 36, 0.48); padding: 10px; }
+.settings-sidebar { position: sticky; top: calc(var(--os-bar-height, 38px) + 0.75rem); min-width: 0; border: 1px solid var(--os-border); border-radius: var(--os-radius-md); background: rgba(12, 21, 36, 0.48); padding: 10px; }
 .settings-search { position: relative; display: flex; align-items: center; gap: 5px; height: 34px; padding: 0 8px; margin-bottom: 8px; border: 1px solid var(--os-border); border-radius: 999px; background: rgba(4, 10, 20, 0.36); }
 .settings-search:focus-within { border-color: var(--color-accent-primary); box-shadow: var(--os-focus-ring); }
 .settings-search-icon { font-size: 16px; color: var(--color-text-tertiary); }

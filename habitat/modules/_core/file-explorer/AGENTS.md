@@ -48,3 +48,10 @@ Brauk's explicit call).
   notice. The `files` context provider summarizes the current path and
   item count with `open`/`refresh`/`up` actions. Toolbar and row icon
   buttons carry explicit `aria-label`s.
+- **0.120.0 deep-linked folders (2026-12-31):** folder navigation is
+  URL-backed at `#/m/_core/file-explorer?path=<display path>`
+  (`folderFromHash`/`folderHash`/`syncFolderHash`): row opens push, mount
+  and refresh sync replace, refresh/update events stay silent, and a
+  `popstate` listener reopens the hash folder so reload and Back restore
+  the folder. The toolbar shows "Double-click a folder to open it" and
+  folder rows carry a double-click title hint.

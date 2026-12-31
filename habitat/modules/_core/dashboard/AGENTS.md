@@ -124,3 +124,7 @@ interfering with the top bar. Changes are CSS + view only
 - **Edit-mode grid padding.** `.dash-grid` carries `padding: 4px` so the
   4px `outline-offset` edit outlines aren't clipped by the grid's new
   `overflow-y: auto`.
+- **0.120.0 Customize clearance (2026-12-31):** `.dash-tile` is
+  `position: relative` with `min-width: 0`; while `dash-editing` is set,
+  `.dash-open-app` is hidden so the Open-app pill can never sit over
+  Desktop Customize.

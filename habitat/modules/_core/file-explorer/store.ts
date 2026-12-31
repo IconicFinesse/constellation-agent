@@ -50,6 +50,16 @@ function inL0(p: string): boolean { return p === 'L0' || p.startsWith('L0/'); }
 function inL1(p: string): boolean { return p === 'L1' || p.startsWith('L1/'); }
 function inL2(p: string): boolean { return p === 'L2' || p.startsWith('L2/'); }
 function displayPath(p: string): string { return p === '' ? '/' : `${p}/`; }
+function folderFromHash(): string | null {
+  const m = /^#\/m\/_core\/file-explorer(?:\?(.*))?$/.exec(location.hash);
+  if (!m) return null;
+  const params = new URLSearchParams(m[1] ?? '');
+  if (!params.has('path')) return null;
+  return (params.get('path') ?? '').replace(/^\/+|\/+$/g, '');
+}
+function folderHash(dir: string): string {
+  return `#/m/_core/file-explorer?path=${encodeURIComponent(dir)}`;
+}
 
 interface Clipboard { mode: 'copy' | 'cut'; paths: string[] }
 
@@ -72,6 +82,16 @@ export function createStore(host: ModuleHostApi): ModuleStore {
   let activeName = '';
   const scrollMemory = new Map<string, number>();
 
+  function syncFolderHash(dir: string, mode: 'push' | 'replace' | 'none'): void {
+    if (mode === 'none') return;
+    const want = folderHash(dir);
+    if (location.hash === want) return;
+    try {
+      if (mode === 'push') history.pushState(null, '', want);
+      else history.replaceState(null, '', want);
+    } catch { /* history unavailable */ }
+  }
+
   function notice(text: string, tone: 'info' | 'error' = 'info'): void {
     if (!noticeEl) return;
     noticeEl.textContent = text;
@@ -86,12 +106,13 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (!live && ok) host.shell.clearContext('files');
   }
 
-  async function open(dir: string, keepScroll = false): Promise<void> {
+  async function open(dir: string, keepScroll = false, sync: 'push' | 'replace' | 'none' = 'push'): Promise<void> {
     if (listEl && !keepScroll) scrollMemory.set(cwd, listEl.scrollTop);
     cwd = dir;
     selected = new Set();
     activeName = '';
     if (pathInput) pathInput.value = displayPath(dir);
+    syncFolderHash(dir, sync);
     if (listEl) {
       listEl.innerHTML = '';
       const loading = h('div', 'files-state');
@@ -148,6 +169,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     const row = h('div', `files-row${selected.has(e.name) ? ' checked' : ''}${activeName === e.name ? ' active' : ''}`);
     row.dataset.name = e.name;
     row.setAttribute('role', 'option');
+    row.title = e.dir ? 'Double-click to open folder' : 'Double-click to open';
     const atRoot = cwd === '';
     const check = h('button', 'files-check', '') as HTMLButtonElement;
     check.appendChild(icon(selected.has(e.name) ? 'check_box' : 'check_box_outline_blank'));
@@ -432,11 +454,19 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       newFolderBtn = el.querySelector('[data-role="new-folder"]');
       wire('up', () => { if (cwd) void open(parentOf(cwd)); });
       wire('home', () => void open('L2'));
-      wire('refresh', () => void open(cwd, true));
+      wire('refresh', () => void open(cwd, true, 'none'));
       wire('new-file', () => openCreate('file'));
       wire('new-folder', () => openCreate('folder'));
+      const onPop = (): void => {
+        if (!live) return;
+        const dir = folderFromHash();
+        if (dir === null || dir === cwd) return;
+        void open(dir, false, 'none');
+      };
+      window.addEventListener('popstate', onPop);
       unsubs = [
-        host.events.on('file-explorer.refresh', () => { void open(cwd, true); }),
+        () => window.removeEventListener('popstate', onPop),
+        host.events.on('file-explorer.refresh', () => { void open(cwd, true, 'none'); }),
         host.events.on('file-explorer.up', () => {
           if (cwd) void open(parentOf(cwd));
           else notice('Already at the virtual root.', 'info');
@@ -471,7 +501,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
           if (e && cwd !== '') { if (selected.has(e.name)) selected.delete(e.name); else selected.add(e.name); paint(); paintBars(); }
         }
       });
-      void open('L2');
+      const initialDir = folderFromHash() ?? 'L2';
+      void open(initialDir, false, 'replace');
     },
     unmount() {
       live = false;

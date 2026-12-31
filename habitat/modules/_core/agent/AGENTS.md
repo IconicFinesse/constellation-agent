@@ -523,3 +523,19 @@ this pass lives in `citizen.html`'s inline `<style>` block (after
   tab"` and handles Enter/Space with `preventDefault` to call the same
   `window.open(src, '_blank')` as click; `.chat-image:focus-visible` uses
   `--os-focus-ring` and its transition is disabled under reduced motion.
+- **0.120.0 citizen modal/route suppression + edge handle (2026-12-31):**
+  a `MutationObserver` + pointer/keydown timer (setTimeout, not rAF —
+  rAF pauses in occluded tabs) adds `is-citizen-suppressed` while any
+  modal/dialog/popover/overview is open (Spaces dialogs, Files dialogs,
+  About overlay, host confirm, Dock More/Customize/results, topbar
+  dropdowns, `<dialog open>`); the full routed Agent app adds
+  `is-citizen-agent-route` and hides the citizen, and any `#/m/` route
+  collapses a full floating panel on navigation. Edge-hang stays opt-in
+  and gets a persistent labelled `#citizen-edge-handle` at the tucked
+  edge, larger snap/flick thresholds (`EDGE_SNAP = 24`, `FLICK_DIST = 64`),
+  a pulsing 5px edge-intent strip, top tuck anchored to
+  `host.shell.chrome().top`, persisted preview dismissal
+  (`presence.previewHidden`), pointer-restore guard
+  (`restoredFromHiddenByPointer`), and 300ms click suppression after a
+  moved drag so only a deliberate second press opens the composer. The
+  avatar's focus-visible ring is a 50%-radius outline.

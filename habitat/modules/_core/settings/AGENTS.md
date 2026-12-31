@@ -91,3 +91,10 @@ user page in this frame).
   `flex: 0 0 auto; max-width: 100%`, so every pane title (including
   "Reference pane") stays fully legible without a clipped horizontal
   scroller. Keep the wrap when changing the sidebar.
+- **0.120.0 scroll reset + sticky chrome (2026-12-31):** `selectPage`
+  calls `window.scrollTo(0, 0)` before unmounting the previous pane so a
+  scrolled pane never carries its scroll into the next page. The
+  identity card and sidebar stick below the menu bar
+  (`top: calc(var(--os-bar-height, 38px) + 0.75rem)` instead of `1rem`)
+  and `.settings-root` keeps a small bottom pad while the shell stage
+  reserves dock clearance.

@@ -6,6 +6,8 @@
 .files-tool { display: inline-flex; align-items: center; gap: 6px; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 10px; padding: 7px 9px; cursor: pointer; font: inherit; }
 .files-tool:hover { border-color: var(--color-border-strong); }
 .files-tool x-icon { font-size: 19px; }
+.files-hint { margin-left: auto; color: var(--color-text-tertiary); font-size: 12px; white-space: nowrap; }
+@media (max-width: 640px) { .files-hint { display: none; } }
 .files-pathwrap { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 8px; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); border-radius: 16px; padding: 6px 12px; }
 .files-pathwrap:focus-within { box-shadow: 0 0 0 3px var(--space-card-focus-ring, rgba(125, 211, 252, 0.35)); border-color: var(--color-border-strong); }
 .files-pathwrap x-icon { color: var(--color-text-tertiary); font-size: 19px; }

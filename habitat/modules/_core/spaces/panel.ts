@@ -1,4 +1,5 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
+import { openCreateSpaceDialog, openImportSpaceDialog } from './space-dialog.js';
 
 // Spaces dashboard launcher (Fidelity Step 4): v1's card grid restored
 // as the dashboard's centerpiece — square glass cards with icon chips
@@ -24,10 +25,6 @@ function isSafeColor(value: string): boolean {
   return /^#[0-9a-fA-F]{3,8}$/.test(value);
 }
 
-function slug(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'space';
-}
-
 function iconEl(name: string): HTMLElement {
   const i = document.createElement('x-icon');
   i.textContent = name;
@@ -49,15 +46,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         host.navigate(`#/m/_core/spaces?space=${id}`);
       };
 
-      const create = async (): Promise<void> => {
-        const title = window.prompt('Name the new space:');
-        if (!title) return;
-        try {
-          const res = await host.api.post('/api/spaces', { id: slug(title), title }) as { space: SpaceFull };
-          open(res.space.id);
-        } catch (err) {
-          host.toast(`Space not created — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
-        }
+      const create = (): void => {
+        openCreateSpaceDialog(host, (space) => open(space.id));
       };
 
       const duplicate = async (summary: SpaceSummary): Promise<void> => {
@@ -148,28 +138,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         importBtn.type = 'button';
         importBtn.className = 'secondary-button';
         importBtn.append(iconEl('upload_file'), document.createTextNode(' Import space'));
-        const fileInput = document.createElement('input');
-        fileInput.type = 'file';
-        fileInput.accept = '.zip,application/zip';
-        fileInput.hidden = true;
-        importBtn.addEventListener('click', () => fileInput.click());
-        fileInput.addEventListener('change', () => {
-          const f = fileInput.files?.[0];
-          if (!f) return;
-          void (async () => {
-            try {
-              const buf = new Uint8Array(await f.arrayBuffer());
-              let bin = '';
-              for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode(...buf.subarray(i, i + 32768));
-              const res = await host.api.post('/api/spaces/import', { zipBase64: btoa(bin) }) as { space: SpaceFull };
-              host.toast(`Imported "${res.space.title}".`, 'success');
-              await render();
-            } catch (err) {
-              host.toast(`Import failed — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
-            }
-          })();
-        });
-        importRow.append(importBtn, fileInput);
+        importBtn.addEventListener('click', () => openImportSpaceDialog(host, (space) => {
+          host.toast(`Imported "${space.title}".`, 'success');
+          void render();
+        }));
+        importRow.append(importBtn);
         shell.appendChild(importRow);
 
         const grid = document.createElement('div');
