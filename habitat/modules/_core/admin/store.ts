@@ -123,6 +123,23 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     if (!live && ok) host.shell.clearContext('admin');
   }
 
+  function tabFromHash(): Tab | null {
+    const m = /^#\/m\/_core\/admin(?:\?(.*))?$/.exec(window.location.hash);
+    if (!m) return null;
+    const params = new URLSearchParams(m[1] ?? '');
+    const id = params.get('tab');
+    const found = id
+      ? TABS.find((t) => t.id.toLowerCase() === id.toLowerCase())
+      : TABS.find((t) => t.id === 'Dashboard');
+    return found ? found.id : null;
+  }
+
+  function onHashChange(): void {
+    if (!body) return;
+    const wanted = tabFromHash();
+    if (wanted && wanted !== currentTab) show(wanted);
+  }
+
   function show(tab: Tab): void {
     currentTab = tab;
     if (tabsEl) for (const b of [...tabsEl.children] as El[]) {
@@ -886,6 +903,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       body = el.querySelector('#admin-body');
       tabsEl = el.querySelector('#admin-tabs');
       offRefresh = host.events.on('admin.refresh', () => show(currentTab));
+      window.addEventListener('hashchange', onHashChange);
       if (tabsEl) {
         tabsEl.setAttribute('role', 'tablist');
         tabsEl.setAttribute('aria-label', 'Admin sections');
@@ -917,12 +935,12 @@ export function createStore(host: ModuleHostApi): ModuleStore {
           tabsEl.appendChild(b);
         }
       }
-      const m = /[?&]tab=([A-Za-z]+)/.exec(window.location.hash);
-      const wanted = TABS.find((t) => t.id === m?.[1]);
-      show(wanted ? wanted.id : 'Dashboard');
+      const wanted = tabFromHash();
+      show(wanted ?? 'Dashboard');
     },
     unmount() {
       live = false;
+      window.removeEventListener('hashchange', onHashChange);
       offRefresh?.();
       offRefresh = null;
       host.shell.clearContext('admin');

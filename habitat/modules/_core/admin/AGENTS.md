@@ -83,7 +83,10 @@ runtime banner appears in explicit recovery), **Diagnostics** (v1's diagnostics 
   (`?tab=Modules`), `status` (`?tab=Status`) and `refresh`
   (`admin.refresh` re-renders the current tab); `shell.menus` adds the
   Admin menu and `shell.context` declares the `admin` provider naming
-  the current tab with open/refresh actions; cleared on unmount.
+  the current tab with open/refresh actions; cleared on unmount. The
+  store listens to `hashchange` so Admin's active-menu route commands
+  (`open`, `modules`, `status`) switch tabs without remounting, with a
+  case-insensitive-tab lookup.
 - Accessibility (0.115.0, OS-4): tab buttons carry `role="tab"`,
   `aria-label`, `title`, `aria-controls="admin-body"`, `id="admin-tab-<lowercase>"`,
   `aria-selected`, and roving `tabIndex`; the tablist has
