@@ -86,6 +86,11 @@
      for the Dock plus the compact Agent composer. */
   --os-citizen-clearance: 64px;
   --os-dock-clearance: calc(env(safe-area-inset-bottom) + 150px);
+  /* Layout fill (0.121.1): the same shell measurement writes
+     --os-bar-inset (measured top-bar bottom) and --os-dock-inset (measured
+     distance from the viewport bottom to the Dock's top edge). Surfaces
+     that fill the band between the bars (Desktop) read them with the
+     static clearance tokens as fallbacks. */
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; color: var(--color-text-primary); font: 15px/1.5 "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }

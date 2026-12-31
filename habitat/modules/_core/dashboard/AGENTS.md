@@ -128,3 +128,9 @@ interfering with the top bar. Changes are CSS + view only
   `position: relative` with `min-width: 0`; while `dash-editing` is set,
   `.dash-open-app` is hidden so the Open-app pill can never sit over
   Desktop Customize.
+- **0.121.1 layout fill (2026-12-31):** the shell writes measured
+  `--os-bar-inset` / `--os-dock-inset`; the root takes `max-width: 100vw`
+  (the shell's `.module-stage > *` 100% cap had clamped it to the 84rem
+  column and left the right edge empty), spans `100dvh − bar inset − dock
+  inset`, and cancels the stage's reserved bands with top/bottom margins
+  so the document stays one viewport tall. The grid scrolls internally.

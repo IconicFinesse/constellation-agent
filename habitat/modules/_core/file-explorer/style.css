@@ -1,7 +1,7 @@
 /* File explorer (Fidelity Step 7) — all selectors prefixed .files-
    (house rule). v1's presentation: 38px icon tiles, 14px row radius,
    designed states, focus ring on the path input. */
-.files-root { display: flex; flex-direction: column; gap: 10px; position: relative; }
+.files-root { display: flex; flex-direction: column; gap: 10px; position: relative; height: calc(100dvh - var(--router-shell-start-clearance) - var(--os-dock-clearance, 0px)); min-height: 0; }
 .files-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .files-tool { display: inline-flex; align-items: center; gap: 6px; background: var(--color-surface-1); border: 1px solid var(--color-border-soft); color: var(--color-text-primary); border-radius: 10px; padding: 7px 9px; cursor: pointer; font: inherit; }
 .files-tool:hover { border-color: var(--color-border-strong); }
@@ -20,7 +20,9 @@
 .files-notice { border: 1px solid var(--color-border-soft); border-radius: 10px; padding: 7px 11px; background: var(--color-surface-1); }
 .files-notice.error { border-color: var(--color-status-danger); color: var(--color-status-danger); }
 .files-pathprefix { color: var(--color-text-tertiary); font: inherit; white-space: nowrap; }
-.files-list { display: flex; flex-direction: column; gap: 3px; outline: none; max-height: 70vh; overflow: auto; }
+/* The list fills the height left by the toolbar/notice bars and scrolls
+   inside the content box instead of a fixed 70vh cap (0.121.1). */
+.files-list { display: flex; flex-direction: column; gap: 3px; outline: none; flex: 1 1 auto; min-height: 0; overflow: auto; }
 .files-row { position: relative; display: flex; align-items: center; gap: 10px; background: var(--color-surface-glass); border: 1px solid var(--color-border-soft); border-radius: 14px; color: var(--color-text-primary); padding: 7px 10px; cursor: pointer; }
 .files-row:hover { border-color: var(--color-border-strong); background: var(--space-chrome-hover-bg, var(--color-surface-glass)); }
 .files-row.active { background: var(--space-chrome-active-bg, var(--color-accent-primary-soft)); border-color: var(--color-border-strong); }
