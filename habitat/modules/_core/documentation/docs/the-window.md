@@ -94,7 +94,9 @@ top-bar bottom (`--os-bar-inset`) and the Dock's top edge
 (`--os-dock-inset`). The Desktop spans exactly between the two bars at
 full window width and the Files list flexes into its content box instead
 of a fixed 70vh cap, so both follow the measured chrome instead of the
-static clearance tokens.
+static clearance tokens. Files fill (0.121.2): the Files root ends at the
+Dock's top edge (`--os-dock-inset`) with a cancelling bottom margin, so
+the list runs the full height above the Dock.
 
 > Modules never touch the DOM outside their own root, never hold
 > credentials, and never call the backend except through the
