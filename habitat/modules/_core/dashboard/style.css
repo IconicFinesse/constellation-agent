@@ -54,7 +54,7 @@
   padding: 4px;
   box-sizing: border-box;
 }
-.dash-tile { min-width: 0; }
+.dash-tile { min-width: 0; position: relative; }
 .dash-tile > *, .dash-tile-body { min-width: 0; max-width: 100%; }
 .dash-span-1 { grid-column: span 1; }
 .dash-span-2 { grid-column: span 2; }
@@ -163,6 +163,7 @@
   border-radius: 6px;
   position: relative;
 }
+.dash-editing .dash-open-app { display: none; }
 .dash-editing .dash-tile-hidden { opacity: 0.45; outline-style: dotted; }
 .dash-tile-tools {
   display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;

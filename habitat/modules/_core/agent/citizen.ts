@@ -40,13 +40,14 @@ interface Presence {
   height: number;
   width: number;
   hintSeen: boolean;
+  previewHidden?: boolean;
 }
 
 function loadPresence(): Presence {
   // v2 (visual-parity pass): the rest state is v1's — docked bottom-left
   // in compact mode. A pre-v2 record resets once to those defaults.
   // `width` merged in 2026-12-19 (L1 fork); older records take the default.
-  const d: Presence = { v: 2, x: null, y: null, dock: 'left', mode: 'compact', hiddenEdge: null, height: 590, width: 392, hintSeen: false };
+  const d: Presence = { v: 2, x: null, y: null, dock: 'left', mode: 'compact', hiddenEdge: null, height: 590, width: 392, hintSeen: false, previewHidden: false };
   try {
     const raw = localStorage.getItem('ca2-agent-presence');
     if (raw) {
@@ -181,6 +182,23 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   const resize = root.querySelector('#citizen-resize') as HTMLElement;
   const resizeX = root.querySelector('#citizen-resize-x') as HTMLElement | null;
 
+  // Persistent mini-handle shown at the screen edge while the citizen is
+  // tucked, so the 34px sliver is never a guessing game. Kept outside the
+  // translated cluster so it stays anchored to the edge at full size.
+  const edgeHandle = document.createElement('button');
+  edgeHandle.type = 'button';
+  edgeHandle.id = 'citizen-edge-handle';
+  edgeHandle.className = 'citizen-edge-handle hidden';
+  edgeHandle.title = 'Show Constellation agent';
+  edgeHandle.setAttribute('aria-label', 'Show Constellation agent — click to restore');
+  const edgeArrow = document.createElement('span');
+  edgeArrow.className = 'citizen-edge-handle-arrow';
+  edgeArrow.setAttribute('aria-hidden', 'true');
+  const edgeLabel = document.createElement('span');
+  edgeLabel.textContent = 'Agent';
+  edgeHandle.append(edgeArrow, edgeLabel);
+  root.appendChild(edgeHandle);
+
   // Positioning is AVATAR-anchored (checkpoint fix, 2026-12-17): the cluster
   // box changes width whenever the dock flips or the panel opens, so placing
   // the box by its own corner teleports the avatar by the sibling column's
@@ -276,8 +294,8 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   const MIN_W = 280;
   const BAND_Y = 160;  // vertical blend band around the midline (px)
   const BAND_X = 160;  // horizontal blend band around the midline (px)
-  const EDGE_SNAP = 16;      // pointer distance from a screen edge that arms edge-hide
-  const FLICK_DIST = 48;     // a quick outward flick can hide from within this distance
+  const EDGE_SNAP = 24;      // pointer distance from a screen edge that arms edge-hide
+  const FLICK_DIST = 64;     // a quick outward flick can hide from within this distance
   const FLICK_VELOCITY = 0.7; // px/ms outward flick required (within FLICK_DIST)
   const INTENT_CLASSES = ['edge-intent-left', 'edge-intent-right', 'edge-intent-top', 'edge-intent-bottom'];
   const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -404,7 +422,9 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     const y = p.y ?? cluster.offsetTop;
     if (side === 'left') placeCluster(0, y);
     else if (side === 'right') placeCluster(window.innerWidth - w, y);
-    else if (side === 'top') placeCluster(x, 0);
+    // Top tuck starts at the menu bar's bottom edge: the 34px sliver stays
+    // visible just under the bar instead of overlapping the menu bar.
+    else if (side === 'top') placeCluster(x, Math.round(host.shell.chrome().top));
     else placeCluster(x, window.innerHeight - h);
   };
   // Live drag-to-edge feedback: a thin accent strip on the target screen edge
@@ -430,8 +450,14 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     panel.classList.toggle('hidden', p.mode !== 'full' || !!p.hiddenEdge);
     compact.classList.toggle('hidden', p.mode !== 'compact' || !!p.hiddenEdge);
     cluster.classList.remove('edge-left', 'edge-right', 'edge-top', 'edge-bottom');
+    root.classList.remove('edge-left', 'edge-right', 'edge-top', 'edge-bottom');
     setEdgeIntent(null);
-    if (p.hiddenEdge) cluster.classList.add(`edge-${p.hiddenEdge}`);
+    root.style.setProperty('--citizen-bar-bottom', `${Math.round(host.shell.chrome().top)}px`);
+    if (p.hiddenEdge) {
+      cluster.classList.add(`edge-${p.hiddenEdge}`);
+      root.classList.add(`edge-${p.hiddenEdge}`);
+    }
+    edgeHandle.classList.toggle('hidden', !p.hiddenEdge);
     if (!p.hiddenEdge) cluster.classList.remove('is-peeking');
     avatar.classList.toggle('is-hidden-edge', !!p.hiddenEdge);
     if (p.hiddenEdge) flushToEdge(); else keepOnScreen();
@@ -447,8 +473,8 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   // with a soft fade when there is more; the header's dismiss hides it until
   // the next settled reply OR until the restore button brings it back; a
   // running turn hides the stale card.
-  let bubbleFor = '';
-  let bubbleDismissed = false;
+  let bubbleFor = surface.latestReply.trim();
+  let bubbleDismissed = !!p.previewHidden;
   let bubbleShown = false;
   let bubbleBusy = false;
   // When a reply exists but the card is hidden (the user dismissed it), the
@@ -464,7 +490,11 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   };
   const updateBubble = (): void => {
     const text = surface.latestReply.trim();
-    if (text !== bubbleFor) { bubbleFor = text; bubbleDismissed = false; }
+    if (text !== bubbleFor) {
+      bubbleFor = text;
+      bubbleDismissed = false;
+      if (p.previewHidden) { p.previewHidden = false; savePresence(p); }
+    }
     const show = p.mode === 'compact' && !p.hiddenEdge && !!text && !bubbleDismissed;
     bubble.classList.toggle('hidden', !show);
     if (show !== bubbleShown) {
@@ -509,12 +539,22 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     }
   };
 
+  let restoredFromHiddenByPointer = false;
   avatar.addEventListener('click', () => {
+    if (restoredFromHiddenByPointer) { restoredFromHiddenByPointer = false; return; }
     if (suppressClick) return;
     p.hintSeen = true;
     hint.classList.add('hidden');
     if (p.hiddenEdge) { p.hiddenEdge = null; apply(); return; }
     setMode(p.mode === 'compact' ? 'full' : 'compact');
+  });
+  edgeHandle.addEventListener('click', () => {
+    p.hiddenEdge = null;
+    p.hintSeen = true;
+    hint.classList.add('hidden');
+    apply();
+    updateBubble();
+    avatar.focus({ preventScroll: true });
   });
   bubbleOpen?.addEventListener('click', (ev) => {
     // Links are read in the panel, not the preview: swat the anchor and
@@ -528,13 +568,18 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   bubbleDismiss?.addEventListener('click', (ev) => {
     ev.stopPropagation();
     bubbleDismissed = true;
+    p.previewHidden = true;
+    savePresence(p);
     bubble.classList.add('hidden');
     bubbleShown = false;
     syncPreviewBtn();
   });
   previewBtn?.addEventListener('click', () => {
     bubbleDismissed = false;
+    p.previewHidden = false;
+    savePresence(p);
     updateBubble();
+    syncPreviewBtn();
   });
   root.querySelector('#citizen-compact-btn')?.addEventListener('click', () => setMode('compact'));
 
@@ -562,6 +607,7 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     setStatus(false);
     bubbleBusy = false;
     bubbleDismissed = false; // a fresh reply earns a fresh card
+    if (p.previewHidden) { p.previewHidden = false; savePresence(p); }
     settledBefore?.();
   };
 
@@ -618,7 +664,14 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     // Pressing a hidden edge's sliver restores it immediately — the
     // restore never waits on a clean click landing (0.44.2). The click
     // that follows this press is swallowed below: restore is not "open chat".
-    if (wasHidden) { p.hiddenEdge = null; apply(); updateBubble(); suppressClick = true; }
+    // Do not force the reply preview open on a restore-drag; it stays as
+    // the user left it.
+    if (wasHidden) {
+      p.hiddenEdge = null;
+      apply();
+      suppressClick = true;
+      restoredFromHiddenByPointer = true;
+    }
     cancelPanelTransition();
     const av = avatarBox();
     const cr = cluster.getBoundingClientRect();
@@ -673,7 +726,7 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     };
     function onCancel(): void {
       finish();
-      if (wasHidden || moved) window.setTimeout(() => { suppressClick = false; }, 50);
+      if (wasHidden || moved) window.setTimeout(() => { suppressClick = false; }, moved ? 300 : 50);
       apply({ animatePanel: true });
     }
     function onUp(up: PointerEvent): void {
@@ -684,7 +737,10 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
         if (wasHidden) window.setTimeout(() => { suppressClick = false; }, 50);
         return;
       }
-      window.setTimeout(() => { suppressClick = false; }, 50);
+      // A drag is not a click: keep the suppress window long enough for
+      // delayed pointer-up clicks (touch) so repositioning never toggles
+      // the composer open.
+      window.setTimeout(() => { suppressClick = false; }, 300);
       p.dock = avatarBox().cx < window.innerWidth / 2 ? 'left' : 'right';
       p.hiddenEdge = null;
       if (p.mode === 'compact') {
@@ -831,7 +887,74 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
     resizeWidthBy(ev.key === 'ArrowRight' ? 24 : -24);
   });
 
+  // Suppress the citizen while a modal/popover is open (dialogs, About,
+  // dock More applications/search, menubar menus, Spaces overview). It
+  // stays underneath modal backdrops instead of covering their text.
+  const MODAL_SELECTOR = [
+    '.spaces-dialog-back',
+    '.files-dialog-back:not([hidden])',
+    '.topbar-about-overlay',
+    '.host-confirm-overlay',
+    '.module-overlay',
+    '.os-dock-more-panel:not([hidden])',
+    '.os-dock-customize-panel:not([hidden])',
+    '.os-dock-results:not([hidden])',
+    '.topbar-dropdown:not([hidden])',
+    '.spaces-overview:not([hidden])',
+    'dialog[open]',
+  ].join(',');
+  let modalOpen = false;
+  let modalTimer: number | null = null;
+  const syncSuppressed = (): void => {
+    const open = !!document.querySelector(MODAL_SELECTOR);
+    if (open === modalOpen) return;
+    modalOpen = open;
+    root.classList.toggle('is-citizen-suppressed', open);
+  };
+  // setTimeout (not rAF): rAF pauses entirely when the tab is occluded or
+  // backgrounded, which would leave the citizen un-suppressed under a
+  // dialog opened programmatically or from another surface.
+  const scheduleSuppressed = (): void => {
+    if (modalTimer !== null) return;
+    modalTimer = window.setTimeout(() => { modalTimer = null; syncSuppressed(); }, 0);
+  };
+  const modalObserver = new MutationObserver((records) => {
+    if (records.every((r) => root.contains(r.target))) return;
+    scheduleSuppressed();
+  });
+  modalObserver.observe(document.body, {
+    subtree: true, childList: true, attributes: true,
+    attributeFilter: ['hidden', 'class', 'style', 'aria-hidden'],
+  });
+  document.addEventListener('pointerdown', scheduleSuppressed, true);
+  document.addEventListener('keydown', scheduleSuppressed, true);
+
+  // The full Agent app already owns a composer: hide the floating citizen
+  // there and collapse it so returning to the Desktop never re-opens a
+  // duplicate panel over content.
+  const isAgentRoute = (): boolean => /^#\/m\/_core\/agent(?:\?|$)/.test(location.hash);
+  let onAgentRoute = isAgentRoute();
+  const syncRoute = (): void => {
+    const next = isAgentRoute();
+    if (next !== onAgentRoute) {
+      onAgentRoute = next;
+      root.classList.toggle('is-citizen-agent-route', next);
+    }
+    // Entering any module app (or the full Agent app, which has its own
+    // composer) collapses a full floating panel while navigating.
+    const onModule = /^#\/m\//.test(location.hash);
+    if (onModule && p.mode === 'full') {
+      p.mode = 'compact';
+      apply();
+      updateBubble();
+    }
+  };
+  root.classList.toggle('is-citizen-agent-route', onAgentRoute);
+  if (onAgentRoute && p.mode === 'full') p.mode = 'compact';
+  window.addEventListener('hashchange', syncRoute);
+
   apply();
+  syncSuppressed();
   updateBubble();
   let hintTimer: number | null = null;
   if (!p.hintSeen && bubble.classList.contains('hidden')) {
@@ -841,8 +964,16 @@ export function setupCitizen(host: ModuleHostApi, surface: CitizenSurface, root:
   return () => {
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onWinResize);
+    window.removeEventListener('hashchange', syncRoute);
+    document.removeEventListener('pointerdown', scheduleSuppressed, true);
+    document.removeEventListener('keydown', scheduleSuppressed, true);
+    modalObserver.disconnect();
+    if (modalTimer !== null) window.clearTimeout(modalTimer);
     avatar.removeEventListener('focus', peekOnFocus);
     avatar.removeEventListener('blur', peekOffFocus);
+    edgeHandle.remove();
+    root.classList.remove('is-citizen-suppressed', 'is-citizen-agent-route',
+      'edge-left', 'edge-right', 'edge-top', 'edge-bottom');
     if (hintTimer !== null) window.clearTimeout(hintTimer);
     cancelPanelTransition();
   };

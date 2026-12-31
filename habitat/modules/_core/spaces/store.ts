@@ -1,4 +1,5 @@
 import type { ModuleHostApi, ModuleStore } from 'ca:host';
+import { openNoteWidgetDialog } from './space-dialog.js';
 import { resolveSpaceLayout, findFirstFitWidgetPlacement, positionToToken, sizeToToken, normalizeWidgetSize, GRID_COORD_MIN, GRID_COORD_MAX, MAX_WIDGET_COLS, MAX_WIDGET_ROWS } from './layout.js';
 import { SPACE_CHANGED_EVENT } from './events.js';
 
@@ -1150,7 +1151,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       const open = document.createElement('button');
       open.type = 'button'; open.className = 'spaces-toolbar-btn';
       open.append(iconEl('open_in_new'), document.createTextNode('Open'));
-      open.addEventListener('click', () => { overviewOpen = false; location.hash = `#/m/_core/spaces?space=${sp.id}`; });
+      open.addEventListener('click', () => { location.hash = `#/m/_core/spaces?space=${sp.id}`; });
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'spaces-toolbar-btn spaces-overview-delete';
       del.title = `Delete ${sp.title}`;
@@ -1365,31 +1366,30 @@ export function createStore(host: ModuleHostApi): ModuleStore {
 
   function promptAddWidget(): void {
     if (!current) return;
-    const title = window.prompt('Widget title:');
-    if (!title) return;
-    const bodyText = window.prompt('Widget text:') ?? '';
-    const space = current;
-    void (async () => {
-      try {
-        const wid = slug(title);
-        await host.api.post(`/api/spaces/${space.id}/widgets/${wid}`, { kind: 'yaml', content: `title: ${JSON.stringify(title)}\nbody: ${JSON.stringify(bodyText)}\n` });
-        const fresh = (await host.api.get(`/api/spaces/${space.id}`) as { space: SpaceFull }).space;
-        const r = resolveCurrent(fresh);
-        const placement = findFirstFitWidgetPlacement({ existingWidgetPositions: r.positions, existingWidgetSizes: r.renderedSizes, widgetSize: 'medium' });
-        const tokens: Record<string, string> = {};
-        const record: Record<string, { position: string; size: string }> = {};
-        for (const s of surfacesOf(fresh)) {
-          tokens[s.instance] = s.instance === wid ? '6x3' : sizeToToken(normalizeWidgetSize(s.placement?.canvas?.size));
-          record[s.instance] = { position: positionToToken(s.instance === wid ? placement : (r.positions[s.instance] ?? { col: 0, row: 0 })), size: tokens[s.instance] };
+    const target = current;
+    openNoteWidgetDialog((title, bodyText) => {
+      void (async () => {
+        try {
+          const wid = slug(title);
+          await host.api.post(`/api/spaces/${target.id}/widgets/${wid}`, { kind: 'yaml', content: `title: ${JSON.stringify(title)}\nbody: ${JSON.stringify(bodyText)}\n` });
+          const fresh = (await host.api.get(`/api/spaces/${target.id}`) as { space: SpaceFull }).space;
+          const r = resolveCurrent(fresh);
+          const placement = findFirstFitWidgetPlacement({ existingWidgetPositions: r.positions, existingWidgetSizes: r.renderedSizes, widgetSize: 'medium' });
+          const tokens: Record<string, string> = {};
+          const record: Record<string, { position: string; size: string }> = {};
+          for (const s of surfacesOf(fresh)) {
+            tokens[s.instance] = s.instance === wid ? '6x3' : sizeToToken(normalizeWidgetSize(s.placement?.canvas?.size));
+            record[s.instance] = { position: positionToToken(s.instance === wid ? placement : (r.positions[s.instance] ?? { col: 0, row: 0 })), size: tokens[s.instance] };
+          }
+          const res = await host.api.post(`/api/spaces/${target.id}/layout`, { layout: record }) as { space: SpaceFull };
+          current = res.space;
+          layout = resolveCurrent(current);
+          renderMode();
+        } catch (err) {
+          host.toast(`Widget not added — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
         }
-        const res = await host.api.post(`/api/spaces/${space.id}/layout`, { layout: record }) as { space: SpaceFull };
-        current = res.space;
-        layout = resolveCurrent(current);
-        renderMode();
-      } catch (err) {
-        host.toast(`Widget not added — ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
-      }
-    })();
+      })();
+    });
   }
 
   /* ---------------- space loading / deep links ---------------- */
@@ -1450,7 +1450,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
       const surfaceValid = wantedSurface ? surfacesOf(current).some((s) => s.instance === wantedSurface) : false;
       const modeValid = wantedMode === 'canvas' || wantedMode === 'focus' || wantedMode === 'tiling';
       if ((surfaceValid && current.focused !== wantedSurface) || (modeValid && current.mode !== wantedMode)) {
-        void applyDeepLink(current).then((next) => { current = next; updateShellContext(next.focused ?? null); renderMode(); });
+        void applyDeepLink(current).then((next) => { current = next; updateHash(); updateShellContext(next.focused ?? null); renderMode(); });
+      } else {
+        // A bare #/m/_core/spaces (dock/Back/menus) restores the persisted
+        // Space and mode — make the address bar tell the same truth.
+        updateHash();
       }
       if (wantsOverview) renderOverview();
     }

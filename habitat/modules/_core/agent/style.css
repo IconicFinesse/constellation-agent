@@ -249,6 +249,7 @@
 .citizen-pill input:focus { outline: none; }
 .citizen-pill input:focus-visible { box-shadow: var(--os-focus-ring); }
 .citizen-avatar:focus-visible, .citizen-pill-send:focus-visible, .citizen-more:focus-visible, .citizen-preview:focus-visible, .citizen-bubble-dismiss:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
+.citizen-avatar:focus-visible { border-radius: 50%; outline: 2px solid var(--color-accent-primary, #7ddcff) !important; outline-offset: 4px; box-shadow: none !important; }
 .citizen-head-avatar-btn { appearance: none; background: transparent; border: 0; padding: 0; margin: 0; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 10px; cursor: pointer; }
 .citizen-head-avatar-btn:focus-visible { outline: none; box-shadow: var(--os-focus-ring); }
 .citizen-pill-send { width: 2.3rem; height: 2.3rem; min-height: 2.3rem; padding: 0; border-radius: 50%; border: none; background: linear-gradient(135deg, #3fe3c9, #22b8a2); color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 2.3rem; }
@@ -313,6 +314,31 @@
 .citizen-cluster.edge-left .citizen-avatar img { transform: rotate(90deg); }
 .citizen-cluster.edge-right .citizen-avatar img { transform: rotate(-90deg); }
 .citizen-cluster.edge-top .citizen-avatar img { transform: rotate(180deg); }
+
+/* 0.120.0: persistent mini-handle at the tucked edge (tooltip + click to
+   restore), plus modal suppression and full-Agent-app hiding. */
+.citizen-edge-handle {
+  position: fixed; z-index: 402; pointer-events: auto; display: inline-flex; align-items: center; gap: 5px;
+  min-height: 0; height: 32px; padding: 0 11px; border-radius: 999px;
+  border: 1px solid var(--color-border-strong); background: rgba(11, 18, 34, 0.92); color: var(--color-text-primary);
+  font: inherit; font-size: 12px; font-weight: 650; letter-spacing: 0.02em; cursor: pointer;
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.citizen-edge-handle.hidden { display: none; }
+.citizen-edge-handle:hover { border-color: var(--color-accent-primary); color: var(--color-accent-primary); }
+.citizen-edge-handle:focus-visible { outline: 2px solid var(--color-accent-primary, #7ddcff); outline-offset: 2px; }
+.citizen-edge-handle-arrow { width: 7px; height: 7px; border-right: 2px solid currentColor; border-top: 2px solid currentColor; transform: rotate(45deg); display: inline-block; }
+.citizen-root.edge-left .citizen-edge-handle { left: 0; top: 50%; transform: translateY(-50%); border-radius: 0 999px 999px 0; padding-left: 8px; }
+.citizen-root.edge-right .citizen-edge-handle { right: 0; top: 50%; transform: translateY(-50%); border-radius: 999px 0 0 999px; padding-right: 8px; }
+.citizen-root.edge-right .citizen-edge-handle-arrow { transform: rotate(225deg); }
+.citizen-root.edge-top .citizen-edge-handle { top: calc(var(--citizen-bar-bottom, 46px) + 40px); left: 50%; transform: translateX(-50%); }
+.citizen-root.edge-top .citizen-edge-handle-arrow { transform: rotate(135deg); }
+.citizen-root.edge-bottom .citizen-edge-handle { bottom: calc(var(--os-dock-clearance, 100px) + 8px); left: 50%; transform: translateX(-50%); }
+.citizen-root.edge-bottom .citizen-edge-handle-arrow { transform: rotate(-45deg); }
+.citizen-root.is-citizen-suppressed .citizen-cluster,
+.citizen-root.is-citizen-suppressed .citizen-edge-handle { visibility: hidden; pointer-events: none; }
+.citizen-root.is-citizen-agent-route .citizen-cluster,
+.citizen-root.is-citizen-agent-route .citizen-edge-handle { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .citizen-avatar, .citizen-bubble, .citizen-panel, .citizen-cluster { animation: none; }
