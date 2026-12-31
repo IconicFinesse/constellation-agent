@@ -114,8 +114,11 @@ test('0.119.0 core app stores publish context and wire their event commands', ()
   assert.match(stores.agent, /activeApp\(\)\?\.id === host\.moduleId/);
   assert.match(stores.agent, /Agent — \$\{surface\.sessionId \? 'conversation open' : 'new conversation'\}/);
 
-  // Admin: context names the current tab; refresh re-renders that tab.
+  // Admin: context names the current tab; refresh re-renders that tab and
+  // hash commands switch tabs without remounting.
   assert.match(stores.admin, /host\.events\.on\('admin\.refresh'/);
+  assert.match(stores.admin, /window\.addEventListener\('hashchange', onHashChange\)/);
+  assert.match(stores.admin, /function tabFromHash\(\): Tab \| null/);
   assert.match(stores.admin, /currentTab = tab/);
   assert.match(stores.admin, /Admin — viewing \$\{currentTab\}/);
 
