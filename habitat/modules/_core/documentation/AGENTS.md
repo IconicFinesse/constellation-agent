@@ -43,6 +43,9 @@ index, a reader.
   the tree (`.docs-link.is-active` + `aria-current="page"`), the frame is
   capped at 1120px with a 78ch prose measure, the grid uses
   `minmax(0, 1fr)` columns, and links/body padding tighten at narrow widths.
+- Promotion slice (0.122.0): System Layer and Writable Layer updated for the local product commit
+  log, **Locally modified** badges, export bundle seeded ref, and the host
+  `habitat/drills/promote-product-export.sh` handoff.
 - Constellation OS guide (0.121.0): added `docs/constellation-os.md` as
   the front door for the OS layer — surfaces, `shell` contract,
   `host.shell`, worked example and code map; indexed under Building and

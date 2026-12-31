@@ -35,6 +35,29 @@ function relTime(ts: number): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 }
+function localAreaLabel(rel: string): string {
+  if (rel.startsWith('modules/_core/')) {
+    const name = rel.slice('modules/_core/'.length).split('/')[0];
+    return `modules/_core/${name}`;
+  }
+  if (rel.startsWith('authoring/') || rel === 'authoring') return 'authoring';
+  if (rel.startsWith('starter/') || rel === 'starter') return 'starter';
+  if (rel === 'root/AGENTS.md') return 'root rail';
+  return rel;
+}
+function changedModuleNames(paths: string[]): Set<string> {
+  const names = new Set<string>();
+  for (const p of paths) {
+    const m = /^modules\/_core\/([^/]+)(?:\/|$)/.exec(p);
+    if (m) names.add(m[1]);
+  }
+  return names;
+}
+function changedAreaSummary(paths: string[]): string {
+  const areas = [...new Set(paths.map(localAreaLabel))];
+  if (!areas.length) return 'none';
+  return areas.length <= 6 ? areas.join(', ') : `${areas.slice(0, 6).join(', ')} + ${areas.length - 6} more`;
+}
 
 interface Health { ok: boolean; image: string; phase: number; phaseLabel?: string; step: number; authConfigured: boolean }
 interface Provider { configured: boolean; host: string; model: string }
@@ -87,7 +110,8 @@ const PRESENTATION_ADD_ACTIONS: { action: PresentationAddAction; label: string; 
   { action: 'command', label: 'Add menu & command', description: 'Adds an Open route command and active-app menu for this module’s view.' },
   { action: 'background', label: 'Add background service', description: 'Creates server.ts with a starter storage tool and declares the server + tool.' },
 ];
-interface SystemStatus { available: boolean; version: string; recovery: boolean; seededCommit: string | null; liveCommit: string | null; targetCommit: string | null; state: string; action?: string; message: string | null; localCommits: number; changedPaths: string[]; releaseChangedPaths: string[] }
+interface SystemCommit { hash: string; subject: string; paths: string[] }
+interface SystemStatus { available: boolean; version: string; recovery: boolean; seededCommit: string | null; liveCommit: string | null; targetCommit: string | null; state: string; action?: string; message: string | null; localCommits: number; localLog: SystemCommit[]; changedPaths: string[]; releaseChangedPaths: string[] }
 interface ChatMsg { role: string; content: string; tool_calls?: { function: { name: string } }[] }
 interface TrailRecord { turnId: string; sessionId: string; state: string; startedTs: number; endedTs: number | null; outcome: string | null; model: string; iterations: number; prefixDigest: string; tokens?: number | null; steps: { kind: string; tool?: string; status?: string; module?: string; hook?: string }[] }
 interface VersionEntry { hash: string; ts: number; subject: string }
@@ -309,6 +333,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     el.appendChild(list);
 
     let modules: ModInfo[] = [];
+    let localChangedModules = new Set<string>();
+    let acceptedVersion = '';
     let openPresentationId: string | null = null;
     const paint = (): void => {
       const q = search.value.trim().toLowerCase();
@@ -329,7 +355,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
             openPresentationId = m.id;
             void load(false);
           },
-        }));
+        }, m.author === '_core' && localChangedModules.has(m.name), acceptedVersion));
       }
     };
     const load = async (rescan: boolean): Promise<void> => {
@@ -337,6 +363,9 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         modules = (rescan
           ? (await host.api.post<{ modules: ModInfo[] }>('/api/admin/modules/rescan', {})).modules
           : (await host.api.modules())) as unknown as ModInfo[];
+        const sys = await host.api.get<{ status: SystemStatus }>('/api/system/status').catch(() => null);
+        localChangedModules = changedModuleNames(sys?.status.changedPaths ?? []);
+        acceptedVersion = sys?.status.version ?? '';
         if (rescan) window.dispatchEvent(new Event('ca:shell-registry-changed'));
         paint();
       } catch (err) {
@@ -480,6 +509,8 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     m: ModInfo,
     onChanged: () => void,
     panelHooks: { startOpen: boolean; setOpen: (open: boolean) => void; reloadWithPanel: () => void },
+    locallyModified = false,
+    acceptedVersion = '',
   ): El {
     const box = h('div', 'admin-card admin-module');
     const head = h('div', 'admin-module-head');
@@ -492,6 +523,11 @@ export function createStore(host: ModuleHostApi): ModuleStore {
     // Context row: which layers hold it — v1's layer/owner line.
     const ctx = h('div', 'admin-module-ctx');
     for (const layer of m.layers) ctx.appendChild(h('span', 'admin-chip', layer === 'writable' ? 'Private layer' : layer === 'system' ? 'System layer' : 'Runtime fallback'));
+    if (locallyModified) {
+      const chip = h('span', 'admin-chip admin-chip-local', 'Locally modified');
+      chip.title = `Changed since accepted release${acceptedVersion ? ` ${acceptedVersion}` : ''}; export from Admin → System when ready to promote.`;
+      ctx.appendChild(chip);
+    }
     if (m.layers.includes('writable') && m.layers.includes('image')) ctx.appendChild(h('span', 'muted', 'the private module shadows the shipped source layer'));
     if (m.layers.includes('system')) ctx.appendChild(h('span', 'muted', 'editable product source — reset from Admin → System'));
     box.appendChild(ctx);
@@ -624,6 +660,7 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         row('live product', s.liveCommit ?? '—'),
         row('offered target', s.targetCommit ?? '—'),
         row('local product commits', String(s.localCommits)),
+        row('changed product areas', changedAreaSummary(s.changedPaths)),
         row('changed product paths', s.changedPaths.length ? s.changedPaths.join(', ') : 'none'),
         row('release changes', s.releaseChangedPaths.length ? s.releaseChangedPaths.join(', ') : 'none'),
       );
@@ -644,22 +681,41 @@ export function createStore(host: ModuleHostApi): ModuleStore {
         actions.appendChild(run('Keep mine / defer this release', '/api/system/defer-update'));
       }
       if (s.state === 'conflict' && !s.recovery) actions.appendChild(run('Keep mine / defer this release', '/api/system/defer-update'));
-      const diffBtn = h('button', 'admin-btn', 'View release diff') as HTMLButtonElement;
-      diffBtn.addEventListener('click', () => {
-        void host.api.get<{ text: string; truncated: boolean }>('/api/system/diff?scope=release').then((d) => {
+      const showDiff = (scope: 'local' | 'release', label: string): void => {
+        void host.api.get<{ text: string; truncated: boolean }>(`/api/system/diff?scope=${scope}`).then((d) => {
           const pre = h('pre', 'admin-system-diff', d.text.slice(0, 120000) + (d.truncated ? '\n[truncated]' : ''));
           el.appendChild(pre);
-        }).catch((err) => host.toast(`Diff failed: ${err instanceof Error ? err.message : 'unknown'}`, 'error'));
-      });
+        }).catch((err) => host.toast(`${label} failed: ${err instanceof Error ? err.message : 'unknown'}`, 'error'));
+      };
+      const localDiffBtn = h('button', 'admin-btn', 'View local changes') as HTMLButtonElement;
+      localDiffBtn.addEventListener('click', () => showDiff('local', 'Local diff'));
+      if (!s.changedPaths.length) localDiffBtn.disabled = true;
+      const diffBtn = h('button', 'admin-btn', 'View release diff') as HTMLButtonElement;
+      diffBtn.addEventListener('click', () => showDiff('release', 'Release diff'));
       const exportBtn = h('button', 'admin-btn', 'Export product bundle') as HTMLButtonElement;
       exportBtn.addEventListener('click', () => {
         exportBtn.disabled = true;
         void host.api.download('/api/system/export', 'ca2-product.bundle')
-          .then(() => host.toast('Product bundle exported.', 'success'))
+          .then(() => host.toast('Product bundle exported — promote it with habitat/drills/promote-product-export.sh.', 'success'))
           .catch((err) => host.toast(`Export refused: ${err instanceof Error ? err.message : 'unknown'}`, 'error'))
           .finally(() => { exportBtn.disabled = false; });
       });
-      actions.append(diffBtn, exportBtn);
+      actions.append(localDiffBtn, diffBtn, exportBtn);
+      el.appendChild(actions);
+      el.appendChild(h('p', 'admin-presentation-note muted', 'Export is a public product handoff only. On the host, run habitat/drills/promote-product-export.sh with this bundle, a branch name, and the next version; CA never pushes or holds a network remote.'));
+      if (s.localLog.length) {
+        el.appendChild(h('h3', '', `Local product changes since ${s.version}`));
+        for (const c of s.localLog) {
+          const line = h('div', 'admin-row admin-local-commit');
+          line.title = c.paths.join('\n');
+          line.append(
+            h('span', 'admin-k', c.hash),
+            h('span', 'admin-v', c.subject),
+            h('span', 'muted', changedAreaSummary(c.paths)),
+          );
+          el.appendChild(line);
+        }
+      }
       if (!s.recovery) {
         const resetAll = h('button', 'admin-btn danger', 'Restore all product to accepted release') as HTMLButtonElement;
         resetAll.addEventListener('click', () => {
@@ -669,16 +725,21 @@ export function createStore(host: ModuleHostApi): ModuleStore {
               .catch((err) => host.toast(`Restore failed: ${err instanceof Error ? err.message : 'unknown'}`, 'error'));
           });
         });
-        actions.appendChild(resetAll);
+        el.appendChild(resetAll);
       }
-      el.appendChild(actions);
       const mods = (await host.api.modules()) as unknown as ModInfo[];
       const shipped = mods.filter((m) => m.author === '_core');
+      const localModules = changedModuleNames(s.changedPaths);
       if (shipped.length) {
         el.appendChild(h('h3', '', 'Shipped product modules'));
         for (const m of shipped) {
           const line = h('div', 'admin-row');
           line.append(h('span', 'admin-k', m.id), h('span', 'admin-v', m.status));
+          if (localModules.has(m.name)) {
+            const chip = h('span', 'admin-chip admin-chip-local', 'Locally modified');
+            chip.title = `Changed since accepted release ${s.version}`;
+            line.appendChild(chip);
+          }
           if (!s.recovery) {
             const reset = h('button', 'admin-btn', 'Reset to accepted') as HTMLButtonElement;
             reset.addEventListener('click', () => {

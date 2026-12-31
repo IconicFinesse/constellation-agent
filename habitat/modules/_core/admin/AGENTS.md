@@ -59,6 +59,13 @@ runtime banner appears in explicit recovery), **Diagnostics** (v1's diagnostics 
   opener, focus-visible), and dispatches `ca:shell-registry-changed`
   after a save.
 
+- 0.122.0 promotion slice: **System** now lists local product commits since the accepted release
+  (hash, subject, changed product areas) and offers **View local changes**; **Modules** and
+  **System** mark shipped modules touched by local product commits **Locally modified**.
+  Export bundles now carry `refs/ca2/seeded` alongside `refs/heads/live` for the host
+  `habitat/drills/promote-product-export.sh` drill, which validates the base trees against
+  `main`, applies product paths under `habitat/` on a new branch from `main`, bumps the
+  Dockerfile version, and commits once (never pushes/merges/deploys).
 - Presentation & Integration polish (0.114.0): module cards now render
   capability badges (App, Settings, Widgets, Commands, Context, Service)
   from live `ModuleInfo`. The presentation panel adds an **Add capability**

@@ -90,13 +90,27 @@ no network update path.
 
 ## Export handoff
 
-The Admin **System** tab shows release/local commits and diffs, allows
-per-module **Take shipped** or **Reset to accepted**, whole-product
-restore, and bundle export. Export contains public product history plus
-local product commits only, never private state or L2 data. A person —
-Brauk, Iris, or Nell — fetches the bundle into an ordinary source
-checkout, pushes a branch, and opens a PR. This is a review handoff, not
-CA saving its state to GitHub.
+The Admin **System** tab shows release/local commits and diffs, changed product areas, local
+commits since the accepted release, and allows per-module **Take shipped**, **Reset to
+accepted**, whole-product restore, and bundle export. The Modules tab marks shipped `_core`
+modules changed since the accepted release with **Locally modified**. Export contains public
+product history plus local product commits only (`refs/heads/live` and `refs/ca2/seeded`), never
+private state or L2 data.
+
+A person — Brauk, Iris, or Nell — promotes an export on the host with the promotion drill:
+
+```bash
+habitat/drills/promote-product-export.sh \
+  --bundle /path/ca2-product.bundle \
+  --branch iris/NN-<slug> --version <next>
+```
+
+The drill verifies that the export's seeded base matches `main`'s product trees, refuses any
+local commit touching a non-product path, applies the combined product diff under `habitat/`
+onto a new branch from `main`, bumps the Dockerfile version, and commits once with the local
+commit list in the message. It never pushes, merges, builds, or deploys; tests, build-record
+entry, PR, and deployment stay in the normal host workflow. This is a review handoff, not CA
+saving its state to GitHub.
 
 ## Recovery
 

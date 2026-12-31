@@ -33,12 +33,17 @@ dirty trees, or invalid candidates leave live untouched. Deferred
 releases do not rewrite local work.
 
 **Admin → System** shows live/accepted/offered commits and changed
-paths, serves release and local diffs, offers per-module **Take shipped**
-and **Reset to accepted**, whole-product restore to `seeded`, and
-**Export product bundle**. Resets are new commits; old work remains in
-history. An export is a review handoff: a person fetches it into an
-ordinary source checkout, pushes a branch, and opens a PR. CA has no
-network remote and never pushes.
+paths, serves release and local diffs, lists local commits since the
+accepted release, offers per-module **Take shipped** and **Reset to
+accepted**, whole-product restore to `seeded`, and **Export product
+bundle**. The Modules and System views mark shipped modules touched by
+local commits as **Locally modified**. Resets are new commits; old work
+remains in history. An export is a review handoff: a person promotes it
+on the host with `habitat/drills/promote-product-export.sh`, which
+verifies the base tree against `main`, applies the product diff under
+`habitat/` on a new branch, bumps the Dockerfile version, and commits;
+the person then runs tests, adds the build record, pushes, and opens a
+PR. CA has no network remote and never pushes.
 
 An explicit `CA_RECOVERY=1` start disables product and private modules
 for troubleshooting but supplies no L0 fallback modules. Restart without
