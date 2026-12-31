@@ -6,6 +6,11 @@ Settings, Admin, and this page — is composed at runtime from modules.
 The backend engine and window shell are boot machinery; the shipped
 product modules are editable source.
 
+That runtime composition — Menu Bar, Dock, Desktop, Spaces, Settings,
+and Agent — is **Constellation OS**. Its surfaces, the versioned `shell`
+contract, and how a module plugs in are covered in
+[Constellation OS](docs/constellation-os.md).
+
 ## The shape of the system
 
 - **The backend** (the engine) lives in L0: the agent, tools, gate,

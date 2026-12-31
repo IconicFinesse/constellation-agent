@@ -94,5 +94,6 @@ bundle never contains L2 data and is not CA's state backup.
 
 - `L1/modules/_core/<name>/AGENTS.md` — each shipped module.
 - `L1/authoring/development/SKILL.md` — the authoring kit.
+- `L1/modules/_core/documentation/docs/constellation-os.md` — Constellation OS guide: surfaces, the `shell` contract, `host.shell`, and how modules plug into the OS.
 - `L2/AGENTS.md` — private layer (modules, spaces, skills, memory, identity, home).
 - `L1/modules/_core/documentation/docs/index.json` — product guides.

@@ -12,6 +12,12 @@
     "description": "The endpoint, the model, and the key \u2014 where each lives and how Settings edits layer"
   },
   {
+    "path": "docs/constellation-os.md",
+    "title": "Constellation OS",
+    "group": "Building",
+    "description": "The operating-system layer: surfaces, the shell contract, host.shell services, and how a module plugs into Menu Bar, Dock, Desktop, Spaces, Settings, and Agent"
+  },
+  {
     "path": "docs/module-contract.md",
     "title": "The Module Contract",
     "group": "Building",
