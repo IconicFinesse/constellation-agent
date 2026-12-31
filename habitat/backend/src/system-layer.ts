@@ -21,6 +21,12 @@ export interface ReleaseInfo {
   bundleSha256?: string;
 }
 
+export interface SystemCommit {
+  hash: string;
+  subject: string;
+  paths: string[];
+}
+
 export interface SystemStatus {
   available: boolean;
   version: string;
@@ -32,6 +38,7 @@ export interface SystemStatus {
   action?: 'fast-forwarded' | 'merged';
   message: string | null;
   localCommits: number;
+  localLog: SystemCommit[];
   changedPaths: string[];
   releaseChangedPaths: string[];
 }
@@ -192,7 +199,7 @@ export class SystemLayer {
     return {
       available: this.hasRepo(), version, recovery: this.recovery,
       seededCommit: null, liveCommit: null, targetCommit: null, state, message,
-      localCommits: 0, changedPaths: [], releaseChangedPaths: [],
+      localCommits: 0, localLog: [], changedPaths: [], releaseChangedPaths: [],
     };
   }
 
@@ -266,6 +273,23 @@ export class SystemLayer {
     return r.ok ? r.out.split('\n').filter(Boolean) : [];
   }
 
+  private async localLog(seeded: string | null, live: string | null): Promise<SystemCommit[]> {
+    if (!seeded || !live || seeded === live) return [];
+    const r = await this.gtry(['log', '--no-merges', '--max-count=100', '--format=@@@%h%x09%s', '--name-only', `${seeded}..live`, '--', ...PRODUCT_PATHSPECS]);
+    if (!r.ok) return [];
+    const commits: SystemCommit[] = [];
+    for (const raw of r.out.split('\n')) {
+      const line = raw.trimEnd();
+      if (line.startsWith('@@@')) {
+        const [hash, ...rest] = line.slice(3).split('\t');
+        commits.push({ hash, subject: rest.join('\t'), paths: [] });
+      } else if (line.trim() && commits.length) {
+        commits[commits.length - 1].paths.push(line.trim());
+      }
+    }
+    return commits;
+  }
+
   private async inspect(state: SystemState, message: string | null, action?: SystemStatus['action']): Promise<SystemStatus> {
     if (!this.hasRepo()) return this.statusBase(this.recovery ? 'current' : state, message);
     const seeded = await this.ref('seeded');
@@ -281,6 +305,7 @@ export class SystemLayer {
       state: this.recovery ? 'current' : state,
       message,
       localCommits: seeded && live ? await this.differenceCount(seeded, live) : 0,
+      localLog: await this.localLog(seeded, live),
       changedPaths: seeded && live ? await this.names('refs/ca2/seeded', 'live') : [],
       releaseChangedPaths: seeded && target && target !== seeded ? await this.names('refs/ca2/seeded', target) : [],
     };
@@ -604,7 +629,7 @@ export class SystemLayer {
     fs.mkdirSync(stateRoot, { recursive: true });
     const tmp = path.join(stateRoot, `export-${process.pid}-${Date.now()}.bundle`);
     try {
-      await this.g(['bundle', 'create', tmp, 'refs/heads/live']);
+      await this.g(['bundle', 'create', tmp, 'refs/heads/live', 'refs/ca2/seeded']);
       return fs.readFileSync(tmp);
     } finally { try { fs.unlinkSync(tmp); } catch { /* best effort */ } }
   }

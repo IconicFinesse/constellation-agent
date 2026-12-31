@@ -45,6 +45,8 @@
 .admin-root .admin-module-id { font-family: ui-monospace, monospace; font-size: 0.95rem; font-weight: 600; }
 .admin-root .admin-module-ctx { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .admin-root .admin-chip { border: 1px solid var(--color-border-soft); border-radius: 999px; padding: 1px 9px; font-size: 11.5px; color: var(--color-accent-primary-strong); background: var(--color-accent-primary-soft); }
+.admin-root .admin-chip-local { color: var(--color-status-warning); border-color: var(--color-status-warning); background: transparent; }
+.admin-root .admin-local-commit .admin-v { flex: 1 1 260px; }
 .admin-root .admin-module-git { margin-top: 6px; font-size: 12.5px; }
 .admin-root .admin-module-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .admin-root pre.admin-json { white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--color-text-secondary); margin: 4px 0; }

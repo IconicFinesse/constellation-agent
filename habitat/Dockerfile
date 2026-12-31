@@ -15,6 +15,7 @@ COPY modules/ ./modules/
 COPY starter/ ./starter/
 COPY root/ ./root/
 COPY runner/ ./runner/
+COPY drills/ ./drills/
 RUN cd backend && npm ci --no-audit --no-fund && npm run build && timeout 900 npm test && node --test ../runner/web.test.mjs
 RUN cd window && npm ci --no-audit --no-fund && npm run build
 # Validate the product trees that will be bundled by host provisioning.
@@ -56,7 +57,7 @@ COPY --from=build /build/window/dist /opt/ca/window/dist
 COPY --from=build /build/backend/node_modules/typescript /opt/ca/compiler/typescript
 COPY --from=build /build/backend/module-types/ca-broker.d.ts /opt/ca/broker.d.ts
 COPY --from=build /build/backend/module-types/ca-host.d.ts /opt/ca/host.d.ts
-RUN echo "ca2-habitat 0.121.2" > /opt/ca/VERSION \
+RUN echo "ca2-habitat 0.122.0" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 

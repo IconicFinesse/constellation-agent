@@ -201,6 +201,25 @@ test('invalid candidate and dirty tree leave previous live byte-identical', asyn
   assert.equal(fs.readFileSync(path.join(second.data, 'system', 'authoring', 'development', 'SKILL.md'), 'utf8'), '# dirty\n');
 });
 
+test('status localLog lists local product commits and paths since the accepted release', async () => {
+  const { data, layer } = fixture();
+  await layer.bootstrap();
+  await layer.editChangeset([{ path: 'modules/_core/demo/view.html', content: '<p>one</p>\n' }], 'system: local one');
+  await layer.editChangeset([
+    { path: 'modules/_core/demo/style.css', content: '.two{}\n' },
+    { path: 'authoring/development/SKILL.md', content: '# local two\n' },
+  ], 'system: local two');
+  const status = await layer.status();
+  assert.equal(status.localCommits, 2);
+  assert.equal(status.localLog.length, 2);
+  assert.equal(status.localLog[0].subject, 'system: local two');
+  assert.deepEqual(status.localLog[0].paths.sort(), ['authoring/development/SKILL.md', 'modules/_core/demo/style.css']);
+  assert.equal(status.localLog[1].subject, 'system: local one');
+  assert.deepEqual(status.localLog[1].paths, ['modules/_core/demo/view.html']);
+  assert.match(status.localLog[0].hash, /^[0-9a-f]{7,}$/);
+  assert.ok(fs.existsSync(path.join(data, 'system')));
+});
+
 test('reset module and whole product are recoverable commits; export audits product paths', async () => {
   const { data, layer, commit } = fixture();
   await layer.bootstrap();
@@ -220,6 +239,9 @@ test('reset module and whole product are recoverable commits; export audits prod
   assert.ok(bundle.length > 100);
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'ca2-export-'));
   fs.writeFileSync(path.join(dest, 'p.bundle'), bundle);
+  const heads = git(dest, ['bundle', 'list-heads', path.join(dest, 'p.bundle')]);
+  assert.match(heads, /refs\/heads\/live/);
+  assert.match(heads, /refs\/ca2\/seeded/);
   const destRepo = path.join(dest, 'exported');
   fs.mkdirSync(destRepo);
   git(destRepo, ['init', '-q', '-b', 'main']);
