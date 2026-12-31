@@ -131,22 +131,34 @@ async function renderShell(): Promise<void> {
 
   // OS-5 (0.115.0): measure the real Dock (wrapping/More-capable) and
   // publish the clearance tokens the stage, dashboard, agent and toasts use.
+  // Layout fill (0.121.1): also publish the measured top-bar bottom
+  // (--os-bar-inset) and the Dock's top edge (--os-dock-inset) so surfaces
+  // that fill the space between the bars (the Desktop) follow the real bars
+  // instead of the static clearance tokens, which reserve a fixed bar
+  // height and the composer clearance.
   dockResizeHandler = () => {
+    const rootStyle = document.documentElement.style;
+    const barRect = header.getBoundingClientRect();
+    const barInset = Math.max(0, Math.ceil(barRect.bottom));
+    if (!barInset || barRect.height <= 0) rootStyle.removeProperty('--os-bar-inset');
+    else rootStyle.setProperty('--os-bar-inset', `${barInset}px`);
     const rect = dockHost.getBoundingClientRect();
     const dockInset = Math.max(0, Math.ceil(window.innerHeight - rect.top));
-    const rootStyle = document.documentElement.style;
     if (!dockInset || rect.height <= 0) {
       rootStyle.removeProperty('--os-dock-height');
       rootStyle.removeProperty('--os-dock-clearance');
+      rootStyle.removeProperty('--os-dock-inset');
       return;
     }
     const citizen = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--os-citizen-clearance')) || 64;
     rootStyle.setProperty('--os-dock-height', `${Math.ceil(rect.height)}px`);
     rootStyle.setProperty('--os-dock-clearance', `${dockInset + 10 + Math.ceil(citizen)}px`);
+    rootStyle.setProperty('--os-dock-inset', `${dockInset}px`);
   };
   dockResizeHandler();
   dockObserver = new ResizeObserver(dockResizeHandler);
   dockObserver.observe(dockHost);
+  dockObserver.observe(header as HTMLElement);
   window.addEventListener('resize', dockResizeHandler);
   window.requestAnimationFrame(() => dockResizeHandler?.());
 

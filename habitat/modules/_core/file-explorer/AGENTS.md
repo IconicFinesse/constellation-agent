@@ -55,3 +55,9 @@ Brauk's explicit call).
   `popstate` listener reopens the hash folder so reload and Back restore
   the folder. The toolbar shows "Double-click a folder to open it" and
   folder rows carry a double-click title hint.
+- **0.121.1 full-height list (2026-12-31):** `.files-root` is a
+  full-height column for the shell content box
+  (`100dvh − start clearance − dock clearance`, `min-height: 0`);
+  `.files-list` flexes into the remaining height and scrolls internally.
+  The fixed `max-height: 70vh` cap is retired — it left space unused on
+  desktop heights and overflowed the box on short viewports.

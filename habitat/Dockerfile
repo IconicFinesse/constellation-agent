@@ -56,7 +56,7 @@ COPY --from=build /build/window/dist /opt/ca/window/dist
 COPY --from=build /build/backend/node_modules/typescript /opt/ca/compiler/typescript
 COPY --from=build /build/backend/module-types/ca-broker.d.ts /opt/ca/broker.d.ts
 COPY --from=build /build/backend/module-types/ca-host.d.ts /opt/ca/host.d.ts
-RUN echo "ca2-habitat 0.121.0" > /opt/ca/VERSION \
+RUN echo "ca2-habitat 0.121.1" > /opt/ca/VERSION \
  && chown -R root:root /opt/ca \
  && chmod -R a+rX /opt/ca
 

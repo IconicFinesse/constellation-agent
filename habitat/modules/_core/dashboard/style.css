@@ -9,13 +9,21 @@
    the grid, the tile chrome, and the edit-mode furniture (Step 5). */
 .dashboard-root {
   /* Full window width: the .stage-bleed recipe (cancel the shell's
-     centered column + side padding). */
+     centered column + side padding). max-width: 100vw is required because
+     the shell's .module-stage > * rule caps children at 100% (the 84rem
+     column), which left the right edge empty (0.121.1). */
   width: 100vw;
+  max-width: 100vw;
   margin-left: calc(50% - 50vw);
-  /* Fill the viewport between the floating top bar and the Dock: the
-     router's bottom padding already reserves --os-dock-clearance, so it
-     does not need the old -48px cancel margin. No page scroll. */
-  height: calc(100dvh - var(--router-shell-start-clearance) - var(--os-dock-clearance, 0px));
+  /* Fill the viewport between the floating top bar and the Dock: the shell
+     measures both bars and publishes --os-bar-inset / --os-dock-inset, so
+     the Desktop follows the real bar and Dock heights (0.121.1); the
+     static clearance tokens are the fallbacks. No page scroll: the
+     margins cancel the stage's reserved bands (start clearance + dock
+     clearance) so the document still adds up to one viewport. */
+  height: calc(100dvh - var(--os-bar-inset, var(--router-shell-start-clearance)) - var(--os-dock-inset, var(--os-dock-clearance, 0px)));
+  margin-top: calc(var(--os-bar-inset, var(--router-shell-start-clearance)) - var(--router-shell-start-clearance));
+  margin-bottom: calc(var(--os-dock-inset, var(--os-dock-clearance, 0px)) - var(--os-dock-clearance, 0px));
   /* Small gutter only: the usable space reaches nearly edge to edge.
      The top padding keeps the first row clear of the floating bar,
      which sits above the root's top edge at the start clearance. */

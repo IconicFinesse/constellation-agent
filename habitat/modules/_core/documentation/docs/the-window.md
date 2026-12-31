@@ -89,6 +89,13 @@ clipping; topbar frame-menu links get `aria-current="page"` on their
 active route; Browser defaults to `launcher: false` on the web (its route
 stays addressable until a native desktop shell exists).
 
+Layout fill (0.121.1): the same shell measurement also writes the real
+top-bar bottom (`--os-bar-inset`) and the Dock's top edge
+(`--os-dock-inset`). The Desktop spans exactly between the two bars at
+full window width and the Files list flexes into its content box instead
+of a fixed 70vh cap, so both follow the measured chrome instead of the
+static clearance tokens.
+
 > Modules never touch the DOM outside their own root, never hold
 > credentials, and never call the backend except through the
 > brokered API the host hands their store. That discipline is what

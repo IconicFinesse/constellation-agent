@@ -38,6 +38,13 @@ The canvas packs widgets into a four-column grid with dense flow. There are
 no horizontal scrollers; spans collapse responsively (2 columns at ≤900px,
 1 column at ≤560px).
 
+The Desktop is a viewport-fit surface: it spans the full window width and
+fills the band between the Menu Bar and the Dock. The shell measures both
+bars (`--os-bar-inset`, `--os-dock-inset`), so the Desktop follows their
+real heights — the top bar's actual bottom and the Dock's actual top,
+including a wrapping or taller Dock — and its grid scrolls internally
+instead of the page (0.121.1).
+
 A widget whose module disappears renders as a named placeholder (`Widget
 unavailable`) and its placement stays in the record. A widget whose fragment
 or store fails becomes a **named failed surface** (`Widget failed: <title>`
